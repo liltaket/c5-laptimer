@@ -324,13 +324,12 @@ class Board:
         self.laps = mock_laps.Laps(kind, self.gate, self.run)
 
     def restart_timer(self):
-        if self.gate:   # the base station goes on; the timer is away, then new
-            base, self.link_back = self.base_run, time.monotonic() + 6
-            dropped, fw, back = self.dropped, self.station_fw, self.link_back
+        if self.gate:   # the base station goes on, with the passes it has and their numbers; the timer is away, then new
+            self.link_back = time.monotonic() + 6
+            own = {k: getattr(self, k) for k in ("base_run", "dropped", "station_fw", "link_back", "passes", "next_no", "first_no")}
             self.boot()
-            self.base_run, self.dropped, self.station_fw, self.link_back = base, dropped, fw, back
-            self.reading = (back + 1, False)
-            self.passes.clear()
+            vars(self).update(own, before_no=own["next_no"] - 1)
+            self.reading = (self.link_back + 1, False)
             self.t0, self.sim_ms = time.monotonic(), 0
             return
         self.boot()
@@ -416,7 +415,7 @@ class Board:
         self.late_ms, self.late = 0, None   # /mock/late: how long, and (until, the old start, the old race)
         self.old_race = False
         self.reading = (0.0, False)         # a base station that restarted: until when it reads the race, and whether it says null
-        self.first_n = 1       # gate: the pass its number 1 is
+        self.first_no = 1      # gate: the pass its number 1 is
         self.older = None      # gate: (when the older passes are read, the first of them)
         self.name = "001"
         self.min_lap = MIN_LAP_MS
@@ -434,7 +433,8 @@ class Board:
         self.crossing = [None] * SEATS   # (peak, peak_ms, since ms) while above the threshold
         self.last_pass = [0] * SEATS
         self.passes = []
-        self.next_id = 1
+        self.next_no = 1   # each pass is numbered here ("no"); the timer's own number ("id") is from 1 at each start of it
+        self.before_no = 0   # the last one before this start
         self.leds = {"brightness": 60, "idle": "#203040", "flashMs": 400, "beep": True,
                      "pilot": ["#ff3b30", "#34c759", "#0a84ff", "#ffcc00", "#af52de", "#ff9500", "#5ac8fa", "#f2f2f2"]}
         # Run the simulation a while, so the page starts with passes.
@@ -483,7 +483,7 @@ class Board:
         if "empty" in q:
             self.advance()
             self.passes.clear()
-            self.first_n = self.next_id   # it goes on counting: only a restart begins anew
+            self.first_no = self.next_no   # it goes on counting: only a restart begins anew
             for i, s in enumerate(self.slots):
                 s["on"] = int(i == 0)
         for mhz in q.get("land", []):
@@ -504,10 +504,13 @@ class Board:
             self.report(i, at, peak)
 
     def report(self, i, at, peak):
-        self.passes.append({"boot": self.run, "id": self.next_id, "seat": i, "ms": at, "peak": peak})
-        self.next_id += 1
+        self.add_pass(i, at, peak)
         self.passes = self.passes[-256 if self.gate else -512:]
         self.session.pass_(i, at)
+
+    def add_pass(self, seat, ms, peak, **more):
+        self.passes.append({"no": self.next_no, "boot": self.run, "id": self.next_no - self.before_no, "seat": seat, "ms": ms, "peak": peak, **more})
+        self.next_no += 1
 
     def time_of_day(self):
         gps = self.gps()["fix"] and self.wall["gps"]
@@ -544,10 +547,10 @@ class Board:
         if self.gate and self.pair.aside:
             self.pair.back()
         self.reading = (time.monotonic() + reading_ms / 1000, null)
-        self.first_n = self.passes[0]["id"] if self.passes else self.next_id
+        self.first_no = self.passes[0]["no"] if self.passes else self.next_no
         self.older = None
         if older_s and len(self.passes) > 4:
-            self.older, self.first_n = (time.monotonic() + older_s, self.first_n), self.passes[-4]["id"]
+            self.older, self.first_no = (time.monotonic() + older_s, self.first_no), self.passes[-4]["no"]
         self.cmd_lost, self.cmd_error, self.cmd_failed, self.losing = None, None, 0, []
         self.cmd_late, self.cmd_waiting = 0, None
 
@@ -558,7 +561,7 @@ class Board:
     def news(self):
         """As the base station's newsNow(): another one when there is something a page should know at once."""
         s = self.session
-        return zlib.crc32(repr((self.base_run, self.run, self.next_id, self.first_n, self.older is None, s.timer_race(), s.json(), self.slots and [(x["on"], x["f"], x["t"]) for x in self.slots],
+        return zlib.crc32(repr((self.base_run, self.run, self.next_no, self.first_no, self.older is None, s.timer_race(), s.json(), self.slots and [(x["on"], x["f"], x["t"]) for x in self.slots],
                                 len(self.losing), self.cmd_failed, self.cmd_late, self.cmd_error, self.resting, self.scan_state, self.laprf, self.dark, self.offline(), self.sim.on, self.kept.tag(), self.course.timers and self.course.tag())).encode())
 
     def offline(self):
@@ -629,7 +632,7 @@ class Board:
             self.losing.remove(x)
             self.lost(*x[1:])
         if self.older and time.monotonic() >= self.older[0]:
-            self.first_n, self.older, self.base_run = self.older[1], None, self.base_run + 1
+            self.first_no, self.older, self.base_run = self.older[1], None, self.base_run + 1
         now = self.now_ms()
         self.polls += 5
         self.follow_course()
@@ -674,10 +677,10 @@ class Board:
             if self.safe:
                 out["timer"].update(seats=None, levels=None, gps={"fix": False, "sats": None, "in_view": None, "receiver": None})
                 out["slots"] = out["detect"] = None
-        off = self.first_n - 1
-        sent = [dict(p, n=p["id"] - off) for p in self.passes if p["id"] - off > max(since, 0)][:64 if self.gate else 32]
+        off = self.first_no - 1
+        sent = [{**{k: v for k, v in p.items() if k != "no"}, "n": p["no"] - off} for p in self.passes if p["no"] - off > max(since, 0)][:64 if self.gate else 32]
         out["passes"] = sent
-        out["next"] = sent[-1]["n"] if sent else min(since, self.next_id - 1 - off)
+        out["next"] = sent[-1]["n"] if sent else min(since, self.next_no - 1 - off)
         return out
 
     def timer_settings(self):
@@ -749,9 +752,9 @@ class Board:
         """The base station's state while its radio is used for pairing: what it heard last of the timer, which soon counts as lost."""
         at, was, last = self.searching
         gone, out = time.monotonic() - at, self.state(since)
-        passes = [p for p in out["passes"] if p["id"] <= last]
+        passes = [p for p in out["passes"] if p["n"] <= last]
         return {**out, **{k: was[k] for k in ("timer", "slots", "detect", "find", "air", "race", "race_mode") if k in was}, "passes": passes,
-                "next": passes[-1]["n"] if passes else min(since, last + 1 - self.first_n),
+                "next": passes[-1]["n"] if passes else min(since, last),
                 "link": {**was["link"], "up": gone < (10 if was["link"]["idle"] else 2), "age": was["link"]["age"] + int(1000 * gone)}}
 
     def hw_report(self):
@@ -850,7 +853,7 @@ class Handler(BaseHTTPRequestHandler):
         known = lambda: (b.advance(), b.follow_course(), b.news())[2]
         with b.lock:
             now = known()
-            waits = str(now) == asked.get("news", [""])[0] and b.next_id - b.first_n <= int(asked.get("since", ["0"])[0])
+            waits = str(now) == asked.get("news", [""])[0] and b.next_no - b.first_no <= int(asked.get("since", ["0"])[0])
             room = b.held_asks < b.held_most
             b.held_asks += waits and room
         if waits and room:
@@ -1307,7 +1310,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/mock/drop" and b.gate:
             n = int(parse_qs(url.query).get("n", ["3"])[0])
             with b.lock:
-                b.next_id += n
+                b.next_no += n
                 b.dropped += n
             return self.send(200, f"dropped {b.dropped}\n", "text/plain")
         if path == "/mock/flood":
@@ -1328,8 +1331,7 @@ class Handler(BaseHTTPRequestHandler):
                 if q.get("forget") == "1":
                     b.passes = []
                 for ms in filter(None, q.get("ms", "").split(",")):
-                    b.passes.append({"boot": b.run, "id": b.next_id, "seat": int(q.get("seat", "0")), "ms": int(ms), "peak": 3000, **({"doubt": 1} if q.get("doubt") == "1" else {})})
-                    b.next_id += 1
+                    b.add_pass(int(q.get("seat", "0")), int(ms), 3000, **({"doubt": 1} if q.get("doubt") == "1" else {}))
             return self.send(200, f"{len(b.passes)} passes\n", "text/plain")
         if path == "/mock/air":
             with b.lock:
@@ -1464,7 +1466,7 @@ class Handler(BaseHTTPRequestHandler):
                 busy = "a race is running" if b.session.state != "idle" else "LiveTime runs a race" if b.laprf["race"] else None
                 if b.gate and not b.pair.radio():   # what was heard last, should this take the radio
                     heard = b.pair.use and not b.pair.silent() and time.monotonic() >= b.quiet_until and not b.unheard
-                    b.searching = (time.monotonic(), b.state(0), b.next_id - 1) if heard else None
+                    b.searching = (time.monotonic(), b.state(0), b.next_no - b.first_no) if heard else None
                 why = b.pair.act(self.form(), busy or "an update is running" if b.gate and self.ota.blocks() else busy)
                 return self.ok(why is None, why or "")
             if path == "/api/goggles" and b.gate and not b.old_goggles:

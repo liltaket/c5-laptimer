@@ -1191,6 +1191,12 @@ const TESTS = {
       await t.js("st.timer.race = 1; st.race.state = 'idle'; SENT.length = 0; stopRace('abort')"); same(`${at}: a round not told of yet`, await t.js("SENT"), ["cmd=stop"]);
     }));
   },
+  async "a timer that restarts over the gate: its new laps are shown, though it numbers them from 1 again"() {
+    const i = serve("--gate"), post = q => fetch(`http://127.0.0.1:${MOCK + i}/mock/${q}`, {method: "POST"}); await until("the mock", () => post("air?empty=1").catch(() => null));
+    const t = await open("gaterestart", {mock: i}); await until("read", () => t.js("online() && !!st?.slots && !!kept")); const now = await t.js("Math.round(timerNow())"); await post(`pass?seat=0&ms=${[9, 8, 7, 6, 5].map(s => now - s * 1000)}`); await until("five passes", () => t.js("next >= 5"));
+    await t.js(`window.first = boot(); command("cmd=restart")`); await until("the timer again", () => t.js("boot() !== first && online() && timerNow() > 0"), 30000); await sleep(500);
+    const at = await t.js("Math.round(timerNow())"); await post(`pass?seat=0&ms=${at - 300}`); await until("its first pass", () => t.js(`passes.some(p => p.boot === boot() && p.ms === ${at - 300})`));
+  },
   async "a timer that restarts by itself: said, a clean board, and the laps under Earlier sessions"() {
     const t = await racer("restart", {min: 0, max: 0}), cut = () => t.js(`fetch("/mock/safe?on=0", {method: "POST"}).then(() => 1)`), card = () => t.js("alerts().find(x => x.id === 'restarted')?.text ?? null");
     await t.js("window.first = boot(); startRace(false)"); await until("laps", () => t.js("session().state === 'running' && raceView().rows.some(r => r.n > 0)"), 30000);

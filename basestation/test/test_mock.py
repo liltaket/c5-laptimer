@@ -254,9 +254,42 @@ def reading():
     return p
 
 
+def timer_restarts():
+    """The base station goes on numbering the passes over it, and keeps those it has; the timer's own numbers are from 1 again."""
+    with Pair(1) as p:
+        told = lambda port: ask(port, G, "/api/state?since=0")[1]
+        real, mock = p.ports
+        p.real("pass=0&timer=0", "run=5000", "pass=0&timer=0", "run=5000")
+        now = told(mock)["timer"]["now"]
+        p.mock(f"pass?seat=0&ms={now - 9000},{now - 1000}")
+        said = []
+        for port in p.ports:
+            was = told(port)
+            if port == real:
+                p.real("boot=77&timer=0", "run=3000", "pass=0&timer=0", "run=3000")
+            else:
+                assert ask(port, O, "/api/cmd", "cmd=restart")[0] == 200
+            for k in range(150):
+                j = told(port)
+                new = [x for x in j.get("passes", []) if x["boot"] != was["timer"]["boot"]]
+                if new:
+                    break
+                if port == mock and k > 80 and j.get("timer") and j["timer"]["boot"] != was["timer"]["boot"] and j["link"]["up"]:
+                    p.mock(f"pass?seat=0&ms={j['timer']['now']}")
+                time.sleep(0.1)
+            else:
+                raise AssertionError("no pass after the timer's restart")
+            old = [x["n"] for x in j["passes"] if x["boot"] == was["timer"]["boot"]]
+            said.append({"the same `run`": j["run"] == was["run"], "keeps the passes before": old == [x["n"] for x in was["passes"]],
+                         "the next number": new[0]["n"] - was["next"], "the timer's own number": new[0]["id"]})
+        p.asked += 1
+        p.bad += [f"the timer restarted: {k}: {said[0][k]}, in the mock {said[1][k]}" for k in said[0] if said[0][k] != said[1][k]]
+    return p
+
+
 if __name__ == "__main__":
     bad, asked = [], 0
-    for run in (two_timers, commands, searching, unpaired, simulator, reading):
+    for run in (two_timers, commands, searching, unpaired, simulator, reading, timer_restarts):
         try:
             p = run()
             bad, asked = bad + p.bad, asked + p.asked
