@@ -7152,6 +7152,7 @@ function tickChain() {
     saveChain(null); upMsg = both ? {text: `Both the dongle and the timer now run ${c.version}.`, cls: "ok"} : {text: c.tmFirst ? "The update was interrupted. Look for the older timer again." : `Dongle updated to ${c.stationVersion}. Look for the older timer again to update it.`, cls: ""};
     return renderUpdate();
   }
+  if (leftTimer(c.of)) return chainStop(OTHER);
   if (pub?.id !== c.timerId && Date.now() - pubAt > CHAIN_AGAIN_MS) lookPublished();
   if (t && t.id === c.timerId && !t.on_trial && !ota.active) {
     if (c.tmFirst && stn?.firmware?.id !== c.pub?.station?.id) return c.beside === "waits" ? saveChain({...c, step: "timer"}) : chainStation();   // the page was reloaded
@@ -7166,7 +7167,7 @@ function tickChain() {
   const lack = chainLack();
   if (!lack && performance.now() >= c.againAt) {
     saveChain({...c, step: "timer", began: true});
-    if (ota.package?.id === pub.id && tmFits()) upStart(); else upGet();
+    if (ota.package?.id === pub.id && tmFits()) upStart(c.of); else upGet(c.of);
   } else if (performance.now() - c.waitAt > CHAIN_WAIT_MS) chainStop(lack ? lack[1] : c.why);
 }
 // What a waiting chain still lacks: [what the page says meanwhile, the reason to give when the time is up], or null.
@@ -7189,7 +7190,7 @@ function chainStop(why, cls = "", held = false) {
 }
 // A step failed in a way that can pass: the chain waits and tries it again.
 const chainAgain = why => saveChain({...fwChain, step: "wait", began: false, why, againAt: performance.now() + CHAIN_AGAIN_MS});
-const newChain = (step, tmFirst) => ({tmFirst, step, aside: !!ties?.aside, version: vShort(pub.version), timerId: pub.id, stationVersion: vShort(pub.station.version),
+const newChain = (step, tmFirst) => ({tmFirst, step, aside: !!ties?.aside, version: vShort(pub.version), timerId: pub.id, of: ota?.timer_id, stationVersion: vShort(pub.station.version),   // timerId: the firmware the timer is to run; of: which timer
   stS: tmFirst ? stAfterS() : stEstS(), tmS: tmEstS(), pub, resumedAt: Date.now(), waitAt: performance.now(), againAt: 0});
 function fwBoth() {
   if (stationFirst()) return stGet(true);
@@ -7289,9 +7290,11 @@ const postFile = (path, field, file, tell) => new Promise(done => {
   x.onloadend = () => { let j = null; try { j = JSON.parse(x.responseText); } catch (e) { /* no answer */ } if (j?.sim) j.error = SIM_ON; done(j); };
   x.send(fd);
 });
-async function upStart() {
+// of: the timer that the button was pressed for. Another page can choose another one before the update begins.
+const OTHER = "Another timer is in use now.", leftTimer = of => of !== undefined && !!ota && ota.timer_id !== of;
+async function upStart(of = ota.timer_id) {
   upBusy = {what: "start"}; upMsg = null; renderUpdate();
-  try { await api("/api/ota", `action=start${ota.timer_id ? `&timer=${ota.timer_id}` : ""}`); } catch (e) {
+  try { await api("/api/ota", `action=start${of ? `&timer=${of}` : ""}`); } catch (e) {
     upBusy = null;
     const why = `${cap(e.message)}.`;
     if (fwChain) chainAgain(why); else upMsg = {text: why, cls: "bad"};
@@ -7313,22 +7316,23 @@ async function cutPackage(blob, id) {
   if (!part) throw new Error("GitHub's package has nothing for the firmware the timer runs.");
   return new Blob([b.slice(0, 5), Uint8Array.of(1, 0, 0), b.subarray(part.at, part.to)]);
 }
-async function upGet() {
+async function upGet(of = ota?.timer_id) {
   upBusy = {what: "download"}; upMsg = null; renderUpdate();
   try {
     if (!stn) await loadStation();
-    const blob = await getPackage(tmPackage());
+    const blob = await getPackage(tmPackage()), same = () => { if (leftTimer(of)) throw new Error(OTHER); }; same();
     await sendPackage(new File([await cutPackage(blob, ota?.timer?.id)], "update.c5u"));
-    await askOta();
+    await askOta(); same();
     if (ota.package?.id !== pub.id) throw new Error("The dongle holds another package than the one sent.");
   } catch (e) {
     upBusy = null;
     if (!fwChain) upMsg = {text: e.message, cls: "bad"};
+    else if (leftTimer(of)) chainStop(OTHER);
     else if (e.refused) chainStop(`Timer update could not start: ${e.message}`, "bad");
     else chainAgain(e.message);
     renderUpdate(); return;
   }
-  upStart();
+  upStart(of);
 }
 async function upFile(file) {
   if (!file) return;

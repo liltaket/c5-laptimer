@@ -623,6 +623,18 @@ const TESTS = {
     await t.js(`location.hash = "settings"`); await until("Settings", () => t.js("!!document.querySelector('[data-goto=power]')")); await t.js("showSec('power')"); await until("the power page", () => t.js("!!$('pwsending')")); await t.js(`watch("power", () => false, () => {}); 0`); await wait("the power settings");
     await until("said there too", () => t.js("renderBattery(), $('pwsending').textContent === 'Sending the power settings…'")); same("no fault in the page", t.errors, []);
   },
+  // Another page chooses another timer while the package is on its way: from GitHub, or while the dongle's image goes first.
+  async "firmware: an update is only for the timer it was pressed for"() {
+    const [A, B] = ["1A2B3C4D", "5D5D5D5D"], use = u => u.t.js(`fetch("/api/pair", {method: "POST", body: "do=use&id=${B}"}).then(r => r.status)`), none = async u => { same("no update has begun", [(await u.ota()).active, await u.t.js("window.STARTS")], [false, []]); same("no fault", u.t.errors, []); };
+    const two = async name => { const u = await updater(name); await u.mock("pair?scene=two&hear_s=0"); await until("the first timer", () => u.t.js(`ota?.timer_id === "${A}" && !!ota.timer`)); await u.t.js(`{ const get = getPackage, post = api; window.HOLD = new Promise(go => window.GIVE = go); getPackage = async x => { window.ASKED = 1; await HOLD; return get(x); };
+      window.STARTS = []; api = (p, body, ...a) => { if (/action=start/.test(body)) STARTS.push(body); return post(p, body, ...a); }; 0; }`); return u; };
+    await Promise.all([
+      (async () => { const u = await two("other-1"); await until("the button", () => u.t.js(`!!document.querySelector("[data-act=upget]:enabled")`)); await u.t.js(`document.querySelector("[data-act=upget]").click()`); await until("on its way", () => u.t.js("window.ASKED === 1"));
+        await use(u); await until("the other one", () => u.t.js(`ota?.timer_id === "${B}"`)); await u.t.js("GIVE(); 0"); await until("it says why", async () => /Another timer is in use now/.test(await u.t.js(`upMsg?.text || ""`)), 15000); await none(u); })(),
+      (async () => { const u = await two("other-2"); await u.press(); await until("on its way", () => u.t.js("window.ASKED === 1"), 30000); await use(u); await until("the other one", () => u.t.js(`ota?.timer_id === "${B}"`)); await u.t.js("GIVE(); 0");
+        await until("it says why", async () => /Another timer is in use now/.test(await u.t.js(`upMsg?.text || ""`)), 15000); await sleep(1500); await none(u); same("the chain has ended", await u.t.js("fwChain"), null); })(),
+    ]);
+  },
   async "a tab left open over a firmware update takes the new page"() {
     const mock = serve(), t = await open("update", {mock}); await t.js("window.before = 1; typeof openedTag === 'undefined' || openedTag"); await sleep(600);
     tags[mock] = "two"; await t.js("run = -1"); await until("the new page", async () => !await t.js("window.before").catch(() => 1), 5000);
