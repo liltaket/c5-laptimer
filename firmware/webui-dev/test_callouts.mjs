@@ -1745,6 +1745,9 @@ const TESTS = {
     for (const x of [{profiles: null}, {profiles: [null, 3, {id: "a"}], seated: null}, {heats: [null], heatNext: "x"}, {flew: 3, session: null, race: []}, {callouts: null, minLap: "a"}, {flew: {boot: 1, log: null}, session: {boot: 1, from: null}}]) await again(JSON.stringify(x), "c5gate", JSON.stringify(x));
     same("another setting stays", await (async () => { await again("a good one beside", "c5gate", JSON.stringify({profiles: null, callouts: {rate: 1.5}})); return t.js("prefs.callouts.rate"); })(), 1.5);
     for (const [k, x] of [["c5gate", "[]"], ["c5lineups", '{"1:1":null}'], ["c5races", '{"a":1}'], ["c5races", "[null,{}]"], ["c5passes", '{"boot":1}'], ["c5passes", "[]"], ["c5kept", "[]"]]) await again(`${k} ${x}`, k, x);
+    // One damaged row among good ones, of the start the timer is at.
+    await t.stop(); await w.fly(0, 90000, 100000, 111000); const S = await t.js("sessKey(session())"), b = await t.js("boot()");
+    for (const [k, x] of [["c5passes", {[b]: [null, [0, 90000, "a"]]}], ["c5lineups", {[S]: {at: 1, r: {1: null, 2: {s: {0: null}}}}}]]) await again(`${k} ${JSON.stringify(x)}`, k, JSON.stringify(x));
   },
   async "a lap's sheet closes when the page comes to a timer that is not heard"() {
     const w = await twoTimers("sheet"), [, B] = w.ids; await w.fly(0, 90000, 100000); await until("a lap", async () => (await w.laps()).length === 1); await w.t.js(`openLap(practiceView().rows[0].at.find(x => x.lap) && passId(practiceView().rows[0].at.find(x => x.lap)))`); await until("open", () => w.t.js(`!!$("psheet").firstElementChild && document.querySelector("header").inert`));
