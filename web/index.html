@@ -1385,9 +1385,10 @@ function itemsNow(as = kept?.as) {   // as: what the dongle has, for what is too
   for (const {id, ...p} of prefs.profiles) put(`p/${id}`, p);   // with what a newer page keeps in it
   prefs.seated.forEach((id, i) => { if (id) put(`seat/${i}`, id); });
   prefs.clipAt.forEach((x, i) => { if (x) put(`clip/${i}`, x); });
-  // Of the timers that the dongle has, and of those not in use only while there is room.
-  const goes = (b, k) => +b === boot() || keptOthers && (ties?.timers ? ties.timers.some(t => ofStart(b) === `/${t.id}`) : as?.[k] !== undefined);
-  for (const [b, log] of Object.entries(prefs.flew)) { const k = `flew${ofStart(b)}`, most = +b === boot() ? KEPT_ITEM - 100 : 600; if (goes(b, k)) put(k, {boot: +b, log: shortFlew(log, l => JSON.stringify(l).length <= most)}); }
+  // Of the timers that the dongle has, and of those not in use only while there is room. What it holds of one goes only when its
+  // list of them, whole, is without that one; what an older page wrote names none, and stays.
+  const whole = timerId() && ties?.timers && !ties.damaged, goes = (b, k) => +b === boot() || keptOthers && (!!ties?.timers?.some(t => ofStart(b) === `/${t.id}`) || as?.[k] !== undefined && !(whole && ofStart(b)));
+  for (const [b, log] of Object.entries(prefs.flew)) { const k = `flew${ofStart(b)}`, most = +b === boot() || !ofStart(b) ? KEPT_ITEM - 100 : 600; if (goes(b, k)) put(k, {boot: +b, log: shortFlew(log, l => JSON.stringify(l).length <= most)}); }
   for (const [b, {out, ...x}] of Object.entries(prefs.session)) { const k = `session${ofStart(b)}`; if (goes(b, k)) put(k, {boot: +b, ...x, ...(out && {out: packOut(out)})}); }
   if (prefs.heatsSet || prefs.raceUse) put("heats", {h: prefs.heats, set: prefs.heatsSet, use: prefs.raceUse, out: prefs.benched});
   set("next", prefs.heatNext, 0); set("raced", !!prefs.raced, false);
@@ -1521,7 +1522,7 @@ async function sendKept() {
 function keptTrim(now) {
   const past = Object.entries(kept.items).filter(([k, [, v]]) => k.startsWith("round/") && !(k in now) && !(k in kept.as) && !ofNow(v));
   if (past.length) { for (const [k, [, v]] of past) kept.as[k] = v; return true; }
-  if (keptOthers && Object.keys(now).some(k => /^(flew|session)\//.test(k) && !k.endsWith(ofStart(boot())))) { keptOthers = false; return true; }
+  if (keptOthers && Object.keys(now).some(k => /^(flew|session)/.test(k) && k.replace(/^\w+/, "") !== ofStart(boot()))) { keptOthers = false; return true; }
   const rounds = Object.keys(now).filter(k => k.startsWith("round/")).length; if (rounds) { keptRounds = rounds >> 1; return true; }
   const n = prefs.profiles.length; prefs.profiles = prefs.profiles.filter(p => !p.gone || flown().has(p.id)); return prefs.profiles.length < n;
 }
@@ -1569,7 +1570,7 @@ const timerId = () => st?.timer_id || null;   // the one that this page shows, a
 const boot = () => st?.timer?.boot || 0;
 // What is kept for each start: {start: what}. Of each timer only the one it is at.
 const keepStart = (all, b, what) => ({...Object.fromEntries(Object.entries(all).filter(([k]) => !sameTimer(+k, b)).slice(1 - STARTS_KEPT)), [b]: what});
-const STARTS_KEPT = 8;   // as many timers as a dongle can have
+const STARTS_KEPT = 9;   // as many timers as a dongle can have, and one from an older page
 // Kept by an older page, by the start's number alone: it is this timer's if it is at that start.
 function takeStart() {
   const b = boot(), n = startNo(b), of = k => k.startsWith(`${n}:`) ? `${b}${k.slice(`${n}`.length)}` : k; if (b === n || adopted === b) return;
