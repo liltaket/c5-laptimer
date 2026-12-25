@@ -10,6 +10,13 @@ let settling = null;
 const saidElsewhere = new Map();   // callout: when another tab took it
 const asked = new Map();           // tab: {rank, at} of its last question who speaks
 let hears = 0;                     // performance.now() since which this tab hears the others: what was flown before that, another may have said
+let hearsOn = null;                // {boot, ms}: the latest that this can have been by the timer's clock
+// An answer to a question of `sent` tells the timer's clock at some moment after that. One read late says little of when it was, so the quickest one counts.
+function placeHears(sent) {
+  const now = st.timer?.now; if (now == null) return;
+  const ms = now + hears - sent; if (hearsOn?.boot !== boot()) hearsOn = {boot: boot(), ms}; else hearsOn.ms = Math.min(hearsOn.ms, ms);
+}
+const maybeSaid = ms => hearsOn?.boot === boot() && ms <= hearsOn.ms;   // flown before this page was opened and heard the other tabs, or it may have been
 let handing = null, handed = null;   // while the tab that spoke has not answered a tap here: word of what it has just said comes before its answer
 function elsewhere() { return !!speaker && speaker.id !== TAB; }
 // Who should speak: a tab the browser lets play sound (it has been tapped) before one in view.
@@ -67,8 +74,8 @@ if (chan) {
   };
   addEventListener("pointerdown", touched, true); addEventListener("keydown", touched, true);
   addEventListener("pagehide", () => { if (speaker?.id === TAB) { setSpeaker(null); chan.postMessage({bye: TAB}); } });
-  hears = performance.now();
-  addEventListener("pageshow", e => { if (e.persisted) hears = performance.now(); settleSpeech(); });
+  const from = () => { hears = performance.now(); hearsOn = null; }; from();
+  addEventListener("pageshow", e => { if (e.persisted) from(); settleSpeech(); });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) settleSpeech(); });
 }
 // A tab that stood still for longer than ANSWER_MS wakes up as the one that speaks, though another has taken over and said it.

@@ -1321,6 +1321,8 @@ class Handler(BaseHTTPRequestHandler):
                         p.fail = {q["fail"]: q.get("why", mock_pair.NOT_ANSWERED)}
                     for k in ("find_s", "key_s", "row_s", "add_s", "join_s", "stop_s", "aside_s", "hear_s"):
                         setattr(p, k, float(q.get(k, getattr(p, k))))
+                    if "aside_over" in q and p.aside:   # nothing was done for as long as it waits
+                        p.aside["until"] = time.monotonic()
                     p.same_boot = q.get("same_boot", str(int(p.same_boot))) == "1"
                     p.empty = q.get("empty", str(int(p.empty))) == "1"
                     p.no_id = q.get("no_id", str(int(p.no_id))) == "1"

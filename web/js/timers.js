@@ -119,7 +119,7 @@ async function tieGo(act, id) {
   const t = tieOf(id), q = TIE_ASK[act]?.(t);
   if (q && !(tieSure?.act === act && tieSure.id === id)) { tieSure = {act, id}; return drawTies(); }
   tieSure = null; tieWhy = ""; if (act === "anew") return tieAnew(id);
-  const before = inUse()?.id; courseTurns = act === "use"; const good = await tieDo(TIE_SEND[act](id)); if (act === "use") turnCourse(before); if (good && act === "giveup" && tieSub) return seekTimers();
+  const before = inUse()?.id; courseTurns = act === "use"; const good = await tieDo(TIE_SEND[act](id)); if (act === "use") turnCourse(before, good ? id : inUse()?.id); if (good && act === "giveup" && tieSub) return seekTimers();
   if (!good || !/guest|stop|forget/.test(act)) return;
   while (/joining|stopping|forgetting/.test(tieStep())) { await new Promise(r => setTimeout(r, 400)); await askTies(); }
   if (tieStep() !== "failed") { if (act === "guest" && tieSub && inUse()?.id === id) endSeek(); return; }   // found by a search, which is over with it

@@ -130,14 +130,14 @@ const canWait = () => st && !direct() && (!document.hidden || prefs.callouts.on)
 let fault = "";
 function ownFault(e) { reachable = true; if (fault !== `${e}`) console.error(e); fault = `${e}`; }
 async function refresh() {
-  const readWas = reading, first = !st, older = st?.older_coming; let heard = false;
+  const readWas = reading, first = !st, older = st?.older_coming; let heard = false, sent = performance.now();
   try {
     let s = ofTimer(await api(`/api/state?since=${next}${canWait() ? `&wait=250&news=${news}` : ""}`)); heard = true;
     if (ties && s.timer_id !== undefined && s.timer_id !== ties.id) { await tiesNow(); if (s.timer_id !== ties.id) return; }   // of the timer before a change, or another page has just made one
     if (s.run !== run) {   // the server started again: its pass numbers start again too
       const was = run;
       run = s.run; lastN = 0;
-      if (was !== null) { hist.forEach(h => h.length = 0); if (ties) await tiesNow(); restarted(); checkPage(); if (sim && !flying()) askSim(); gog = null; clockAt = -Infinity; if (stn && !stBusy) loadStation(); if (next > 0) { next = 0; heard = false; s = ofTimer(await api("/api/state?since=0")); heard = true; if (ties && s.timer_id !== undefined && s.timer_id !== ties.id) return void (run = null, next = 0); } }
+      if (was !== null) { hist.forEach(h => h.length = 0); if (ties) await tiesNow(); restarted(); checkPage(); if (sim && !flying()) askSim(); gog = null; clockAt = -Infinity; if (stn && !stBusy) loadStation(); if (next > 0) { next = 0; heard = false; sent = performance.now(); s = ofTimer(await api("/api/state?since=0")); heard = true; if (ties && s.timer_id !== undefined && s.timer_id !== ties.id) return void (run = null, next = 0); } }
     }
     reachable = true; stale = false;
     const fresh = addPasses(s.passes.filter(p => p.n > lastN));   // a restarted base station numbers the passes the page already has anew
@@ -147,7 +147,7 @@ async function refresh() {
       slotsWas = s.slots;
     }
     s = carry(s);
-    next = s.next; st = s; gotAt = performance.now(); reading = !st.race && st.race_mode !== false;
+    next = s.next; st = s; gotAt = performance.now(); placeHears(sent); reading = !st.race && st.race_mode !== false;
     if (online()) record();
     noteSure();
     takeStart(); const back = noteRestart();
