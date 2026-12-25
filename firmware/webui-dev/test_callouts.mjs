@@ -121,16 +121,18 @@ async function until(what, f, ms = 15000) {
 }
 
 // kind: ok, silent (no event at all), noend (starts, never ends), cut (fails after its start), fails (at once),
-// novoices (a list of voices only in a frame), twice (tells of its start twice).
+// novoices (a list of voices only in a frame), twice (tells of its start twice), robot (only eSpeak, as Firefox tells of it on Linux).
+const ROBOTS = [["America, New York City", "en-US-NYC"], ["America", "en-US"], ["Great Britain", "en-GB"], ["Received Pronunciation", "en-GB-X-RP"], ["Caribbean", "en-029"]].flatMap(([where, lang]) => ["", "+Adam", "+male8", "+Mr_Serious"].map(as => [`English (${where})${as}`, lang]))
+  .concat([["Swedish", "sv"], ["Swedish+anika", "sv"], ["German", "de"]]).map(([name, lang]) => ({name, lang, voiceURI: `urn:moz-tts:speechd:${encodeURI(name)}?${lang}`, localService: false, default: false}));
 const SPEECH = (kind, local) => `{
   const heard = window.HEARD = []; window.CANCELS = 0; window.TIMES = []; window.PACE = 1;
   class Speech extends EventTarget {
     speaking = false; pending = false; paused = false; q = [];
-    getVoices() { return ${kind === "novoices"} && window === top ? [] : [{name: "Google US English", voiceURI: "Google US English", lang: "en-US", localService: false}, ${local ? `{name: "Basic", voiceURI: "basic", lang: "en-US", localService: true}` : ""}]; }
+    getVoices() { return ${kind === "novoices"} && window === top ? [] : [${kind === "robot" ? JSON.stringify(ROBOTS).slice(1, -1) : `{name: "Google US English", voiceURI: "Google US English", lang: "en-US", localService: false}`}, ${local ? `{name: "Basic", voiceURI: "basic", lang: "en-US", localService: true}` : ""}]; }
     speak(u) { this.q.push(u); if (!this.speaking) this.run(); }
     run() {
       const u = this.q[0]; this.speaking = !!u; if (!u) return;
-      const kind = u.voice?.localService || ${kind === "novoices"} ? "ok" : ${JSON.stringify(kind)}, next = f => { if (this.q[0] !== u) return; this.q.shift(); f(); this.run(); };
+      const kind = u.voice?.localService || ${kind === "novoices" || kind === "robot"} ? "ok" : ${JSON.stringify(kind)}, next = f => { if (this.q[0] !== u) return; this.q.shift(); f(); this.run(); };
       if (kind === "silent") return;
       if (kind === "fails") return setTimeout(next, 50, () => u.onerror?.({error: "network"}));
       setTimeout(() => {
@@ -521,6 +523,21 @@ const TESTS = {
     await t.js(`{ window.FROM = performance.now(); callout({...${lap}, key: "one"}, 200); }`); await until("said", async () => said(await t.heard()).length);
     const late = await t.js("TIMES.find(x => /12 4/.test(x[0]))[1] - FROM"); if (late > 2500) throw Error(`Said after ${Math.round(late)} ms`);
     same("once, by the other", [said(await t.heard()), await t.js("voice().name")], [["Bruno, 12 4"], "Basic"]);
+  },
+  async "a browser with only a robot's voices: the backup voice speaks, and the robot what that cannot say"() {
+    const t = await open("robot", {kind: "robot", path: "?quiet#settings"}), says = async job => { await t.clear(); await t.js(`callout(${job})`); return said(await t.heard()); };
+    await t.tap(); await until("the backup voice", () => t.js("!!pack && ac?.state === 'running'")); same("no word of it before", said(await t.heard()), []);
+    same("a lap", await says(lap), ["backup n_12 n_4"]); same("the start call", await says(`{text: "In less than 5.", parts: [["in_less", 5]], key: "s"}`), ["backup in_less_5"]);
+    same("a speed", await says(`{key: "v", speed: 90, rung: true}`), ["speed 90"]);
+    const shown = () => t.js(`(renderPack(), [$("voice").options.length, $("voice").value || $("voice").textContent, /robotic voice, so the backup voice speaks/.test($("voicenote").textContent), /until the backup voice/.test($("voicenote").textContent)])`);
+    same("Settings", await shown(), [1, "Backup voice", true, false]);
+    await t.js("window.PACK = pack; pack = null; noPack = true; 0"); same("no backup voice", [await says(`{...${lap}, key: "none"}`), await shown()], [["Bruno, 12 4"], [1, "English (America, New York City)", false, true]]);
+    await t.js("pack = PACK; noPack = false; 0"); same("it is there again", await says(`{...${lap}, key: "again"}`), ["backup n_12 n_4"]); same("no fault", t.errors, []);
+  },
+  async "a robot's voices beside another: the other speaks, and a robot chosen before does not"() {
+    const t = await open("beside", {kind: "robot", local: true}); await t.js(`prefs.callouts.voice = ${JSON.stringify(ROBOTS[1].voiceURI)}; 0`); await t.tap(); await t.clear();
+    await t.js(`callout(${lap})`); same("heard", [said(await t.heard()), await t.js("voice().name"), await t.js("voices.length")], [["Bruno, 12 4"], "Basic", 1]);
+    same("languages", await t.js(`["en_US", "en-US-NYC"].map(langName)`), ["American English", "en-US-NYC"]); same("another synthesiser of the same system is no robot", await t.js(`isRobot({name: "Alan", voiceURI: "urn:moz-tts:speechd:Alan?en"})`), false);
   },
   async "a voice that starts and never tells of its end is not repeated"() {
     const t = await open("noend", {kind: "noend"}); await t.tap(); await sleep(400);

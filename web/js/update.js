@@ -840,14 +840,14 @@ async function stFile(file) {
   upMsg = null; stJustUpdated = null;
   try { await stSend(file); } catch (e) { stBusy = null; upMsg = {text: e.message, cls: "bad"}; renderUpdate(); }
 }
-const langName = (() => { try { const d = new Intl.DisplayNames(["en"], {type: "language"}); return l => d.of(l.replace("_", "-")); } catch (e) { return l => l; } })();
+const langName = l => { try { return new Intl.DisplayNames(["en"], {type: "language"}).of(l.replace("_", "-")); } catch (e) { return l; } };   // eSpeak's "en-US-NYC" is no language to it
 function renderVoices() {
   const s = $("voice"); if (!s) return;
-  if (!voices.length) voices = listVoices();   // some browsers fill the list without telling
+  if (!voices.length && !robot) readVoices();   // some browsers fill the list without telling
   const cur = voice();
-  s.innerHTML = !voices.length ? `<option value="">No voices yet</option>` : voices.map(v =>
+  s.innerHTML = !voices.length ? `<option value="">${robot ? cur ? esc(robot.name) : "Backup voice" : "No voices yet"}</option>` : voices.map(v =>
     `<option value="${esc(voiceKey(v))}" ${v === cur ? "selected" : ""}>${esc(v.name)} · ${esc(langName(v.lang))}${v.localService ? "" : " · needs internet"}</option>`).join("");
-  const n = $("voicenote"); if (n) n.textContent = !voices.length ? "" : cur && !cur.localService ? "This voice needs internet. Without it, another one speaks." : voiceTier(voices[0]) >= 2 ? "" : `This device only has basic, robotic voices. For a natural one: ${VOICE_HELP}`;
+  const n = $("voicenote"); if (n) n.textContent = !voices.length ? robot ? `This browser only has a robotic voice, ${cur ? "used until the backup voice has been downloaded" : "so the backup voice speaks"}. For a natural one: ${VOICE_HELP}` : "" : cur && !cur.localService ? "This voice needs internet. Without it, another one speaks." : voiceTier(voices[0]) >= 2 ? "" : `This device only has basic, robotic voices. For a natural one: ${VOICE_HELP}`;
 }
 async function loadStation() {
   stnBusy = true;
