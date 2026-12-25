@@ -205,6 +205,11 @@ async function foxStart() {
   };
   await fox.send("session.new", {capabilities: {}}); await fox.send("session.subscribe", {events: ["log.entryAdded"]});
 }
+// What this test's questions wait for, and what still answers: Firefox itself, or the same page when it is asked again.
+async function foxStill() {
+  const mine = [...fox.waiting.values()].filter(x => x[3] === opened.getStore()), said = p => Promise.race([p.then(() => "answers", e => `says ${e.message}`), sleep(5000).then(() => "is silent")]), page = mine.find(x => x[2])?.[2];
+  return `Not answered by Firefox: ${mine.map(x => x[4]).join() || "nothing"}. Now Firefox ${await said(fox.send("session.status"))}${page ? `, its page ${await said(fox.send("script.evaluate", {expression: "1", target: {context: page}, awaitPromise: false}))}` : ""}`;
+}
 // Beside other tests a tab opens behind the others: Firefox may never answer for one in front when another takes its place meanwhile.
 // A test that runs alone has its tab in front, as Firefox hardly draws one behind.
 async function firefoxTab(first) {
@@ -2962,7 +2967,7 @@ try {
   for (const [list, n] of [[alone, 1], [rest, +process.env.LANES || 12]]) await Promise.all(Array.from({length: n}, async () => {
     for (let next; (next = list.pop());) await opened.run(Object.assign([], {test: String(next[1]), alone: list === alone, mocks: []}), async () => {
       const [name, test] = next;
-      let late; const limit = new Promise((_, no) => { late = setTimeout(() => no(Error(`No end after ${TEST_MS / 60000} minutes. Asked last: ${opened.getStore().asked}${FIREFOX ? `. Not answered by Firefox: ${[...fox.waiting.values()].filter(x => x[3] === opened.getStore()).map(x => x[4]).join() || "nothing"}` : ""}`)), TEST_MS); });
+      let late; const limit = new Promise((_, no) => { late = setTimeout(async () => no(Error(`No end after ${TEST_MS / 60000} minutes. Asked last: ${opened.getStore().asked}${FIREFOX ? `. ${await foxStill()}` : ""}`)), TEST_MS); });
       try { await Promise.race([test(), limit]); console.log(`ok    ${name}`); } catch (e) { failed++; console.log(`FAIL  ${name}\n      ${e.message}`); }
       clearTimeout(late);
       await Promise.race([sleep(10000), (async () => { await Promise.all(opened.getStore().map(t => t.close())); await (await opened.getStore().context)?.close(); if (opened.getStore().user) await fox.send("browser.removeUserContext", await opened.getStore().user); })()]);
