@@ -120,6 +120,8 @@ class Sim:
         for key in ("controller", "usb", "old", "on"):
             if key in q:
                 setattr(self, key, q[key] == "1")
+        if q.get("on") == "0":
+            self.into = False   # also once a restart under way is over
         self.board = int(q.get("board", self.board))
         self.lost_pct = float(q.get("lost", self.lost_pct))
         self.trouble = q.get("trouble", self.trouble)
