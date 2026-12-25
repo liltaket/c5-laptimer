@@ -1496,6 +1496,8 @@ const TESTS = {
     const {t, pair, said, press, owner, named} = await tied("first"); same("nothing asked of the dongle", (await pair()).mock, []); same("its battery's level", await t.js(`$("bstat").querySelector(".gg text").textContent === String(power().bat_pct)`), true); same("no owner yet", /No owner/.test(await t.js(`$("mytimers").textContent`)), true);
     // It turns once, for 1.6 s, and a slow computer draws two pictures of that: so the page notes it, as a look now and then may miss it.
     await t.js(`{ window.TURNED = []; new MutationObserver(() => { if ($("pair")?.querySelector(".tim.real.turning > canvas.gl")) TURNED.push($("pair").querySelector(".off img").naturalWidth > 600); }).observe(document.body, {subtree: true, childList: true, attributes: true, attributeFilter: ["class"]}); }`);
+    // The page waits half a second for the pictures and then draws the timer itself, which does not turn: here they have come first.
+    await t.js("askLooks()"); same("the pictures, and WebGL to turn them", await t.js(`[!!looks, !!document.createElement("canvas").getContext("webgl")]`), [true, true]);
     await press("first"); await until("it comes", () => t.js("TURNED.length > 0")); same("the timer's own picture, which turns", await t.js("TURNED[0]"), true);
     await said("Is this your timer?"); await until("it stands", () => t.js(`!$("pair").querySelector("canvas.gl")`));
     const mark = () => t.js(`(() => { const c = $("pair").querySelector(".off canvas"), w = c.getBoundingClientRect().width * devicePixelRatio; return [Math.abs(c.width - w) < 2, c.getContext("2d").getImageData(0, 0, c.width, c.height).data.some(v => v > 60), Math.round(w)]; })()`);
