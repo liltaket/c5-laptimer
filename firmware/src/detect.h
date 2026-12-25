@@ -180,6 +180,10 @@ public:
     // liveTime: a LapRF client runs a race: from its start on, no pass from
     // before it is handed over late.
     void tick(uint64_t nowUs, bool maySave = true, bool liveTime = false);
+    // A guest has the timer: from now on only what held at true is saved, and
+    // with false it holds again. A guest's channel would else make the owner's
+    // calibration forgotten for good (retuned()). The same twice does nothing.
+    void guest(bool on);
 
     SeatView view(unsigned seat) const;
     // Bit per seat with passes from sinceUs on that are held back, and may
@@ -235,6 +239,8 @@ private:
     bool saveFailed_ = false;
     uint64_t failedSaveUs_ = 0;
     uint32_t saveFailures_ = 0;
+    bool guest_ = false;
+    uint8_t owners_[kStoredSize];   // while guest_, as it is stored
 
     float exitFor(float threshold) const;
     void trackFloor(Seat& s, uint32_t dtUs);
@@ -249,8 +255,15 @@ private:
     void agree(Seat& s, const AutoFinder::Pass& p);
     SeatState stateOf(const Seat& s) const;
     void clear(Seat& s);
-    size_t serialize(uint8_t* out) const;
-    bool restore(const uint8_t* in, size_t size);
+    void serialize(uint8_t* out) const;   // kStoredSize bytes
+    // What is stored of a seat.
+    struct Kept {
+        bool own;
+        Settings set;
+        uint16_t known;
+    };
+    static bool read(const uint8_t* in, Common* common, Kept (&seats)[kSeats]);
+    bool restore(const uint8_t* in);
 };
 
 }  // namespace detect

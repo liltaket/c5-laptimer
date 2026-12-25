@@ -149,6 +149,9 @@ bool queueChange(const detect::Change& c);
 // page's POST /api/cmd cmd=slot is (seat 0-7, gain -1 unchanged); false if
 // the queue stayed full.
 bool queueSlot(unsigned seat0Based, bool on, uint16_t mhz, uint16_t threshold, int gain);
+// timing::guest() for the seats and the pass finder, in turn with the changes
+// queued before and after it; false if the queue stayed full.
+bool queueGuest(bool on);
 }  // namespace webui
 
 namespace power {
