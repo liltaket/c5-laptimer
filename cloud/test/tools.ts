@@ -62,7 +62,7 @@ export class Page {
   timers: { at: number; fn: () => void }[] = []; states: State[] = [];
   net: "on" | "off" | "deaf" = "on";      // deaf: the request arrives, its answer does not
   sent: any[] = []; ip = newCaller(); failing = ""; base = BASE;
-  answer: (() => Response) | null = null; asked = 0;   // what the server would say, instead of what it says; and how many requests there were
+  answer: (() => Response) | null = null; asked = 0; hosts: string[] = [];   // what the server would say, instead of what it says; and how many requests there were
   held: Promise<void> | null = null;      // answers come only after this
   private under = 0;                      // requests not answered yet
   share: ReturnType<typeof makeShare> = this.load();
@@ -72,7 +72,7 @@ export class Page {
     return this.share = makeShare({
       base: this.base, ...(this.kind === "history" ? { kind: "history" as const, gap: 60_000, beat: 0 } : {}), read: k => this.store.get(k) ?? null, write: (k, t) => { if (t === null) this.store.delete(k); else this.store.set(k, t); },
       say: s => this.states.push(s), now: () => this.time + this.skew, tick: () => this.time, later: (fn, ms) => this.timers.push({ at: this.time + ms, fn }),
-      ask: async (url, init) => { this.under++; this.asked++; try {
+      ask: async (url, init) => { this.under++; this.asked++; this.hosts.push(new URL(url as string).host); try {
         if (this.answer) return this.answer();
         if (this.net === "off") throw new TypeError("Failed to fetch");
         if (new URL(url as string).pathname === this.failing) return new Response('{"error":"fault"}', { status: 500 });

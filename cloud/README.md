@@ -98,7 +98,8 @@ const v = shareView(); if (v) share.sync(v);
 - `start(code)`: the browser keeps the code, for this `base` only: another server is never sent it. A wrong one is forgotten,
   and `start()` without one asks nothing. How it is typed does not matter, large or small, with or without dashes.
 - **The code belongs in this browser and nowhere else**, not on the dongle: whoever is on its network can read what it keeps.
-- With another `base` everything kept for the one before is dropped. Its links end and are deleted by themselves.
+- `base` is where new links are opened. A link that is open, and earlier ones, stay with the server they were opened on, so make the
+  uploader also when there is no address any more but a link is still kept.
 - It never asks more than 1,800 times a day, whatever goes wrong. A refusal is waited for as long as the server says, also over a reload.
 - `start()` makes a link. `end()` stops it, friends can still read it. `erase()` deletes it from the server. `forget()`
   clears this browser only. `retry()` tries now, for the browser's `online` event.

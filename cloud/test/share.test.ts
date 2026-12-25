@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type { View } from "../page/share.js";
-import { CODE, Friend, newCaller, Page, post, T0, view } from "./tools";
+import { BASE, CODE, Friend, newCaller, Page, post, T0, view } from "./tools";
 
 const MIN = 60_000, HOUR = 60 * MIN;
 const ids = (f: Friend) => [...f.laps.keys()].map(id => +id.split(":")[1]!);
@@ -263,7 +263,15 @@ describe("the uploader", () => {
     page.share.start("not-the-right-one"); await page.pass(100); expect(page.state).toMatchObject({ step: "stopped", why: "code", code: false }); expect([...page.store.values()].join()).not.toContain("not-the"); expect(page.sent.length).toBe(1); await page.pass(HOUR); expect(page.sent.length).toBe(1); expect(error).toHaveBeenCalled();
     await page.open(); page.share.end(); await page.pass(3000); page.load(); page.share.start(); await page.pass(100); expect(page.state).toMatchObject({ step: "live", code: true });
     expect(page.states.every(s => !JSON.stringify(s).includes(CODE))).toBe(true);
-    page.base = "https://another.example"; page.load(); page.share.tell(); expect(page.state).toMatchObject({ step: "off", code: false, old: [], url: "" }); page.share.start(); await page.pass(3000); expect(page.sent.filter(b => b.code).length).toBe(3);
+  });
+  it("leaves an open link with its server when the address changes, and the code goes to no other", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {}); const page = new Page(), here = new URL(BASE).host, id = await page.open(), url = page.state.url;
+    page.base = "https://another.example"; page.load(); page.hosts = []; page.sent = []; await page.pass(20_000); expect(page.state).toMatchObject({ step: "live", url, code: false });
+    page.share.sync(view(page, [1, 2])); await page.pass(3000); expect((await Friend.at(id)).laps.size).toBe(2);
+    page.share.end(); await page.pass(3000); expect(page.state.step).toBe("ended"); page.share.start(); await page.pass(3000); expect(page.state).toMatchObject({ step: "stopped", why: "code" });
+    expect(new Set(page.hosts)).toEqual(new Set([here])); expect(JSON.stringify(page.sent)).not.toContain(CODE);
+    page.hosts = []; page.share.start("the-other-server-s-code"); await page.pass(100); expect(page.hosts).toEqual(["another.example"]);   // only the new one's own code
+    page.hosts = []; page.share.erase(id); await page.pass(3000); expect(page.hosts).toEqual([here]); expect(await post(`/api/links/${id}/erase`, { key: "A".repeat(43) }).then(r => r.status)).toBe(404);
   });
   it("is told why no link is opened, and does not ask again by itself", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});

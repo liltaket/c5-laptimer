@@ -22,7 +22,7 @@ const REFUSED = /** @type {Record<string, string>} */ ({"full today": "today", "
  * @param {{n: number, rows: string[]}} qr */
 export const qrPath = ({n, rows}) => rows.map((row, y) => [...BigInt("0x" + row).toString(2).padStart(n, "0")].map((dot, x) => dot === "1" ? `M${x} ${y}h1v1h-1z` : "").join("")).join("");
 
-/** `kind`: a live link, or the pilot's history. `gap`: a batch at most this often (ms). `beat`: how often the server hears from a page with nothing new, 0 for never.
+/** `base`: the server that new links are opened on. One that was opened stays with its own, wherever new ones go. `kind`: a live link, or the pilot's history. `gap`: a batch at most this often (ms). `beat`: how often the server hears from a page with nothing new, 0 for never.
  * `now` is the time of day, which somebody may set; what has passed since is measured with `tick`.
  * @param {{base: string, kind?: "links"|"history", gap?: number, beat?: number, read: (key: string) => string|null, write: (key: string, text: string|null) => void, say: (s: State) => void,
  *   ask?: typeof fetch, now?: () => number, tick?: () => number, later?: (fn: () => void, ms: number) => unknown}} o */
@@ -31,15 +31,15 @@ export function makeShare({base, kind = "links", gap = GAP_MS, beat = 60000, rea
   // Kept in the browser: the link and its key, what the server has been told or is about to be (known: lap id -> [session, what it says, its start and end on the timer's clock]),
   // what still has to go up (put, del, sets), the batch on its way (out), which stays the same until it is answered, what the server has been told
   // of each session (says), how many laps were left when the link ended and why it did (lost, cut), until when there is no use in asking (hold),
-  // which server all of it is about (base), and the keys of earlier links (old).
-  const fresh = (/** @type {{id: string, key: string, gone: number, erase?: boolean}[]} */ old = []) => ({base, since: 0, step: /** @type {State["step"]} */ ("off"), hold: 0, id: "", key: "", url: "", qr: /** @type {State["qr"]} */ (null), ends: 0, gone: 0, n: 0, why: "",
+  // which server has the link (base), and the keys of earlier links, with theirs (old).
+  const fresh = (/** @type {{id: string, key: string, gone: number, base: string, erase?: boolean}[]} */ old = []) => ({base, since: 0, step: /** @type {State["step"]} */ ("off"), hold: 0, id: "", key: "", url: "", qr: /** @type {State["qr"]} */ (null), ends: 0, gone: 0, n: 0, why: "",
     clocks: /** @type {{boot: string|number, base: number}[]} */ ([]), known: /** @type {Record<string, [string, string, number, number]>} */ ({}), put: /** @type {Record<string, any>} */ ({}),
     del: /** @type {{id: string, s: string, p: string}[]} */ ([]), sets: /** @type {any[]} */ ([]), says: /** @type {Record<string, string>} */ ({}), out: /** @type {any} */ (null), lost: 0, cut: "", old});
   let asked = {day: "", n: 0};   // also here, for a browser that keeps nothing
   let seen = /** @type {string|null} */ (null), k = load(), busy = false, soon = false, tries = 0, since = 0, sentAt = -Infinity, watching = 0, timer = 0, heard = /** @type {{boot: string|number, timer: number, at: number, on: number, age: number}|null} */ (null);
   let wish = /** @type {(() => boolean)|null} */ (null);   // what the pilot asked for in this tab; it answers true while it is not done
 
-  function load() { seen = read(KEY); try { const x = {...fresh(), ...JSON.parse(seen || "{}")}; if (x.base !== base) return fresh(); x.old = x.old.filter((/** @type {any} */ o) => o.gone > now()); return x; } catch { return fresh(); } }
+  function load() { seen = read(KEY); try { const x = {...fresh(), ...JSON.parse(seen || "{}")}; x.old = x.old.filter((/** @type {any} */ o) => o.gone > now()); return x; } catch { return fresh(); } }
   const keep = () => { if (holds()) write(KEY, seen = k.step === "off" && !k.old.length ? null : JSON.stringify(k)); };
   const left = () => Object.keys(k.put).length + (k.out?.put.length || 0);
   /** For how long the server need not be asked (ms). A clock that was set back does not make it longer than a day. */
@@ -49,7 +49,7 @@ export function makeShare({base, kind = "links", gap = GAP_MS, beat = 60000, rea
   const tell = () => say({step: k.step, waiting: tries > 0 || active() && held() > 0, since: since || (held() ? k.since : 0), code: !!code(), left: left(), url: k.url, qr: k.qr, ends: k.ends, watching, why: k.step === "ended" ? k.cut : k.why, lost: k.lost, old: k.old.map((/** @type {any} */ o) => ({id: o.id, gone: o.gone, erasing: !!o.erase}))});
   const active = () => ["opening", "live", "ending", "erasing"].includes(k.step) || k.old.some((/** @type {any} */ o) => o.erase);
   /** The keys of earlier links, with this one's: the pilot can delete it as long as the server has it. */
-  const retired = () => kind === "links" && k.id ? [...k.old, {id: k.id, key: k.key, gone: k.gone}] : k.old;
+  const retired = () => kind === "links" && k.id ? [...k.old, {id: k.id, key: k.key, gone: k.gone, base: k.base}] : k.old;
 
   // One tab of a browser sends, and only that one writes what is kept. The others look, and take over when it is gone or
   // put to sleep, or when the pilot does something in one of them.
@@ -83,11 +83,11 @@ export function makeShare({base, kind = "links", gap = GAP_MS, beat = 60000, rea
     const n = Math.max(was?.day === day ? was.n || 0 : 0, asked.day === day ? asked.n : 0); if (n >= ASKS + (last ? 20 : 0)) return false;
     asked = {day, n: n + 1}; write(ASKED, JSON.stringify(asked)); return true;
   }
-  /** @param {string} path @param {object} body @param {boolean} [last] */
-  async function post(path, body, last = false) {
+  /** @param {string} at whose server @param {string} path @param {object} body @param {boolean} [last] */
+  async function post(at, path, body, last = false) {
     if (!counted(last)) throw Object.assign(new Error("This browser has asked too often today"), {why: "today", error: "full today", wait: Math.ceil((DAY_MS - now() % DAY_MS) / 1000)});
     // Plain text makes it a simple request: no second one before it to ask whether it may be sent.
-    const r = await ask(`${base}/api/${kind}${path}`, {method: "POST", body: JSON.stringify({v: 1, ...body}), headers: {"Content-Type": "text/plain"}, signal: AbortSignal.timeout(TIMEOUT_MS)});
+    const r = await ask(`${at}/api/${kind}${path}`, {method: "POST", body: JSON.stringify({v: 1, ...body}), headers: {"Content-Type": "text/plain"}, signal: AbortSignal.timeout(TIMEOUT_MS)});
     const data = await r.json().catch(() => null);   // a network's own login page, say: no answer from the server
     if (!data || r.status >= 500 || r.status === 429) throw Object.assign(new Error(`HTTP ${r.status}`), {why: !data ? "" : data.error === "full today" ? "today" : "busy", error: data?.error, wait: Number(r.headers.get("Retry-After")) || 0});
     return {status: r.status, data};
@@ -118,14 +118,14 @@ export function makeShare({base, kind = "links", gap = GAP_MS, beat = 60000, rea
     const old = sends && tries % 2 ? undefined : k.old.find((/** @type {any} */ o) => o.erase);   // after a failure every second try goes to the laps
     try {
       if (old) {
-        const {status, data} = await post(`/${old.id}/erase`, {key: old.key}, true);
+        const {status, data} = await post(old.base, `/${old.id}/erase`, {key: old.key}, true);
         if (!holds()) return;
         if (status === 200 || status === 404) k.old = k.old.filter((/** @type {any} */ o) => o.id !== old.id);
         else { wish = null; for (const o of k.old) if (o.id === old.id) delete o.erase; if (k.step === "erasing") stop(data.error); else console.error("Not deleted:", data.error); }
         if (k.step === "erasing" && !k.old.some((/** @type {any} */ o) => o.erase)) k = fresh(k.old);
         wait = 0;
       } else if (k.step === "opening") {
-        const mine = code(), {status, data} = kind === "links" && !mine ? {status: 403, data: {error: "code"}} : await post("", {code: mine});
+        const mine = code(), {status, data} = kind === "links" && !mine ? {status: 403, data: {error: "code"}} : await post(k.base = base, "", {code: mine});
         if (k !== me || !holds()) return;   // called off meanwhile: the empty link ends by itself
         if (status === 201) { Object.assign(k, {step: "live", id: data.id, key: data.key, url: data.url, qr: data.qr, ends: data.ends, gone: data.gone}); wait = 0; }
         else { if (data.error === "code") write(CODE, null); stop(data.error); }
@@ -134,7 +134,7 @@ export function makeShare({base, kind = "links", gap = GAP_MS, beat = 60000, rea
         if (k.out) {
           const {n, tag: t, set, put, del, end} = k.out, clock = clockOf(heard?.boot);   // `tick` may stand still while the computer sleeps: an age is what the clock that says most says
           // A history takes the time of day: laps may wait until the computer has slept, and only the day has to be right.
-          const {status, data} = await post(`/${k.id}`, {key: k.key, n, tag: t, now: Math.round(kind === "links" && heard && clock ? clock.base + heard.timer + tick() - heard.at : now()), ...(heard ? {age: Math.round(heard.age + Math.max(tick() - heard.at, now() - heard.on))} : {}), set, put, del, end}, bare());
+          const {status, data} = await post(k.base, `/${k.id}`, {key: k.key, n, tag: t, now: Math.round(kind === "links" && heard && clock ? clock.base + heard.timer + tick() - heard.at : now()), ...(heard ? {age: Math.round(heard.age + Math.max(tick() - heard.at, now() - heard.on))} : {}), set, put, del, end}, bare());
           if (k !== me || !holds()) return;   // deleted meanwhile, or another tab goes on: this answer changes nothing
           if (status === 200) { k.n = n; k.out = null; k.ends = data.ends; watching = data.watching; sentAt = tick(); if (end && k.step === "ending") k.step = "ended"; wait = Object.keys(k.put).length >= BATCH ? GAP_MS : gap; }
           else if (status === 409) { k.n = data.n; k.out.n = data.n + 1; wait = 0; }   // another tab has sent meanwhile; a lap that goes up again only takes its own place
@@ -215,7 +215,7 @@ export function makeShare({base, kind = "links", gap = GAP_MS, beat = 60000, rea
     /** Deletes a link and everything in it from the server: this one, or an earlier one. @param {string} [id] */
     erase(id = k.id) {
       if (!id) return this.forget();
-      act(() => { if (k.id === id) k = {...fresh([...k.old, {id, key: k.key, gone: k.gone}]), step: "erasing"}; const o = k.old.find((/** @type {any} */ o) => o.id === id); if (o) { o.erase = true; k.hold = 0; } return !!o; });
+      act(() => { if (k.id === id) k = {...fresh([...k.old, {id, key: k.key, gone: k.gone, base: k.base}]), step: "erasing"}; const o = k.old.find((/** @type {any} */ o) => o.id === id); if (o) { o.erase = true; k.hold = 0; } return !!o; });
     },
     /** Back to nothing shared, in this browser only. The key of a link stays among the earlier ones; that of a history does not. */
     forget() { const {id} = k; act(() => { const is = k.id === id && k.step !== "off"; if (is) k = fresh(retired()); return is; }); },
