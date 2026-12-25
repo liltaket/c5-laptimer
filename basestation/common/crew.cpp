@@ -70,7 +70,7 @@ void Crew::take(Other& o, unsigned place, const Pairs::Timer& t, bool wasOff, ui
     o.link->setModulation(modulation());
     o.link->hush(speed_ != Speed::Home);
     if (wasOff) o.link->likelyOff();
-    o.link->pair(*t.pair, random_);
+    o.link->pair(*t.pair, random_, t.id);
     o.id = t.id, o.net = t.pair->net, o.place = place, o.sinceMs = nowMs;
 }
 
@@ -299,6 +299,12 @@ bool Crew::anyUp(uint32_t nowMs) const {
     for (const Other& o : others_)
         if (o.link && o.link->linkUp(nowMs)) return true;
     return false;
+}
+
+const char* Crew::raceHold(uint32_t nowMs) const {
+    for (const Other& o : others_)
+        if (o.link && o.link->linkUp(nowMs) && (o.link->raceHold() || o.link->roundOn())) return "a round is staged or runs on another timer: stop it first";
+    return nullptr;
 }
 
 Link* Crew::of(uint32_t id) {

@@ -184,12 +184,13 @@ public:
 
     // The timer this link is paired with: from now on every packet is
     // sealed (seal.h) and no other timer is heard. unpair(): any timer
-    // again, unsealed.
-    void pair(const seal::Pair& p, seal::Random random);
+    // again, unsealed. id: the timer's, told with what is known of it.
+    void pair(const seal::Pair& p, seal::Random random, uint32_t id = 0);
     void unpair();
     bool paired() const { return seal_.paired(); }
     // How many times pair() and unpair() have made it another timer's link.
     unsigned timerNo() const { return timerNo_; }
+    uint32_t timerId() const { return timerId_; }
     // Whose link it is, again the same after another one had it: the pair's
     // net, or everybody's.
     uint16_t net() const { return place_; }
@@ -553,6 +554,7 @@ private:
     void storePasses(const gate::Reply& r);
     void countDirections(const gate::Reply& r);
     int state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len) const;
+    void timerId(TextOut& j) const;
     void age(TextOut& j, uint32_t nowMs) const;
     void toTimer(TextOut& j) const;
     void fromTimer(TextOut& j) const;
@@ -563,6 +565,7 @@ private:
     uint16_t place_;         // the net this link has on the air
     unsigned silent_ = 0;    // polls lost in a row
     unsigned timerNo_ = 0;
+    uint32_t timerId_ = 0;   // 0: not known, or none
     Lent lent_;
     bool taking_ = false;
     uint32_t quietMs_ = 0, quietFromMs_ = 0;   // answers to another base station's pairing are due

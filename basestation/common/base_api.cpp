@@ -97,7 +97,9 @@ int Link::savedLaps(const char* form, char* out, size_t cap, size_t* len) {
     const bool all = works && givesSaved_ && savedRead_ && !savedNew_ && !savedMissing_ && copy_->whole(area) &&
                      (newest || savedAt_ == 0xFF);
     TextOut j{out, cap};
-    j.add("{\"saved\":{\"works\":%s,\"laps\":%u,\"all\":%s,\"clearing\":%s,\"area\":%u,\"newest\":%lu}", works ? "true" : "false",
+    j.add("{");
+    timerId(j);
+    j.add("\"saved\":{\"works\":%s,\"laps\":%u,\"all\":%s,\"clearing\":%s,\"area\":%u,\"newest\":%lu}", works ? "true" : "false",
           works ? copy_->laps(area) : 0, all ? "true" : "false", savedClearing() ? "true" : "false", area, (unsigned long)newest);
     long before;
     if (formInt(form, "before", &before)) {
@@ -154,7 +156,8 @@ int Link::savedModes(const char* form, char* out, size_t cap, size_t* len) {
 
 int Link::clearSaved(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len) {
     long to;
-    if (!formInt(form, "clear", &to) || to < 1) return error("need clear=<newest>", out, cap, len);
+    long area;
+    if (!formInt(form, "clear", &to) || to < 1 || !formInt(form, "area", &area)) return error("need clear=<newest>&area=<area>", out, cap, len);
     if (updating_) return error("the timer's firmware is being updated", out, cap, len);
     if (lent_.on) return error("the timer is lent: take it back first", out, cap, len);
     if (borrowed()) return error("the timer is borrowed: only its owner may", out, cap, len);
@@ -163,6 +166,7 @@ int Link::clearSaved(const char* form, uint32_t nowMs, char* out, size_t cap, si
     if (!givesSaved_) return error("the timer saves no laps", out, cap, len);
     if (roundOn() || lapRFRace_) return error("a round is staged or runs: stop it first", out, cap, len);
     if (copy_ && copy_->works() && !savedArea_) return error("the timer's laps are not read yet: try again in a minute", out, cap, len);
+    if (area != savedArea_) return error("the timer has begun its saved laps anew: look at them again first", out, cap, len);
     if (!copy_ || (laps::Place)to > copy_->newest(savedArea_)) return error("clear=<newest> is newer than any here", out, cap, len);
     if (!sendClear((laps::Place)to, nowMs)) return error("too many commands waiting", out, cap, len);
     clearTo_ = (laps::Place)to;
@@ -363,6 +367,12 @@ size_t Link::brief(uint32_t nowMs, char* out, size_t cap) const {
     return j.length();
 }
 
+// Whose answer it is: two timers can have the same number for their start.
+void Link::timerId(TextOut& j) const {
+    if (timerId_) j.add("\"timer_id\":\"%08lX\",", (unsigned long)timerId_);
+    else j.add("%s", "\"timer_id\":null,");
+}
+
 int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len) const {
     if (reading(nowMs))
         return reply(503, "{\"ok\":false,\"error\":\"reading the race from the timer\",\"reading\":true}", out, cap, len);
@@ -372,7 +382,9 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
     bool up = linkUp(nowMs);
     unsigned lostRecent = 0;
     for (unsigned i = 0; i < lossSeen_; ++i) lostRecent += (lossBits_ >> i) & 1;
-    j.add("{\"via\":\"gate\",\"run\":%lu,\"older_coming\":%s,\"link\":{\"up\":%s,", (unsigned long)run_, olderComing() ? "true" : "false", up ? "true" : "false");
+    j.add("{\"via\":\"gate\",");
+    timerId(j);
+    j.add("\"run\":%lu,\"older_coming\":%s,\"link\":{\"up\":%s,", (unsigned long)run_, olderComing() ? "true" : "false", up ? "true" : "false");
     age(j, nowMs);
     j.add("\"polls\":%lu,\"sent\":%lu,\"replies\":%lu,\"lost\":%lu,\"loss\":%u,\"send_fails\":%lu,"
           "\"foreign\":%lu,\"gaps\":%lu,\"lost_passes\":%lu,",

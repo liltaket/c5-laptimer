@@ -242,11 +242,19 @@ bool Device::unpack() {
         uint32_t t = taken_.load();
         if (t == n) break;
         unsigned slot = t % kRing;
-        if (!held_[slot].load() || pieceOf_[slot] != t) return false;
+        if (!held_[slot].load()) return false;
+        if (pieceOf_[slot] != t) {
+            // One already unpacked, sent again, that piece() took just as it
+            // became so: it would keep this piece out for good.
+            held_[slot].store(0);
+            return false;
+        }
         size_t len = pieceBytes(manifest_.payloadSize, t);
         if (!unpacker_.feed(ring_ + slot * kPieceBytes, len, t + 1 == n)) return fail(unpacker_.error()), false;
-        held_[slot].store(0);
+        // In this order: piece() takes none that is taken, and would fill a
+        // free slot with this one again.
         taken_.store(t + 1);
+        held_[slot].store(0);
     }
     if (taken_.load() < n) return true;
     state_.store((uint8_t)State::Verifying);

@@ -26,8 +26,9 @@ void Link::setModulation(const air::Modulation& m) {
     linkLostMs_ = 4 * (2 * maxAirMs + kReplyTurnMs) > kLinkLostMs ? 4 * (2 * maxAirMs + kReplyTurnMs) : kLinkLostMs;
 }
 
-void Link::pair(const seal::Pair& p, seal::Random random) {
+void Link::pair(const seal::Pair& p, seal::Random random, uint32_t id) {
     seal_.pair(p, random);
+    timerId_ = id;
     ++timerNo_;
     lent_ = Lent();
     taking_ = false;
@@ -137,6 +138,7 @@ void Link::heardLent(const gate::Reply& r, uint32_t nowMs) {
 
 void Link::unpair() {
     seal_.unpair();
+    timerId_ = 0;
     ++timerNo_;
     lent_ = Lent();
     taking_ = false;

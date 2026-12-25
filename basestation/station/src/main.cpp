@@ -575,6 +575,7 @@ int api(const char* method, const char* path, const char* form, size_t* len) {
     Shared shared;
     if (!strcmp(path, "/api/station") && !strcmp(method, "GET")) return stationApi(form, answer, sizeof answer, len);
     if (!strcmp(path, "/api/course") || !strcmp(path, "/api/splits")) return courseBoard.api(method, path, form, answer, sizeof answer, len);
+    if (!strcmp(path, "/api/goggles") && gate.otherTimer(form, answer, sizeof answer, len)) return 400;
     if (!strcmp(path, "/api/goggles")) return gogglesApi(method, form, answer, sizeof answer, len);
     if (!strcmp(path, "/api/sim")) return simApi(method, form, answer, sizeof answer, len);
     return gate.api(method, path, form, ownUpdate(), simWanted, millis(), answer, sizeof answer, len);
@@ -783,11 +784,16 @@ void uploadDone() {
 // (self_turn.h). Not while a race runs or the timer's pieces are sent: each
 // flash erase holds both tasks up, and the restart drops LapRF clients.
 const char* selfRefused = kNoFile;
+// Of any timer: the restart loses what each of them tells meanwhile. Under Shared.
+const char* anyRace() {
+    const char* race = station.raceHold(millis());   // now may be from before the last answer
+    return race ? race : crew.raceHold(millis());
+}
 uint32_t selfFrom = 0;
 const char* selfAgainst(bool begins = false) {
     if (simWanted) return kNotInSim;
     Shared shared;
-    const char* race = station.raceHold(millis());
+    const char* race = anyRace();
     return begins ? turn.begin(updater.step(), race) : turn.against(updater.step(), race);
 }
 // What is written and may start now does; one that may not is dropped.
@@ -796,7 +802,7 @@ void selfStep(uint32_t now) {
     const char* why = nullptr;
     {
         Shared shared;
-        go = turn.step(updater.step(), station.raceHold(millis()), &why);   // now may be from before the last answer
+        go = turn.step(updater.step(), anyRace(), &why);
         if (go == selfUpdate::Turn::Go::Drop) updater.note(now, "base station: its new image dropped, it stays as it is");
         if (go == selfUpdate::Turn::Go::Start) updater.note(now, "base station: restarts into its new image");
     }
@@ -946,7 +952,7 @@ void radioStep() {
         const bool mayErase = txOwner == Tx::None && !station.busy(now) && !updater.active() && !pairs.active();
         lapCopy.tick(now, mayErase);
         modeCopy.tick(now, mayErase);
-        keptItems.tick(now, mayErase && !simWanted && !station.raceHold(now));   // nor while a round or the sticks would feel it
+        keptItems.tick(now, mayErase && !simWanted && !station.raceHold(now) && !crew.raceHold(now));   // nor while a round or the sticks would feel it
     }
     char text[80];
     if (station.wall().news(text, sizeof text)) say("# time: %s", text);
