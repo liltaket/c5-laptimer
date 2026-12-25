@@ -4,7 +4,7 @@
 // one is closed, stops answering, or is hidden while the other is not. Another device, or the timer's page beside
 // the base station's, cannot be reached from here. (navigator.locks would do, but needs https.)
 const chan = window.BroadcastChannel ? new BroadcastChannel("c5voice") : null;
-const ANSWER_MS = 250, SETTLE_MS = 60, SAID_MS = 10000;
+const ANSWER_MS = 250, HEARD_MS = 1500, SETTLE_MS = 60, SAID_MS = 10000;
 let answered = null;               // called with true when the tab that speaks answers, with false when it gives way
 let settling = null;
 const saidElsewhere = new Map();   // callout: when another tab took it
@@ -85,10 +85,10 @@ const caughtUp = () => new Promise(resolve => { const c = new MessageChannel(); 
 function settleSpeech() {
   return settling ??= (async () => {
     if (speaker?.id === TAB) return;
-    const since = performance.now() - ANSWER_MS, answer = ask => new Promise(resolve => { answered = resolve; setTimeout(resolve, ANSWER_MS); ask?.(); });
-    let taken = await answer(() => chan.postMessage({ask: rank(), id: TAB}));
-    // Another tab that asked at the same time and comes before this one is let go first: on a slow computer its claim can come later than SETTLE_MS.
-    if (taken === undefined && [...asked].some(([id, a]) => a.at > since && (a.rank > rank() || a.rank === rank() && id > TAB))) taken = await answer();
+    const since = performance.now() - ANSWER_MS, answer = (ms, ask) => new Promise(resolve => { answered = resolve; setTimeout(resolve, ms); ask?.(); });
+    let taken = await answer(ANSWER_MS, () => chan.postMessage({ask: rank(), id: TAB}));
+    // Another tab that asked at the same time and comes before this one is let go first, and has longer: it is there, and on a slow computer its claim can come late.
+    if (taken === undefined && [...asked].some(([id, a]) => a.at > since && (a.rank > rank() || a.rank === rank() && id > TAB))) taken = await answer(HEARD_MS);
     if (!taken) { claimSpeech(); await new Promise(resolve => setTimeout(resolve, SETTLE_MS)); }   // time for a tab that asked at the same moment
   })().finally(() => { answered = settling = null; });
 }

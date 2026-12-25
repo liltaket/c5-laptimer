@@ -467,10 +467,12 @@ const TESTS = {
     if (heard.flat().length !== called.length) throw Error(`${called.length} passes, heard ${JSON.stringify(heard)}`);
   },
   async "two tabs that take over at the same moment say it once, also when they hear each other late"() {
-    const [a, b, c] = [await open("both"), await open("both"), await open("both")], n = async t => said(await t.heard()).length;
-    for (const t of [a, b, c]) { await t.tap(); await t.clear(); }
-    for (const t of [a, b]) await t.js(`{ const post = chan.postMessage.bind(chan); chan.postMessage = m => { if (m.claim || m.said) setTimeout(post, 120, m); else post(m); }; }`);
-    await c.js("chan.onmessage = null; 0"); await Promise.all([a, b].map(t => t.js(`callout({...${lap}, key: "both"})`))); await sleep(400); same("once", await n(a) + await n(b), 1);
+    for (const late of [120, 500]) {
+      const [a, b, c] = await Promise.all([0, 1, 2].map(() => open(`both${late}`))), n = async t => said(await t.heard()).length;
+      for (const t of [a, b, c]) { await t.tap(); await t.clear(); }
+      for (const t of [a, b]) await t.js(`{ const post = chan.postMessage.bind(chan); chan.postMessage = m => { if (m.claim || m.said) setTimeout(post, ${late}, m); else post(m); }; }`);
+      await c.js("chan.onmessage = null; 0"); await Promise.all([a, b].map(t => t.js(`callout({...${lap}, key: "both"})`))); await sleep(400); same(`${late} ms late: once`, await n(a) + await n(b), 1);
+    }
   },
   async "another tab takes over when the one that speaks is closed, or stops answering"() {
     const [a, b, c] = [await open("close"), await open("close"), await open("close")], n = async t => said(await t.heard()).length;
