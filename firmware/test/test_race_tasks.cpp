@@ -50,8 +50,9 @@ esp_err_t esp_timer_stop(esp_timer_handle_t) {
 
 namespace leds {
 void raceState(uint8_t) {}
-void raceStaged(uint32_t) {}
-void raceCalledOff() {}
+static uint32_t shown = 0;   // the start they get ready for, 0 none
+void raceStaged(uint32_t startMs) { shown = startMs; }
+void raceCalledOff() { shown = 0; }
 }  // namespace leds
 
 // The other task's turn: once, when the lock is given back for the place-th time.
@@ -107,13 +108,32 @@ int main() {
         [&](int at) {
             check(second && second != first, "the other round was staged", __LINE__, at);
             check(stagedAt() == second, "a stop leaves the round it does not mean", __LINE__, at);
-            check(dueUs / 1000 == second, "and its start signal", __LINE__, at);
+            check(dueUs / 1000 == second && leds::shown == second, "and its start signal", __LINE__, at);
             clockUs = dueUs;
             dueUs = 0;
             startSignal(nullptr);
             race::View v;
             race::view(v);
             check(v.state == racelogic::State::Running, "which starts on time", __LINE__, at);
+        });
+    race::stop();
+
+    // Two starts at once, the page's and a base station's: the round that is
+    // staged in the end starts on time.
+    atEveryPlace(
+        [&] {
+            race::stop();
+            clockUs += 10000000;
+        },
+        [&] { race::start(3000); },
+        [&] {
+            race::stop();
+            clockUs += 1000;
+            race::start(5000);
+        },
+        [&](int at) {
+            check(stagedAt() && dueUs / 1000 == stagedAt(), "the start signal is the staged round's", __LINE__, at);
+            check(leds::shown == stagedAt(), "and what the LEDs get ready for", __LINE__, at);
         });
     race::stop();
 

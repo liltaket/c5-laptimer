@@ -100,14 +100,25 @@ bool begin() {
     return false;
 }
 
-// The LEDs learn that a round is staged. A stop, or LiveTime, may have ended
-// it from another task meanwhile, and told them so before this did.
-static void showStaged(uint32_t startMs) {
-    leds::raceStaged(startMs);
-    portENTER_CRITICAL(&lock);
-    const bool gone = lapRF || !session.busy();
-    portEXIT_CRITICAL(&lock);
-    if (gone) leds::raceCalledOff();
+// Tells the LEDs of the round that is staged, if one is, and times its start
+// signal. Another task may end it meanwhile, or stage another: then that one.
+static void prepareStaged() {
+    uint32_t told = 0;
+    for (;;) {
+        portENTER_CRITICAL(&lock);
+        const bool gone = lapRF || !session.busy();
+        const uint32_t startMs = !gone && session.state() == racelogic::State::Staging ? session.current()->startMs : 0;
+        portEXIT_CRITICAL(&lock);
+        if (told && gone) {
+            leds::raceCalledOff();
+            told = 0;
+            continue;
+        }
+        if (!startMs || startMs == told) return;
+        leds::raceStaged(startMs);
+        armStart(startMs);
+        told = startMs;
+    }
 }
 
 const char* start(int32_t delayMs, bool final, uint8_t finalLaps) {
@@ -120,8 +131,7 @@ const char* start(int32_t delayMs, bool final, uint8_t finalLaps) {
     if (!why) startMs = session.current()->startMs;
     portEXIT_CRITICAL(&lock);
     if (why) return why;
-    showStaged(startMs);
-    armStart(startMs);
+    prepareStaged();
     ESP_LOGW(kTag, "%s starts in %lu ms", final ? "final" : "round", (unsigned long)(startMs - nowMs()));
     return nullptr;
 }
@@ -140,6 +150,7 @@ bool stop(const uint32_t* startMs) {
     // next one sets it anew.
     if (was == racelogic::State::Running || was == racelogic::State::Finishing) leds::raceState(0);
     if (was == racelogic::State::Staging) leds::raceCalledOff();
+    prepareStaged();   // the next one, if it came before that
     ESP_LOGW(kTag, "race stopped");
     return true;
 }
@@ -184,12 +195,10 @@ void poll() {
     uint32_t r = esp_random();
     portENTER_CRITICAL(&lock);
     uint8_t e = session.step(nowMs(), r, lapRF != 0);
-    uint32_t startMs = (e & racelogic::kStaged) ? session.current()->startMs : 0;
     portEXIT_CRITICAL(&lock);
     after(e);
     if (e & racelogic::kStaged) {
-        showStaged(startMs);
-        armStart(startMs);
+        prepareStaged();
         ESP_LOGW(kTag, "next round staged");
     }
     portENTER_CRITICAL(&lock);
