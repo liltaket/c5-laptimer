@@ -189,6 +189,42 @@ static void settings() {
     CHECK(webui::detectSnapshot(&common, views, &current) && current && common.drop == 300);
 }
 
+// A guest's turn in between, all in the queue at once: what was asked before it
+// is the owner's, and the guest's last change is not.
+static void guest() {
+    struct : laprf::Port {
+        uint8_t kept[laprf::kStoredConfigurationSize] = {};
+        bool write(const uint8_t*, size_t) override { return true; }
+        void frequencies(const uint16_t*) override {}
+        bool loadConfiguration(uint8_t* data, size_t size) override { return memcpy(data, kept, size), true; }
+        bool saveConfiguration(const uint8_t* data, size_t size) override { return memcpy(kept, data, size), true; }
+    } port;
+    laprf::Core core(port), again(port);
+    detect::Detector detector;
+    laprf::SeatInfo seats[laprf::kSeats];
+    bool current = false;
+    detect::Change c = {};
+    c.seat = -1;
+    c.has = detect::Change::kDrop;
+    c.drop = 300;
+    CHECK(webui::queueChange(c) && webui::queueSlot(2, true, 5800, 1700, -1) && webui::queueGuest(true));
+    CHECK(webui::drain(core, detector, (uint64_t)nowUs));
+    c.drop = 500;
+    CHECK(webui::queueSlot(2, true, 5880, 1000, -1) && webui::queueChange(c));
+    CHECK(webui::seatSnapshot(seats, &current) && !current);
+    CHECK(webui::drain(core, detector, (uint64_t)nowUs));
+    CHECK(core.seatInfo(2).frequency == 5880 && detector.common().drop == 500);
+    c.drop = 600;
+    CHECK(webui::queueSlot(2, true, 5917, 1000, -1) && webui::queueChange(c) && webui::queueGuest(false));
+    CHECK(webui::queueGuest(false) && !webui::queueGuest(false));   // the queue is full
+    CHECK(webui::drain(core, detector, (uint64_t)nowUs));
+    webui::publish(core, detector, (uint64_t)nowUs);
+    CHECK(webui::seatSnapshot(seats, &current) && current && seats[2].frequency == 5800 && seats[2].threshold == 1700);
+    CHECK(detector.common().drop == 300);
+    again.begin((uint64_t)nowUs, true, 5658);
+    CHECK(again.seatInfo(2).enabled && again.seatInfo(2).frequency == 5800 && again.seatInfo(2).threshold == 1700);
+}
+
 // The watch task's step, until `tries` more tries have been made.
 static void retry(int tries) {
     for (int made = 0, steps = 0; made < tries && steps < 2000000; ++steps) {
@@ -204,6 +240,7 @@ static void deadChip() {
     CHECK(eth::failed() && !servers);
     CHECK(lines("W5500 does not answer on SPI") == 1);
     settings();
+    guest();
     retry(2);
     const long after = used;
     const size_t said = logged().size();

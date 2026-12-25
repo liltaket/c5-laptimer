@@ -764,6 +764,80 @@ void retuneForgets() {
     CHECK(d.view(0).state == detect::SeatState::Learning);   // as Auto from now on
 }
 
+// A guest's channel makes the timer forget a fly-through, but not the owner's.
+void guestLeavesNothing() {
+    Store store;
+    detect::Detector d(&store);
+    d.begin();
+    d.setMode(detect::Mode::Tuned);
+    CHECK(d.setPeak(0, 2900) && d.setPeak(1, 2500) && d.setDrop(300));
+    d.tick(0);
+    detect::Settings own;
+    own.sens = 900;
+    CHECK(d.setOwn(5, true) && d.setOwnSettings(5, own));   // not saved yet when the guest comes
+    d.guest(true);
+    d.retuned(0);
+    CHECK(d.view(0).cal == detect::Cal::Idle);
+    CHECK(d.setDrop(700) && d.setPeak(3, 1111) && d.setOwn(5, false));
+    d.guest(true);   // the same once more
+    d.tick(1000000);
+    {
+        // A restart now: the owner's, with what waited.
+        detect::Detector again(&store);
+        again.begin();
+        CHECK(again.common().drop == 300 && again.view(0).cal == detect::Cal::Done);
+        CHECK(again.view(5).own && again.view(5).set.sens == 900 && again.view(3).cal == detect::Cal::Idle);
+    }
+    d.setMode(detect::Mode::Manual);
+    d.tick(2000000);
+    d.guest(false);
+    feed(d, 0, 480, 0, 0.1);
+    feed(d, 1, 480, 0, 0.1);
+    CHECK(d.mode() == detect::Mode::Tuned && d.common().drop == 300 && !d.linked());
+    CHECK(d.view(0).cal == detect::Cal::Done && d.view(0).peak == 2900 && d.view(1).peak == 2500);
+    CHECK(d.view(3).cal == detect::Cal::Idle && d.view(5).own && d.view(5).set.sens == 900);
+    d.tick(3000000);
+    d.setPeak(0, 3000);   // from now on saved again
+    d.tick(4000000);
+    detect::Detector again(&store);
+    again.begin();
+    feed(again, 0, 480, 0, 0.1);
+    CHECK(again.mode() == detect::Mode::Tuned && again.view(0).peak == 3000 && again.view(3).cal == detect::Cal::Idle);
+
+    // What could not be saved before the guest came is tried again meanwhile.
+    store.fail = true;
+    d.setPeak(0, 2800);
+    d.tick(5000000);
+    d.guest(true);
+    d.retuned(0);
+    store.fail = false;
+    d.tick(5000000 + detect::kSaveRetryUs);
+    again.begin();
+    feed(again, 0, 480, 0, 0.1);
+    CHECK(again.view(0).peak == 2800);
+}
+
+// The guest changes one seat: the others go on as they are, with a pass that
+// waits for its time.
+void guestLeavesOthersAlone() {
+    detect::Detector plain, d;
+    size_t found = 0;
+    plain.begin();
+    d.begin();
+    for (uint64_t us = 0; us < 60000000; us += 1000) {
+        const double s = fmod(us / 1e6, 10) - 5;
+        const uint16_t wire = (uint16_t)((int)(400 + 2600 * exp(-s * s / 0.1)) & ~3);
+        if (us == 25100000) d.guest(true);
+        if (us == 26000000) d.retuned(3);
+        if (us == 45100000) d.guest(false);
+        laprf::PassFinder::Pass a = {}, b = {};
+        const bool was = plain.sample(0, wire, us, 2300, &a), is = d.sample(0, wire, us, 2300, &b);
+        CHECK(was == is && a.peakUs == b.peakUs && a.peak == b.peak);
+        found += is;
+    }
+    CHECK(found == 6);
+}
+
 void storeRoundTrip() {
     Store store;
     store.legacy = 640;   // a pass end saved by an older firmware
@@ -1543,6 +1617,8 @@ int main() {
     linkedAndOwn();
     calibration();
     retuneForgets();
+    guestLeavesNothing();
+    guestLeavesOthersAlone();
     storeRoundTrip();
     longPass();
     manualIsPlain();

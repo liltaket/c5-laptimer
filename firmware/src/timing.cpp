@@ -301,6 +301,18 @@ who::View whoFlies() {
     return v;
 }
 
+bool guest(bool on) {
+    static bool guested = false, listened = false;
+    if (on == guested) return true;
+    if (!webui::queueGuest(on)) return false;
+    race::guest(on);
+    findChannel(false);
+    if (on) listened = listenAsked;
+    listen(!on && listened);
+    guested = on;
+    return true;
+}
+
 bool raceRunning() { return race::active(); }
 
 bool receiverStopped() { return radioFault; }

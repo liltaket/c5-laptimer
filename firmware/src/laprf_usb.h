@@ -158,6 +158,10 @@ public:
     // the same minimum lap check. False if it was not reported.
     bool reportPass(uint8_t slot0Based, uint64_t peakMonoUs, uint16_t peak);
     void setDecoderId(uint32_t decoderId) { decoderId_ = decoderId; }
+    // A guest has the seats: from now on a save stores nothing, and with
+    // false every setting is again as it was at true, on the radio too. The
+    // same twice does nothing.
+    void guest(bool on, uint64_t nowUs);
     Counters counters() const { return counters_; }
 
 private:
@@ -224,6 +228,12 @@ private:
     uint64_t nextRssiUs_ = 0;
     uint64_t rtcAnchorMonoUs_ = 0;
     uint64_t rtcAnchorEpochUs_ = 0;
+    bool guest_ = false;
+    struct {
+        Setup seats[kSeats];
+        uint16_t statusIntervalMs;
+        uint32_t minimumLapMs;
+    } owners_ = {};   // while guest_
 
     void resetParser();
     void rejectPacket(bool timeout = false);
@@ -236,6 +246,7 @@ private:
     bool sendRssi(uint8_t seat);
     bool sendPassing(uint8_t seat, uint64_t peakMonoUs, uint16_t peak);
     uint64_t protocolTimeUs(uint64_t monoUs) const;
+    void take(const Setup (&next)[kSeats], uint64_t nowUs);
     void sendGains();
     void setRaceState(uint8_t state);
     void frequencyList(uint16_t* out) const;

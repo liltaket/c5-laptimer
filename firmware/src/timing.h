@@ -39,6 +39,13 @@ find::View channelFound();
 // race runs; at rest only for whether somebody does. Any task.
 void listen(bool on);
 who::View whoFlies();
+// A guest uses the timer (true) while its owner is away: seats, race format
+// and pass detection work as ever, but only the owner's are saved. With false
+// all of the owner's hold again, and the search for a channel and the listening
+// are as it left them. Passes held back until now come up to a few seconds
+// later. From the LoRa task only, not in a round. The same twice does nothing;
+// false if the scan task was busy, and nothing is done: ask again.
+bool guest(bool on);
 // For the status page.
 size_t describe(char* out, size_t cap);
 

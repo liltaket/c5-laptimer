@@ -27,6 +27,10 @@ bool clear();
 // never while a round runs.
 bool setFormat(const racelogic::Format& f);
 racelogic::Format format();
+// A guest has the timer: the format it sets is not saved, and with false the
+// owner's holds again, after the round if one is staged or runs. An auto-start
+// under way ends either way. The same twice does nothing.
+void guest(bool on);
 // A pass from the LapRF core, at its time on the timer's clock.
 void pass(uint8_t seat, uint64_t atUs);
 // The seats with passes held back from the round that runs (Session::hold).

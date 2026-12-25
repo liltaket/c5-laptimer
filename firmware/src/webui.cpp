@@ -72,7 +72,7 @@ struct Pass {
 
 
 struct Command {
-    uint8_t size;
+    uint8_t size;   // 0: queueGuest(bytes[0])
     uint8_t bytes[96];
 };
 
@@ -101,15 +101,19 @@ walltime::Clock* wall;   // in begin()'s memory; the web server's task only
 
 // ---- LapRF frames from the page ----
 
+bool queueCommand(const Command& c) {
+    if (!commands || xQueueSend(commands, &c, pdMS_TO_TICKS(100)) != pdTRUE) return false;
+    ++framesQueued;
+    return true;
+}
+
 // Queues one escaped frame (laprf::rfSetupFrame, saveFrame) for the scan task.
 bool queueFrame(const uint8_t* frame, size_t n) {
     Command c = {};
     if (!n || n > sizeof c.bytes) return false;
     memcpy(c.bytes, frame, n);
     c.size = (uint8_t)n;
-    if (!commands || xQueueSend(commands, &c, pdMS_TO_TICKS(100)) != pdTRUE) return false;
-    ++framesQueued;
-    return true;
+    return queueCommand(c);
 }
 
 // ---- HTTP helpers ----
@@ -743,14 +747,9 @@ void publish(const laprf::Core& core, const detect::Detector& detector, uint64_t
     portEXIT_CRITICAL(&lock);
 }
 
-bool drain(laprf::Core& core, detect::Detector& detector, uint64_t nowUs) {
+// The pass finder's changes. True if there were any.
+static bool drainChanges(detect::Detector& detector, uint64_t nowUs) {
     bool any = false;
-    Command c;
-    while (commands && xQueueReceive(commands, &c, 0) == pdTRUE) {
-        core.injectFrame(c.bytes, c.size, nowUs);
-        ++framesDrained;
-        any = true;
-    }
     detect::Change change;
     while (changes && xQueueReceive(changes, &change, 0) == pdTRUE) {
         // The page's handler checked the ranges: a refusal here is a defect.
@@ -764,6 +763,25 @@ bool drain(laprf::Core& core, detect::Detector& detector, uint64_t nowUs) {
         any = true;
     }
     return any;
+}
+
+bool drain(laprf::Core& core, detect::Detector& detector, uint64_t nowUs) {
+    bool any = false;
+    Command c;
+    while (commands && xQueueReceive(commands, &c, 0) == pdTRUE) {
+        if (c.size) {
+            core.injectFrame(c.bytes, c.size, nowUs);
+        } else {
+            drainChanges(detector, nowUs);   // whoever had the timer until now made them
+            // The seats first: other channels make the finder forget.
+            core.guest(c.bytes[0], nowUs);
+            detector.guest(c.bytes[0]);
+            changedDetect = true;
+        }
+        ++framesDrained;
+        any = true;
+    }
+    return drainChanges(detector, nowUs) || any;
 }
 
 bool seatSnapshot(laprf::SeatInfo out[laprf::kSeats], bool* current) {
@@ -804,6 +822,12 @@ bool queueChange(const detect::Change& c) {
 
 bool queueSlot(unsigned seat0Based, bool on, uint16_t mhz, uint16_t threshold, int gain) {
     return seat0Based < kSlots && slotFrame(seat0Based + 1, on, mhz, threshold, gain) && saveFrame();
+}
+
+bool queueGuest(bool on) {
+    Command c = {};
+    c.bytes[0] = on;
+    return queueCommand(c);
 }
 
 void pass(uint8_t slot, uint64_t peakMonoUs, uint16_t peak) {

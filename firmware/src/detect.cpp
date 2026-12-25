@@ -65,9 +65,9 @@ const char* calName(Cal c) {
 void Detector::begin() {
     common_ = Common{};
     for (auto& s : seats_) s = Seat{};
-    dirty_ = false;
+    dirty_ = guest_ = false;
     uint8_t blob[kStoredSize];
-    if (store_ && store_->load(blob, sizeof blob) && restore(blob, sizeof blob)) return;
+    if (store_ && store_->load(blob, sizeof blob) && restore(blob)) return;
     uint16_t drop;
     if (store_ && store_->loadLegacyDrop(&drop) && validDrop(drop)) {
         common_.drop = drop;
@@ -199,14 +199,35 @@ void Detector::tick(uint64_t nowUs, bool maySave, bool liveTime) {
     // A failed save stays due and is tried again kSaveRetryUs later.
     if (dirty_ && maySave && store_ && (!saveFailed_ || nowUs - failedSaveUs_ >= kSaveRetryUs)) {
         uint8_t blob[kStoredSize];
-        const size_t n = serialize(blob);
-        saveFailed_ = !store_->save(blob, n);
+        if (!guest_) serialize(blob);
+        saveFailed_ = !store_->save(guest_ ? owners_ : blob, kStoredSize);
         if (saveFailed_) {
             failedSaveUs_ = nowUs;
             ++saveFailures_;
         } else {
             dirty_ = false;
         }
+    }
+}
+
+void Detector::guest(bool on) {
+    if (on == guest_) return;
+    if (on) serialize(owners_);
+    guest_ = on;
+    Kept kept[kSeats];
+    Common common;
+    if (on || !read(owners_, &common, kept)) return;
+    setMode(common.mode);
+    common_ = common;
+    for (unsigned i = 0; i < kSeats; ++i) {
+        Seat& s = seats_[i];
+        s.own = kept[i].own;
+        s.set = kept[i].set;
+        if (s.known != kept[i].known) s.hasCalAt = false;
+        s.known = kept[i].known;
+        s.cal = s.known ? Cal::Done : Cal::Idle;
+        // From the owner's fly-through on, not from the guest's passes.
+        if (common.mode == Mode::Tuned && s.known) s.finder.reset();
     }
 }
 
@@ -437,7 +458,7 @@ void Detector::retuned(unsigned seat) {
     s.shape = Shape();
 }
 
-size_t Detector::serialize(uint8_t* out) const {
+void Detector::serialize(uint8_t* out) const {
     size_t n = 0;
     out[n++] = kStoredVersion;
     out[n++] = (uint8_t)((common_.linked ? 1 : 0) | (uint8_t)common_.mode << 1);
@@ -453,29 +474,38 @@ size_t Detector::serialize(uint8_t* out) const {
         n += 2;
     }
     put16(out + n, laprf::crc16Arc(out, n));
-    return n + 2;
 }
 
-bool Detector::restore(const uint8_t* in, size_t size) {
-    if (size != kStoredSize || in[0] != kStoredVersion || in[1] >> 1 > (uint8_t)Mode::Tuned) return false;
-    if (get16(in + size - 2) != laprf::crc16Arc(in, size - 2)) return false;
-    Common common;
-    common.mode = (Mode)(in[1] >> 1);
-    common.linked = in[1] & 1;
-    common.drop = get16(in + 5);
-    if (!getSettings(in + 2, &common.set) || !validDrop(common.drop)) return false;
-    Seat seats[kSeats];
+bool Detector::read(const uint8_t* in, Common* common, Kept (&seats)[kSeats]) {
+    if (in[0] != kStoredVersion || in[1] >> 1 > (uint8_t)Mode::Tuned) return false;
+    if (get16(in + kStoredSize - 2) != laprf::crc16Arc(in, kStoredSize - 2)) return false;
+    common->mode = (Mode)(in[1] >> 1);
+    common->linked = in[1] & 1;
+    common->drop = get16(in + 5);
+    if (!getSettings(in + 2, &common->set) || !validDrop(common->drop)) return false;
     size_t n = 7;
     for (auto& s : seats) {
         if (in[n] > 1 || !getSettings(in + n + 1, &s.set)) return false;
         s.own = in[n];
         s.known = get16(in + n + 4);
         if (s.known > 4095) return false;
-        if (s.known) s.cal = Cal::Done;
         n += 6;
     }
+    return true;
+}
+
+// Into seats that are new.
+bool Detector::restore(const uint8_t* in) {
+    Kept kept[kSeats];
+    Common common;
+    if (!read(in, &common, kept)) return false;
     common_ = common;
-    for (unsigned i = 0; i < kSeats; ++i) seats_[i] = seats[i];
+    for (unsigned i = 0; i < kSeats; ++i) {
+        seats_[i].own = kept[i].own;
+        seats_[i].set = kept[i].set;
+        seats_[i].known = kept[i].known;
+        if (kept[i].known) seats_[i].cal = Cal::Done;
+    }
     return true;
 }
 
