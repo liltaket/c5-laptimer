@@ -53,6 +53,9 @@ struct World {
     int wrongReg;        // of this register alone, not 0,
     int wrongHere;       // so many in 1000 are another byte,
     bool neverTwice;     // or no two in a row are the same
+    int oddIn;           // one read alone, so many from here, 0: none,
+    int oddReg;          // counting those of this register, 0: of any,
+    uint8_t oddByte;     // gives this
     uint32_t random;
     // What was seen.
     int chargedCold, coldRun, longestCold, overLimit, strayBits, awakenings, restS, errors, restedOnCable;
@@ -167,6 +170,7 @@ esp_err_t i2c_master_transmit_receive(i2c_master_dev_handle_t, const uint8_t* ou
         if (chance(w->wrongHere)) *in = (uint8_t)dice();
     }
     if (chance(w->wrong)) *in = w->wrongByte ? w->wrongByte : (uint8_t)dice();
+    if (w->oddIn && (!w->oddReg || *out == w->oddReg) && !--w->oddIn) *in = w->oddByte;
     return ESP_OK;
 }
 // What each writable register may hold besides what the timer sets.
@@ -455,6 +459,44 @@ static void turnsOff() {
     CHECK(!w->dead && !batteryOff());
 }
 
+// One byte read wrong, once, at each place in turn: 0xFF of any register, and
+// of the one that disconnects the battery its two bits in every way. Asked to,
+// it turns off all the same. The cut-off comes a look later at most for that
+// register; a voltage read wrong starts its count anew.
+static void oneOddRead() {
+    static int at, of;
+    static uint8_t byte;
+    int cutMost[2] = {0, 0};
+    fresh(9);
+    w->batMv = 3290;
+    start(300, nullptr);
+    const int cut = w->offAtS;
+    for (int b : {0x1FF, 0xFF, 0xF7, 0xDF, 0xD7, 0x28, 0x20, 0x08, 0x00}) {
+        of = b > 0xFF ? 0 : 9, byte = (uint8_t)b;
+        for (at = 1;; ++at) {
+            fresh(9);
+            start(60, [](int s) {
+                if (s == 20) CHECK(power::turnOff()), w->oddReg = of, w->oddByte = byte, w->oddIn = at;
+            });
+            CHECK(w->dead && w->offAtS <= 36);
+            if (w->oddIn) break;   // it was off before that read
+        }
+        CHECK(at > 5);
+        for (at = 1;; ++at) {
+            fresh(9);
+            w->batMv = 3290, w->oddReg = of, w->oddByte = byte, w->oddIn = at;
+            start(300, nullptr);
+            CHECK(w->dead);
+            if (w->oddIn) break;
+            const int polls = (w->offAtS - cut) / 2;
+            if (polls > cutMost[of != 0]) cutMost[of != 0] = polls;
+        }
+        CHECK(at > 5);
+    }
+    printf("  one read wrong: cut off at most %d polls later, %d if it is REG09\n", cutMost[0], cutMost[1]);
+    CHECK(cutMost[0] <= powerlogic::kCutoffReadings && cutMost[1] <= 1);
+}
+
 // Settings that cannot be written are said once, those that cannot be read too.
 static void storageFails() {
     fresh(5);
@@ -585,6 +627,7 @@ int main() {
     guardsMisread();
     misread();
     turnsOff();
+    oneOddRead();
     storageFails();
     sleepsAndWakes();
     anything();

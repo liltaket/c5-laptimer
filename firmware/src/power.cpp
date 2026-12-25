@@ -85,16 +85,19 @@ bool write(uint8_t reg, uint8_t value) {
     return charger && i2c_master_transmit(charger, data, 2, 50) == ESP_OK;
 }
 
-// Written only if it is not so already. The other bits go back as they were
-// read, and one read wrong would stay so for good: as two reads in a row agree
-// on. If none do it is written all the same, as the cut-off must not wait.
+// Written only if it is not so already. What it is, and the other bits, which
+// go back as they were read, is what two reads in a row agree on: one read
+// wrong would pass for done, or stay so for good. If none agree it is written
+// all the same, as the cut-off must not wait.
 bool update(uint8_t reg, uint8_t mask, uint8_t bits) {
     uint8_t v, again;
     if (!read(reg, &v)) return false;
-    if ((v & mask) == bits) return true;
-    for (int i = 0; i < 3; ++i, v = again)
+    for (int i = 0; i < 3; ++i, v = again) {
         if (!read(reg, &again)) return false;
-        else if (again == v) break;
+        if (again != v) continue;
+        if ((v & mask) == bits) return true;
+        break;
+    }
     return write(reg, (uint8_t)((v & ~mask) | bits));
 }
 
