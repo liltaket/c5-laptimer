@@ -231,7 +231,7 @@ Tested on a PC with the code of both ends, not on the hardware yet.
 On a charger or power bank it keeps the link to the timer and sends lap times
 to goggles, but nobody can open its page.
 
-The page is [`web/index.html`](../web/index.html), the same page the timer
+The page is [`web/index.html`](../web/index.html) with its parts, the same page the timer
 serves on its own Ethernet address: there it also shows the timer's own
 settings and hardware. Its Signal view shows each channel's 5.8 GHz level
 against its trigger level, and the link button in the header rates the gate

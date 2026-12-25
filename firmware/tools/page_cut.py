@@ -1,6 +1,6 @@
 """The web page without what only its readers need: comments, indentation and
 empty lines. The devices serve this with shorter names (page_short.py);
-web/index.html stays as it is written.
+web/ stays as it is written.
 
     python3 firmware/tools/page_cut.py web/index.html cut.html
 
@@ -10,6 +10,8 @@ expressions stay byte for byte. What this cannot follow stops the build.
 webui-dev/test_page_cut.mjs checks that the script is the same program."""
 import re
 import sys
+
+from page_join import join
 
 # A / after one of these starts a regular expression; after any other word, a
 # number, a string, ) ] or } it divides.
@@ -144,7 +146,6 @@ def cut(page):
 
 
 if __name__ == "__main__":
-    with open(sys.argv[1], encoding="utf-8", newline="") as f:
-        result = cut(f.read())
+    result = cut(join(sys.argv[1]))
     with open(sys.argv[2], "w", encoding="utf-8", newline="") as f:
         f.write(result)

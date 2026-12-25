@@ -10,6 +10,7 @@ import os
 import zopfli.gzip   # requirements-build.txt; it writes no time into the file
 
 from page_files import page_files
+from page_join import join
 from page_short import short, short_script
 
 
@@ -36,9 +37,8 @@ def write(target, lines, what):
 
 
 def write_header(source, target, name):
-    """name: the symbol prefix, e.g. kWebuiPage (also <name>Size, <name>Etag)."""
-    with open(source, encoding="utf-8", newline="") as f:
-        page = f.read()
+    """source: the page's frame (page_join.py). name: the symbol prefix, e.g. kWebuiPage (also <name>Size, <name>Etag)."""
+    page = join(source)
     if as_written():
         print(f"{os.path.basename(source)} goes in as it is written, with its comments and names")
     else:

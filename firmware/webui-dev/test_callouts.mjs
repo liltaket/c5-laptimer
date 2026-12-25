@@ -25,10 +25,15 @@ import {randomPresses} from "./random_presses.mjs";
 const OWN = await (async () => { for (let i = 0; i < 24; i++) { const n = (process.pid + i) % 24; if (await new Promise(r => net.createServer().once("error", () => r(false)).listen(32000 + n, "127.0.0.1", function() { this.unref(); r(true); }))) return n; } throw Error("24 runs at once"); })();
 const DIR = import.meta.dirname, ROOM = 249, PORT = 20000 + OWN * 500, MOCK = PORT + ROOM, DEBUG = MOCK + ROOM;   // room for so many mocks, all below the ports the system hands out
 const SAFARI = process.env.BROWSER === "webkit", FIREFOX = process.env.BROWSER === "firefox";
+// The page as it is written, its parts put together (tools/page_join.py).
+const WRITTEN = (() => {
+  const dir = mkdtempSync(join(tmpdir(), "page-")), to = join(dir, "page.html"); execFileSync("python3", [join(DIR, "../tools/page_join.py"), resolve(process.argv[2] || join(DIR, "../../web/index.html")), to]);
+  const page = readFileSync(to, "utf8"); rmSync(dir, {recursive: true}); return page;
+})();
 // As the devices serve it (tools/page_short.py), with a way in for the test. That shortens the names in the page's script,
 // so the test reaches them through an object that has each under its own: X("st.slots") is with that object around it.
 const shortPage = change => {
-  const dir = mkdtempSync(join(tmpdir(), "page-")), from = join(dir, "in.html"), to = join(dir, "out.html"), page = change(readFileSync(resolve(process.argv[2] || join(DIR, "../../web/index.html")), "utf8")), end = page.lastIndexOf("}\n</script>");   // the page's script is one block
+  const dir = mkdtempSync(join(tmpdir(), "page-")), from = join(dir, "in.html"), to = join(dir, "out.html"), page = change(WRITTEN), end = page.lastIndexOf("}\n</script>");   // the page's script is one block
   const names = JSON.parse(execFileSync(process.execPath, ["--expose-internals", "-e", `
     const {parse} = require("internal/deps/acorn/acorn/dist/acorn"), {body} = parse(require("fs").readFileSync(0, "utf8"), {ecmaVersion: "latest"}).body[0], out = [];
     const add = (p, set) => p && (p.type === "Identifier" ? out.push([p.name, set]) : p.type === "ObjectPattern" ? p.properties.forEach(x => add(x.value || x.argument, set)) : p.type === "ArrayPattern" ? p.elements.forEach(x => add(x, set)) : add(p.left || p.argument, set));
@@ -1260,7 +1265,7 @@ const TESTS = {
   },
   async "every button has something to do, and nothing is kept for a button that is gone"() {
     // A word can be put together in the page ("${offer[0]}"): then it stands there on its own as a text.
-    const t = await open("buttons", {mock: serve()}), text = readFileSync(resolve(process.argv[2] || join(DIR, "../../web/index.html")), "utf8"), all = re => [...new Set([...text.matchAll(re)].map(m => m[1]))];
+    const t = await open("buttons", {mock: serve()}), text = WRITTEN, all = re => [...new Set([...text.matchAll(re)].map(m => m[1]))];
     const {act, press} = await t.js("({act: Object.keys(ACT), press: Object.keys(PRESS)})"), used = all(/data-act="(\w+)"/g), quoted = new Set(all(/"(\w+)"/g));
     same("a button without a deed", used.filter(a => !act.includes(a)), []); same("a deed without a button", act.filter(a => !used.includes(a) && !quoted.has(a)), []);
     same("an attribute that nothing has", press.filter(k => !new RegExp(`[ '\"\`]data-${k}[= "]|"${k}"`).test(text)), []);

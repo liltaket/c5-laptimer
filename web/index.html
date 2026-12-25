@@ -5345,6 +5345,7 @@ function renderPack() {
   $("packControls").hidden = browserSpeaks(); $("callmore").classList.toggle("xp", browserSpeaks());   // where the browser cannot speak it is the voice
   renderVoices();
 }
+// ---------- the pages of Settings ----------
 // Settings is a short list of pages: each opens on its own, and the list says what it is set to now.
 // An old link to a section (data-sec="battery") opens the page that holds it.
 const timerPage = () => ["link", ties?.timers.length > 1 ? "Timers" : "Timer"];
@@ -8318,6 +8319,7 @@ const SHARE = {
   }};
 if (share) { addEventListener("online", () => share.retry()); share.tell(); }
 
+// ---------- the start ----------
 let lastSlots = "", lastVia = null, loopT = 0, refreshing = false, loopSaid = "";
 async function loop() {
   clearTimeout(loopT);

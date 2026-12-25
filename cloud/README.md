@@ -62,8 +62,8 @@ comes with it, in the same commit: a test sees to that. The tests and the protot
 
 ## For the timer's page
 
-`web/index.html` has `page/share.js` (without `export`) and `shareView()` from `page/view.js` in its script, and a Share button that
-uses them. `const CLOUD = "";` there is the server's address: empty, there is no button. `prototype/history-ui.js` shows one way to use the rest.
+`web/js/livelink.js` has `page/share.js` (without `export`) and `shareView()` from `page/view.js`, and a Share button that
+uses them. `const CLOUD = "";` in the page is the server's address: empty, there is no button. `prototype/history-ui.js` shows one way to use the rest.
 
 ```js
 const share = makeShare({base: "https://…", read: k => keepRead(k), write: (k, text) => keepWrite(k, text), say: draw});

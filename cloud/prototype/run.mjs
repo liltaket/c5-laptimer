@@ -1,6 +1,6 @@
 // The clickable prototype: the real server and friends' page (wrangler dev), the real timer page over a mocked timer
 // with a history put into it, and invented pilots. node prototype/run.mjs [address] [first port of two]
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
@@ -38,7 +38,7 @@ addEventListener("DOMContentLoaded", () => { const b = document.body.appendChild
 const look = `.cov{position:fixed;right:14px;bottom:14px;z-index:60;height:40px;padding:0 14px;border:1px dashed var(--ink-3);border-radius:20px;background:var(--bg);font-size:13px;color:var(--ink-2)} @media (max-width:720px){.cov{bottom:calc(76px + env(safe-area-inset-bottom))}}`;
 /** The timer's page with its own live link, told the server's address, and the history, which it has no place for yet. */
 function pilotPage() {
-  const page = readFileSync(`${root}/../web/index.html`, "utf8"), end = page.lastIndexOf("}\n</script>"), parts = page.slice(0, end).split('const CLOUD = "";');
+  const page = execFileSync("python3", [`${root}/../firmware/tools/page_join.py`, "-"], {encoding: "utf8", maxBuffer: 1 << 24}), end = page.lastIndexOf("}\n</script>"), parts = page.slice(0, end).split('const CLOUD = "";');
   if (end < 0 || parts.length !== 2) throw new Error("the timer's page has another end, or another place for the server's address, than expected");
   const history = `(() => {\n${bare(read("../page/share.js"))}\n${bare(read("../page/view.js"))}\n${read("history-ui.js")}\n})();\n`;
   return parts.join(`const CLOUD = ${JSON.stringify(CLOUD)};`).replace("<script>", `<style>${look}</style><script>if (!localStorage.getItem("c5gate")) localStorage.setItem("c5gate", ${JSON.stringify(seed)});\n${cover}</script>\n<script>`) + `\n${history}` + page.slice(end);

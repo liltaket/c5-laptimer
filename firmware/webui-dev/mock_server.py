@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mock of the timer's web API, for working on web/index.html without a board.
+"""Mock of the timer's web API, for working on the page (web/) without a board.
 
 Serves the page and fakes /api/state (with a simulated practice session:
 pilots lapping, live signal, passes found like the firmware does), /api/cmd,
@@ -11,7 +11,7 @@ settings. Standard library only:
 
 Then open http://localhost:8080/. Pages in prototype/ open at /proto/<name>.html
 against the same fake API. With --live the page reloads itself when
-web/index.html changes on disk, for a preview beside the editor. To test the page's offline handling:
+it changes on disk, for a preview beside the editor. To test the page's offline handling:
 
     curl -X POST 'http://localhost:8080/mock/offline?s=10'
 
@@ -227,6 +227,7 @@ from mock_kept import Kept  # noqa: E402
 import mock_pair  # noqa: E402
 import mock_sim  # noqa: E402
 import page_files  # noqa: E402 (firmware/tools, as ota_package)
+import page_join  # noqa: E402
 
 # How a base station names a command the timer never confirmed (base_api.cpp pageCommand); a seat change by its seat.
 LOST = {"start": "the race start", "stop": "the race stop", "format": "the race format", "session": "forgetting the rounds",
@@ -956,8 +957,7 @@ class Handler(BaseHTTPRequestHandler):
             file = PAGE if path == "/" else os.path.join(PROTO, name)
             if not name.endswith(".html") and path != "/" or not os.path.isfile(file):
                 return self.send(404, "no such page\n", "text/plain; charset=utf-8")
-            with open(file, "rb") as f:
-                page = f.read()
+            page = page_join.join(file).encode()
             if self.live:
                 page = page.replace(b"</body>", LIVE_RELOAD + b"</body>", 1)
             if self.published:
@@ -990,7 +990,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/update" and b.gate:
             self.send(302, "", "text/plain", [("Location", "/#update")])
         elif path == "/mock/page-version" and self.live:
-            files = [PAGE] + [os.path.join(LOOKS, f) for f in os.listdir(LOOKS)] + ([os.path.join(PROTO, f) for f in os.listdir(PROTO)] if os.path.isdir(PROTO) else [])
+            files = page_join.parts(PAGE) + [os.path.join(LOOKS, f) for f in os.listdir(LOOKS)] + ([os.path.join(PROTO, f) for f in os.listdir(PROTO)] if os.path.isdir(PROTO) else [])
             self.send(200, str(max(os.stat(f).st_mtime_ns for f in files)), "text/plain; charset=utf-8")
         elif path == "/api/sim" and b.gate and not b.sim.old:
             with b.lock:
@@ -1715,7 +1715,7 @@ def main():
     ap.add_argument("--gate", action="store_true", help="answer as the base station does, over the gate link")
     ap.add_argument("--air", action="store_true", help="a timer that listens, with one channel on, two who fly and one who comes and goes")
     ap.add_argument("--seed", type=int, default=5)
-    ap.add_argument("--live", action="store_true", help="reload the page when web/index.html changes")
+    ap.add_argument("--live", action="store_true", help="reload the page when it changes")
     ap.add_argument("--published", metavar="DIR", help="with --gate: the newest published firmware from DIR, not GitHub")
     ap.add_argument("--cloud", metavar="URL", help="the server for live links (cloud/, npm run dev), which the page is told")
     args = ap.parse_args()

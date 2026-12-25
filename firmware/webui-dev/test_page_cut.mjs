@@ -24,7 +24,8 @@ const program = js => JSON.stringify(parse(js, {ecmaVersion: "latest", sourceTyp
 const parts = page => { const of = {script: [], style: []}; return {...of, markup: page.replace(/<(script|style)>([^]*?)<\/\1>/g, (_, kind, text) => { of[kind].push(text); return `<${kind}>`; })}; };
 const plain = s => s.replace(/<!--[^]*?-->|\/\*[^]*?\*\//g, "").replace(/\s+/g, " ").trim();
 
-const page = readFileSync(join(DIR, "../../web/index.html"), "utf8"), small = cut(page);
+execFileSync("python3", [join(DIR, "../tools/page_join.py"), join(tmp, "page.html")]);
+const page = readFileSync(join(tmp, "page.html"), "utf8"), small = cut(page);
 if (!small) { console.log("FAIL  the page could not be cut"); process.exit(1); }
 const a = parts(page), b = parts(small);
 ok("as many scripts and styles", a.script.length === b.script.length && a.style.length === b.style.length && a.script.length > 1 && a.style.length > 0);
