@@ -808,8 +808,12 @@ const TESTS = {
     const o = await racer("nodelay", {min: 0, max: 0}); await o.js("startRace(false)"); same("heard and tone", (await tone(o)).map(x => x[0]), ["tone"]); same("sent", await o.js("SENT.map(x => x.replace(/&by=\\d+$/, ' in time'))"), ["cmd=start in time"]);
   },
   async "start call: earliest delay 0, the longest wait is still less than the number"() {
-    const t = await racer("zero", {min: 0, max: 5, random: 0.9999}); await t.js("startRace(false)"); const times = await tone(t);
-    same("said", times[0][0], "In less than 5."); inTime(times, 5);
+    // The call has 0.3 s to spare: a page that stood still for longer just then leaves it out, as it should, and that try does not count.
+    for (let k = 1; ; k++) {
+      const t = await racer(`zero${k}`, {min: 0, max: 5, random: 0.9999}); await t.js("{ const call = callStart; callStart = (calls, end, key) => { window.LEFT = end - timerNow() - bestCallMs(calls); call(calls, end, key); }; } startRace(false)");
+      const times = await tone(t); if (k < 5 && times[0][0] === "tone" && await t.js("LEFT < 0")) continue;
+      same("said", times[0][0], "In less than 5."); return inTime(times, 5);
+    }
   },
   async "a browser that tells this page of no voices: a frame is told of them"() {
     const t = await open("novoices", {kind: "novoices"}); await t.tap(); await until("the voices", () => t.js("voices.length > 0"));
