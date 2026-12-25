@@ -1357,7 +1357,7 @@ function takePrefs(kept) {
 }
 function savePrefs() {
   takePrefs(readPrefs());
-  prefsWas = copy(prefs); keepWrite("c5gate", JSON.stringify(prefs)); syncKept();
+  prefsWas = copy(prefs); keepList("c5gate", JSON.stringify(prefs)); syncKept();
 }
 
 // ---------- what the dongle keeps, for every page open on it ----------
@@ -1480,22 +1480,30 @@ function meetKept(G) {
   copies[G.store] = {no: had?.no}; storeCopy(copies);
   // Without a pilot on it, and with a list from another dongle here, or from this one before it was erased.
   const offered = keptOffer; keptOffer = people().length || Object.keys(next).some(k => k.startsWith("p/")) || had?.no ? null : Object.keys(copies).filter(k => k !== G.store && keptCount(k, copies)).sort((a, b) => copies[b].at - copies[a].at)[0] || null;
-  prefsWas = copy(prefs); keepWrite("c5gate", JSON.stringify(prefs)); if (shown || keptOffer !== offered) keptShown();
+  prefsWas = copy(prefs); keepList("c5gate", JSON.stringify(prefs)); if (shown || keptOffer !== offered) keptShown();
 }
 
+// c5gate and the list it came from are right only together: a page opened on a new one and an old one takes what others
+// wrote for changes of its own, and undoes them on the dongle. When the browser refuses either, the list is not kept.
+function keepList(key, text) {
+  keepWrite(key, text); if (!mem.has("c5gate") && !mem.has(KEPT_COPY)) return;
+  const list = keepRead(KEPT_COPY); keepWrite(KEPT_COPY, null); mem.set(KEPT_COPY, list);   // its room goes to c5gate first
+  if (mem.has("c5gate")) keepWrite("c5gate", mem.get("c5gate"));
+  if (!mem.has("c5gate")) keepWrite(KEPT_COPY, list);
+}
 function storeCopy(copies = keepJson(KEPT_COPY, {})) {   // no: its pilots of before are not wanted back
   copies[kept.store] = {...kept, no: copies[kept.store]?.no, at: Date.now()};
-  keepWrite(KEPT_COPY, JSON.stringify(Object.fromEntries(Object.entries(copies).sort((a, b) => b[1].at - a[1].at).slice(0, 4))));
+  keepList(KEPT_COPY, JSON.stringify(Object.fromEntries(Object.entries(copies).sort((a, b) => b[1].at - a[1].at).slice(0, 4))));
 }
 function keptShown() {   // another page's change is shown here
   flownOf = null; orderLaps(); arrange(); if ($("pair")) return;
   if (view === "timing") renderTiming(); else if (view === "settings" && !document.activeElement?.matches("input,select,textarea")) render(); else if (view === "settings") renderPilots();
 }
-// Two lists meet for the first time: the same name is the same pilot, with the dongle's id; names only this browser has are
+// Two lists meet for the first time, or the browser had no room for the last one: the same name is the same pilot, with the dongle's id; names only this browser has are
 // added, and everything else is the dongle's.
 function joinByName(G) {
   const theirs = Object.entries(G.items).flatMap(([k, [, v]]) => { try { const p = k.startsWith("p/") && JSON.parse(v); return p && !p.gone ? [[k.slice(2), p.name]] : []; } catch (e) { return []; } }), out = {}, all = itemsNow();
-  for (const p of people()) {
+  for (const p of people()) if (!G.items[`p/${p.id}`]) {   // one that the dongle knows is as it is there
     const to = theirs.find(([, name]) => sameName(name, p.name))?.[0];
     if (!to) out[`p/${p.id}`] = all[`p/${p.id}`]; else if (to !== p.id) sameAs(p.id, to);
   }
@@ -1535,7 +1543,7 @@ const keptCount = (store, copies = keepJson(KEPT_COPY, {})) => Object.keys(copie
 function offerSay() { const n = keptOffer && keptCount(keptOffer); return n ? `<div class="offer" role="status"><b>Put back ${n} pilot${n > 1 ? "s" : ""} and your settings?</b><p>This dongle's list is empty. This browser has one from before.</p><div class="btns"><button class="btn dark" data-act="putback">Put back</button><button class="btn" data-act="putbackno">Start anew</button></div></div>` : ""; }
 function putBack(yes) {
   const copies = keepJson(KEPT_COPY, {}), {mine: old, course: way} = copies[keptOffer] || {}; keptOffer = null;
-  if (!yes && copies[kept.store]) { copies[kept.store].no = true; keepWrite(KEPT_COPY, JSON.stringify(copies)); }
+  if (!yes && copies[kept.store]) { copies[kept.store].no = true; keepList(KEPT_COPY, JSON.stringify(copies)); }
   if (yes && way && course && !course.timers.length) sendCourse(JSON.parse(way));
   if (yes && old) { takeItems({...clipless(old), ...itemsNow()}); keptShown(); savePrefs(); } else { syncKept(); if (view === "timing") tickPractice(true); else renderPilots(); }
 }

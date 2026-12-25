@@ -2504,6 +2504,21 @@ const TESTS = {
     await t.js(`addPerson("Zed")`); await until("Zed", async () => /Zed/.test(await text())); const id = await t.js("prefs.profiles[0].id"), {store} = JSON.parse((await text()).split("\n")[0]);
     await fetch(`${at}/api/kept?store=${store}`, {method: "POST", body: `p/${id}\t{"name":"Zed","club":"X"}`}); await sleep(2000); await t.js(`renamePerson("${id}", "Zeb")`); await until("Zeb", async () => /Zeb/.test(await text())); same("the club", /"club":"X"/.test(await text()), true);
   },
+  // The browser's storage takes one of the two, what the page works with (c5gate) or the list it came from (c5kept), and refuses the other.
+  async "kept: in a browser whose storage is full, what others wrote stays on the dongle after a reload"() {
+    await Promise.all(["c5gate", "c5kept"].map(async full => {
+      const mock = serve("--gate"), at = `http://127.0.0.1:${MOCK + mock}`, t = await open(`kept-full-${full}`, {mock}); const text = () => fetch(`${at}/api/kept`).then(r => r.text());
+      await t.js(`addPerson("Zed")`); await until("Zed", async () => /Zed/.test(await text())); await sleep(500); const {store} = JSON.parse((await text()).split("\n")[0]), put = body => fetch(`${at}/api/kept?store=${store}`, {method: "POST", body});
+      await t.js(`{ const set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === "${full}") throw new DOMException("full", "QuotaExceededError"); return set.call(this, k, v); }; }`);
+      await put(`p/new1\t{"name":"Ylva"}\np/new2\t{"name":"Olle"}\np/new3\t{"name":"Tor"}`); await until("read", () => t.js(`!!pilotNamed("Ylva") && !!pilotNamed("Olle")`)); same("it says so", await t.js("keepBad"), "full");
+      await t.js(`prefs.mph = true; savePrefs()`); await until("sent", async () => /^mph/m.test(await text())); await sleep(300);
+      await t.js("window.fetch = () => new Promise(() => {}); 0"); await sleep(300); await put(`p/new2\t{"name":"Olof"}\np/new3\t{"name":"Tor","gone":true}`);   // while this page is away
+      await reloaded(t); await until("read again", () => t.js("!!kept && online()").catch(() => false)); await sleep(1500);
+      const now = Object.fromEntries((await text()).split("\n").slice(1).filter(l => /^p\/new/.test(l)).map(l => [l.split("\t")[0], JSON.parse(l.split("\t")[2])]));
+      same(`${full} refused`, now, {"p/new1": {name: "Ylva"}, "p/new2": {name: "Olof"}, "p/new3": {name: "Tor", gone: true}}); same("and Zed", /Zed/.test(await text()), true);
+      same("nothing refused any more", [await t.js(`people().map(p => p.name).sort().join()`), await t.js("prefs.mph")], ["Olof,Ylva,Zed", true]);
+    }));
+  },
   async "kept: a round left out by one page and counted again by the other"() {
     const mock = serve("--gate"), path = "?mode=race&quiet", a = await open("kept-8a", {mock, path}), b = await open("kept-8b", {mock, path});
     await a.js(`{ sit(addPerson("Ana").id, 0); sit(addPerson("Bo").id, 1); }`); await a.js(`command("cmd=format&end_by=laps&laps=1&holeshot=0&min_lap_ms=3000&delay_min=0&delay_max=0&auto=0")`); await until("the format", () => a.js("st.race.format.laps === 1"));
