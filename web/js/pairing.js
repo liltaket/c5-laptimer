@@ -247,6 +247,6 @@ const TIE = {
   edit: id => { tieEdit = tieEdit === id ? null : id; ownNew = ownClub = false; if (tieSure?.act === "extra") tieSure = null; drawTies(); document.querySelector("#tieform input, #ownform input")?.focus(); },
   own: id => { const v = tieText(profile(id).name); $("pairown") ? pairOwned(v) : ownChange(v); }, ownnew: () => { ownNew = true; if ($("pairown")) return pairForm(pairOwnForm()); drawTies(); $("ownform").querySelector("input").focus(); },
   kind: id => { ownClub = id === "club"; document.querySelectorAll("[data-tie=kind]").forEach(e => e.setAttribute("aria-pressed", (e.dataset.id === "club") === ownClub)); },
-  unsure: () => { tieSure = null; drawTies(); }, yes: () => { const {act, id} = tieSure; if (act === "extra") return ownDrop(); if (!direct()) return tieGo(act, id); tieSure = null; tieDo(`do=${act}`); },
+  unsure: () => { tieSure = null; drawTies(); }, alone: id => tieGo("alone", id), yes: () => { const {act, id} = tieSure; if (act === "extra") return ownDrop(); if (!direct()) return tieGo(act, id); tieSure = null; tieDo(`do=${act}`); },
   ask: act => { tieSure = {act, id: ""}; drawTies(); }};
 

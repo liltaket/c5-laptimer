@@ -21,7 +21,7 @@ async function loop() {
     tendPack();
     tendAside(); tendPast();
     tendScreen();
-    askFollowed(); askMates();
+    askFollowed(); askMates(); tendAddress();
     tickSignal();
     tickSetNav();
     if (view === "settings" && setPage === "detect") renderDetect();

@@ -104,6 +104,8 @@ const ACT = {
   pastask() { pastAsk = true; drawPast(); },
   pastkeep() { pastAsk = false; drawPast(); },
   pastclear: () => clearPast(),
+  addrno: () => pickAddress(addr.number),
+  addrgo: () => moveAddress(),
   csv: () => download(csvName(sessionData()), sessionCsv(sessionData())),
   clock: () => giveTime(true),
   wake(el) {   // any command does, and it listens already
@@ -312,6 +314,7 @@ document.addEventListener("submit", e => {
 });
 document.addEventListener("change", e => {
   if (e.target.matches("[data-simwho]")) { prefs.simPilot = e.target.value; savePrefs(); if (sim?.on) simSend({on: 1, pilot: e.target.value}).catch(simFail); return; }
+  if (e.target.matches("[data-addr]")) return pickAddress(+e.target.value);
   const t = e.target, row = t.closest("[data-pilot]"); if (t.closest("#gogform")) return;   // no name, and kept nowhere here
   if (row) {
     const p = profile(row.dataset.pilot), v = t.value.trim();

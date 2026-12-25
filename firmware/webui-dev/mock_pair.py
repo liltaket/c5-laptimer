@@ -47,7 +47,7 @@ class Dongle:
         self.scene("new")
 
     def scene(self, name):
-        """What it holds and what is around: new, one, friend (Kalle's is in use), guest and guestround (Alex uses its own), many,
+        """What it holds and what is around: new, one, friend (Kalle's is in use), guest and guestround (Alex uses its own), many, three,
         two, four, full, damaged, pending, freed (its own says that it has no owner), or none around."""
         self.owner, self.timers, self.use, self.pending, self.damaged, self.aside = "", [], None, None, 0, None
         self.before = self.returned = None      # its own that was in use before a friend's; {id, owner, at}: whose owner has come back
@@ -65,6 +65,7 @@ class Dongle:
             self.timers = {
                 "friend": [friends], "guest": [timer(self.MINE, guest="Alex")], "guestround": [timer(self.MINE, guest="Alex", round=True)],
                 "many": [timer(self.MINE, "Start gate"), friends, timer(back, "Back field", guest="Ann")],
+                "three": [timer(self.MINE, "Start gate"), timer(self.KALLES), timer(back, "Back field")],
                 "two": [timer(self.MINE, "Start gate"), timer(back, "Back field")],
                 "four": [timer(self.MINE, "Start gate"), timer(back, "Back field"), timer(self.KALLES, "Long straight"), timer("0C0C0C0C", "Hairpin")],
                 "full": [timer(self.MINE, "Start gate")] + [timer(f"0000000{i}", f"Gate {i}") for i in range(2, 9)],

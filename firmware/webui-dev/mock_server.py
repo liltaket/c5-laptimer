@@ -251,11 +251,16 @@ LIVE_RELOAD = b"""<script>{let v=null;setInterval(async()=>{try{const t=await (a
 if(v!==null&&t!==v)location.reload();v=t}catch(e){}},700)}</script>
 """
 # What a Board has of the base station: the rest is the timer's, and each timer has its own.
-STATIONS = ("lock", "no_start", "clips", "pack", "hw", "gate", "held_asks", "held_most", "asked", "pair", "others", "runs", "offline_until", "quiet_until", "goggles", "old_goggles", "kept", "course", "sim", "idle", "old_detect", "dropped")
+STATIONS = ("lock", "no_start", "clips", "pack", "hw", "gate", "held_asks", "held_most", "asked", "pair", "others", "runs", "offline_until", "quiet_until", "goggles", "old_goggles", "kept", "course", "sim", "idle", "old_detect", "dropped", "address", "address_why", "address_old", "address_lost")
 BOOT_S = 227          # the board has been up this long when the mock starts
 
 
 OWNERS, ONLY_OWNER = ("power", "saving", "detect", "calibrate", "restart", "poweroff"), "only its owner may"   # what a friend cannot do with a timer
+
+
+def address(n):
+    """The dongle's address with that number."""
+    return {"number": n, "address": "192.168.7.1" if n == 1 else f"192.168.{70 + n}.1", "name": "laptimer.local" if n == 1 else f"laptimer-{n}.local"}
 
 
 def lost_text(what, why, seat=""):
@@ -418,6 +423,7 @@ class Board:
         self.t0 = time.monotonic() - BOOT_S
         self.sim_ms = 0
         self.offline_until = 0.0
+        self.address, self.address_why, self.address_old, self.address_lost = 1, None, False, False   # /mock/address
         # The base station's own firmware; /mock/station?old=1: too old to update itself, ?fail=1: a new one does not start.
         self.station_fw = {"version": "0.1.0-alpha.3+gate", "id": "5ac1e0f2b7d94c38", "on_trial": False, "protocol": 1}
         self.station_old = False
@@ -1035,6 +1041,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/mock/page-version" and self.live:
             files = page_join.parts(PAGE) + [os.path.join(LOOKS, f) for f in os.listdir(LOOKS)] + ([os.path.join(PROTO, f) for f in os.listdir(PROTO)] if os.path.isdir(PROTO) else [])
             self.send(200, str(max(os.stat(f).st_mtime_ns for f in files)), "text/plain; charset=utf-8")
+        elif path == "/api/address" and b.gate and not b.address_old:
+            self.send(200, json.dumps({**address(b.address), "restarting": False, "refused": b.address_why, "choices": [address(n) for n in range(1, 10)]}))
         elif path == "/api/sim" and b.gate and not b.sim.old:
             with b.lock:
                 self.send(200, json.dumps(b.sim.json()))
@@ -1158,6 +1166,10 @@ class Handler(BaseHTTPRequestHandler):
             secs = float(parse_qs(url.query).get("s", ["10"])[0])
             b.offline_until = time.monotonic() + secs
             return self.send(200, f"offline for {secs} s\n", "text/plain")
+        if path == "/mock/address":   # ?refuse=: why it did not restart after all; ?lost=1: the answer to a new number gets lost; ?old=1: it has no numbers
+            q = {k: v[0] for k, v in parse_qs(url.query, keep_blank_values=True).items()}
+            b.address_why, b.address_lost, b.address_old = q.get("refuse") or None, q.get("lost") == "1", q.get("old") == "1"
+            return self.send(200, "ok\n", "text/plain")
         if path == "/mock/power":
             q = {k: v[0] for k, v in parse_qs(url.query).items()}
             with b.lock:
@@ -1260,7 +1272,7 @@ class Handler(BaseHTTPRequestHandler):
                     c.next.append(q["case"])
                 if "scene" in q:
                     if len(b.pair.timers) < 2:
-                        b.pair.scene("many")
+                        b.pair.scene("three")
                     c.scene(q["scene"], [t["id"] for t in b.pair.timers])
                     b.kept.set("course", c.text())
                 if "room" in q:
@@ -1454,6 +1466,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(*b.laps.answer("POST", self.body.decode()))
             if b.sim.on and path in ("/api/cmd", "/api/ota", "/api/ota/package", "/api/station/firmware"):
                 return self.sim_busy()
+            if path == "/api/address" and b.gate and not b.address_old:
+                n = self.form().get("number", "")
+                why = ("the simulator is on" if b.sim.on else "a round is staged or runs: stop it first" if b.session.state != "idle" else "an update is running" if self.ota.blocks()
+                       else "a timer is being paired" if b.pair.radio() else None if n in list("123456789") else "the number is 1 to 9")
+                if why:
+                    return self.ok(False, why)
+                moves = int(n) != b.address
+                if moves:   # nobody is at the old address any more, unless it is refused after all (/mock/address?refuse=)
+                    b.offline_until = time.monotonic() + (2 if b.address_why else float("inf"))
+                    b.address = b.address if b.address_why else int(n)
+                if b.address_lost:
+                    self.close_connection = True
+                    return
+                return self.send(200, json.dumps({"ok": True, "restarting": moves, **address(int(n))}))
             if path == "/api/sim" and b.gate and not b.sim.old:
                 against = ("a round is staged or runs: stop it first" if b.session.state != "idle" else "LiveTime runs a race" if b.laprf["race"]
                            else "the timer's update is running" if self.ota.blocks() else None)

@@ -8,16 +8,16 @@ let rowFrom = null;   // {key, half, at}: when the timer began to show its row, 
 const tieStep = () => ties?.step || "", tieBusy = () => /finding|exchanging|row|adding|joining|stopping|forgetting/.test(tieStep());
 const tieOf = id => ties?.timers?.find(t => t.id === id), inUse = () => ties?.timers?.find(t => t.use);
 // One without a name of its own is called after its owner, and so goes on being right when the owner changes: Bruno's timer, then Bruno's timer 2.
-function tieBase(t, short) {
+function tieBase(t) {
   if (t.name) return t.name; if (!t.mine) return ownersTimer(t.owner);
   const k = ties.timers.filter(x => x.mine && !x.name).indexOf(t);
-  return `${ties.owner && !short ? `${ties.owner}'s timer` : "Timer"}${k ? ` ${k + 1}` : ""}`;
+  return `${ties.owner ? `${ties.owner}'s timer` : "Timer"}${k ? ` ${k + 1}` : ""}`;
 }
-// short: for a narrow line, without our own owner's name. One of two with the same name gets a part of its number.
-function tieName(t, short) { const n = tieBase(t, short); return ties.timers.some(x => x !== t && tieBase(x, short) === n) ? `${n} ${t.id.slice(-4)}` : n; }
+// The same name wherever it stands. One of two with the same name gets a part of its number.
+function tieName(t) { const n = tieBase(t); return ties.timers.some(x => x !== t && tieBase(x) === n) ? `${n} ${t.id.slice(-4)}` : n; }
 // That name on one line, whatever its length. Where another timer's begins alike, it is cut before the word that tells them apart, not in it.
 function tieCut(t) {
-  const n = [...tieName(t, true)], same = Math.max(0, ...ties.timers.filter(x => x !== t).map(x => { const o = [...tieName(x, true)], i = n.findIndex((c, i) => c !== o[i]); return i < 0 ? 0 : i; }));
+  const n = [...tieName(t)], same = Math.max(0, ...ties.timers.filter(x => x !== t).map(x => { const o = [...tieName(x)], i = n.findIndex((c, i) => c !== o[i]); return i < 0 ? 0 : i; }));
   const at = same < 6 ? n.length : n.lastIndexOf(" ", same - 1) + 1 || same, part = (a, b) => esc(n.slice(a, b).join(""));
   return `<b class="cut" title="${esc(tieName(t))}"><span>${part(0, at)}</span>${at < n.length ? `<span>${part(at)}</span>` : ""}</b>`;
 }
@@ -110,7 +110,7 @@ const tieForm = (id, value, what) => `<form class="renam" id="tieform" data-id="
 const CABLE_PAGE = "the timer's page (192.168.4.1 by network cable)";   // eth.cpp gives this address on a cable straight to a computer
 const TIE_ASK = {
   forget: t => t.mine && ["Remove yourself as owner?", "Anyone can then make it theirs.", "Remove owner"],
-  alone: () => ["The timer did not answer", "Forget it here anyway? Its owner must then be removed on " + CABLE_PAGE + ".", "Forget"],
+  alone: () => ["The timer does not answer", "Forget it here anyway? Its owner must then be removed on " + CABLE_PAGE + ".", "Forget"],
   giveup: () => ["Give it up?", "If the timer did add this dongle, remove the owner on the timer's own page before the next try.", "Give up"],
   anew: t => ["Pair with it again?", `Its old key${t.name ? " and name" : ""} here ${t.name ? "are" : "is"} gone after that. If the timer still has its owner, it can then only be freed on ${CABLE_PAGE}.`, "Pair again"],
   damaged: () => ["Forget what cannot be read?", "The timer keeps this dongle as its owner: remove it on " + CABLE_PAGE + ", then add it again.", "Forget"]};
@@ -153,11 +153,12 @@ async function ownDrop() {
 }
 const tieSaid = id => tieWhy && !tieSure && tieWhyAt === id ? `<p class="note bad" role="alert" style="margin:0;padding:0 18px 14px">${esc(tieWhy)}</p>` : "";
 let linkFacts = "";   // of the link, as renderLink() has it
-// Whose it is, and the way out of that.
+const tieQuiet = (text, act, id, off) => `<button type="button" class="tq" data-tie="${act}" data-id="${id}" ${off ? "disabled" : ""}>${text}</button>`;   // seldom wanted: a line, not a button beside the name
+// Whose it is, and the way out of that: for one's own it is behind the pen. One that does not answer can only be forgotten at this end.
 function tieWhose(t, off) {
-  const forget = word => tieBtn(tieStep() === "forgetting" ? "Asking…" : word, "forget", t.id, {off, busy: tieStep() === "forgetting"});
-  return !t.mine ? tieRow(SHUT, esc(t.owner || "Somebody else"), "Owner", forget("Stop using it"))
-    : tieRow(SHUT, `${esc(ties.owner || "This dongle")} <button type="button" class="edit" data-tie="edit" data-id="owner" aria-label="Change the owner">${PEN}</button>`, "Owner", forget("Remove owner")) + (tieEdit === "owner" ? ownEdit() : tieSure?.act === "extra" ? ownExtra() : "");
+  const asks = tieStep() === "forgetting", gone = !asks && !linkUp(tieLink(t)) && (t.use || !!followed && !isApart(t.id));
+  return !t.mine ? tieRow(SHUT, esc(t.owner || "Somebody else"), "Owner", tieBtn("Stop using it", "forget", t.id, {off}))
+    : tieRow(SHUT, `${esc(ties.owner || "This dongle")} <button type="button" class="edit" data-tie="edit" data-id="owner" aria-label="Change the owner">${PEN}</button>`, "Owner") + (tieEdit === "owner" ? ownEdit() + tieQuiet(asks ? "Asking…" : gone ? "Forget this timer" : "Remove owner", gone ? "alone" : "forget", t.id, off) : tieSure?.act === "extra" ? ownExtra() : "");
 }
 const tieFacts = () => `<div class="facts xp ${flying() ? "old" : ""}">${linkFacts}</div>`, tieNamed = t => tieEdit === t.id ? tieForm(t.id, t.name || "", "The timer's name") : "", tiePen = t => `<button type="button" class="edit" data-tie="edit" data-id="${t.id}" aria-label="Rename">${PEN}</button>`;
 function tieHero(t) {   // the only timer, or the one that anybody can use
@@ -237,6 +238,6 @@ function drawDongle() {
   const paired = ties.state === "paired", bad = ties.state === "damaged";
   morph(el, `<h2>Dongle</h2><div class="card">${bad ? tieRow(SHUT, "The owner cannot be read", "What the timer had stored is damaged") : paired ? tieRow(SHUT, who, "Owner") : tieRow(tieMark(), "No owner", ties.erased ? "The timer's settings were lost at a start, and its owner with them" : ties.look === "tried" ? "That did not become a pair. Try again on the dongle's page" : "Works without a dongle too")}${guest ? tieRow(RADIO, esc(guestSay(guest)), "Until its owner is back") : ""}
     ${tieSure?.act === "remove" ? tieAsk(bad ? "Remove the owner?" : `Remove ${who} as owner?`, "The next dongle to pair can then own it.", "Remove owner") : ""}</div>
-    ${tieSure ? "" : `<div class="addrow">${bad || paired ? tieBtn("Remove owner", "ask", "remove", {off}) : `<a class="btn dark" target="_blank" rel="noopener" href="http://192.168.7.1/#settings">Pair on the dongle's page</a>`}${off && (bad || paired) ? `<p class="note" style="margin:0">Not during a round.</p>` : ""}</div>`}`);
+    ${tieSure ? "" : `<div class="addrow">${bad || paired ? tieQuiet("Remove owner", "ask", "remove", off) : `<a class="btn dark" target="_blank" rel="noopener" href="http://192.168.7.1/#settings">Pair on the dongle's page</a>`}${off && (bad || paired) ? `<p class="note" style="margin:0">Not during a round.</p>` : ""}</div>`}`);
 }
 

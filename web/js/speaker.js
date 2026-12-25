@@ -8,6 +8,7 @@ const ANSWER_MS = 250, SETTLE_MS = 60, SAID_MS = 10000;
 let answered = null;               // called with true when the tab that speaks answers, with false when it gives way
 let settling = null;
 const saidElsewhere = new Map();   // callout: when another tab took it
+const asked = new Map();           // tab: {rank, at} of its last question who speaks
 let hears = 0;                     // performance.now() since which this tab hears the others: what was flown before that, another may have said
 let handing = null, handed = null;   // while the tab that spoke has not answered a tap here: word of what it has just said comes before its answer
 function elsewhere() { return !!speaker && speaker.id !== TAB; }
@@ -45,6 +46,7 @@ function claimSpeech() {
 if (chan) {
   chan.onmessage = ({data: m}) => {
     const mine = speaker?.id === TAB;
+    if (m.ask != null) asked.set(m.id, {rank: m.ask, at: performance.now()});
     if (m.said) {
       const now = performance.now();
       for (const [k, t] of saidElsewhere) if (now - t > SAID_MS) saidElsewhere.delete(k);
@@ -76,9 +78,10 @@ const caughtUp = () => new Promise(resolve => { const c = new MessageChannel(); 
 function settleSpeech() {
   return settling ??= (async () => {
     if (speaker?.id === TAB) return;
-    const taken = await new Promise(resolve => {
-      answered = resolve; setTimeout(resolve, ANSWER_MS, false); chan.postMessage({ask: rank(), id: TAB});
-    });
+    const since = performance.now() - ANSWER_MS, answer = ask => new Promise(resolve => { answered = resolve; setTimeout(resolve, ANSWER_MS); ask?.(); });
+    let taken = await answer(() => chan.postMessage({ask: rank(), id: TAB}));
+    // Another tab that asked at the same time and comes before this one is let go first: on a slow computer its claim can come later than SETTLE_MS.
+    if (taken === undefined && [...asked].some(([id, a]) => a.at > since && (a.rank > rank() || a.rank === rank() && id > TAB))) taken = await answer();
     if (!taken) { claimSpeech(); await new Promise(resolve => setTimeout(resolve, SETTLE_MS)); }   // time for a tab that asked at the same moment
   })().finally(() => { answered = settling = null; });
 }

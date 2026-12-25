@@ -92,7 +92,7 @@ function renderSignal() {
     <div class="sig-head"><div><h1>Signal</h1><p id="sigp"></p></div>
       ${T ? "" : `<span class="sig-sum" id="sigsum"></span>`}</div>
     ${T ? `<div class="tsw" id="tsw" role="group" aria-label="Timer"></div><div id="sync"></div>` : ""}
-    ${within(of, () => sigCards(T && of !== null, T && esc(tieName(tieOf(of || timerId()), true))))}</div>`;
+    ${within(of, () => sigCards(T && of !== null, T && esc(tieName(tieOf(of || timerId())))))}</div>`;
   renderLink(); tickSignal();
 }
 // other: not the timer in use; name: with several timers, whose triggers these are.

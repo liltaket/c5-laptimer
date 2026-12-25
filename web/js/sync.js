@@ -3,7 +3,7 @@
 // the channels, how passes are found, and the triggers, if they are wanted: as dB over each timer's own quiet level, as the page says them.
 let sync = null;   // open: {from, skip: the ids left out, to: null, or what was written to each by id: {name, items, has: how many it has, say, was: all it had before, state: "wait", "on", "good", "bad", "back" or "undone"}}
 const TRIG_ALIKE = 1.5 * DB, QUIET_MS = 4000;   // a quiet level moves by itself; and a channel just changed has none at first
-const syncName = id => tieName(tieOf(id), true);
+const syncName = id => tieName(tieOf(id));
 // Whether the triggers go along between two timers: as chosen for the pair before, else when both are of a kind.
 const pairOf = (a, b) => [a, b].sort().join(" "), sameKind = (a, b) => { const x = nowOf(a)?.board, y = nowOf(b)?.board; return !x || !y ? null : x === y; };
 const withTrig = (a, b) => prefs.syncTrig[pairOf(a, b)] ?? sameKind(a, b) === true;
