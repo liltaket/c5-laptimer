@@ -277,6 +277,18 @@ async function twoTimers(name, scene = "pair?scene=two&hear_s=0&same_boot=1") {
   return {i, at, t, set, ids: ["1A2B3C4D", "5D5D5D5D"], laps: () => lapsOf(t), now: () => t.js("Math.max(Math.round(timerNow()), ...flewLog().map(x => x[0]))"), fly: (seat, ...ms) => set(`pass?seat=${seat}&ms=${ms.join()}`), sit: (who, seat) => t.js(`sit((pilotNamed("${who}") || addPerson("${who}")).id, ${seat}); 0`),
     use: async id => { await t.js(`tieDo("do=use&id=${id}")`); await until("heard", () => t.js(`inUse()?.id === "${id}" && online() && !!st.slots`)); await sleep(700); }};
 }
+// Signal with several timers: Start gate counts, and Back field has other channels and another detection.
+async function signals(name, scene = "two") {
+  const mock = serve("--gate"), at = `http://127.0.0.1:${MOCK + mock}`, post = (path, body) => fetch(at + path, {method: "POST", body}), A = "1A2B3C4D", B = "5D5D5D5D", cmd = (id, q) => post("/api/cmd", `${q}&timer=${id}`), read = id => fetch(`${at}/api/state?timer=${id}`).then(r => r.json());
+  await until("the mock", () => post(`/mock/pair?scene=${scene}&hear_s=0`).catch(() => null)); const set = async (id, list) => { for (let i = 0; i < 8; i++) await cmd(id, `cmd=slot&seat=${i}&on=${+!!list[i]}&mhz=${list[i] || 5865}&t=${id === A ? 2500 : 2150}`); };
+  await set(A, {0: 5658, 1: 5695, 3: 5769}); await set(B, {0: 5740, 1: 5695, 2: 5732}); await cmd(B, "cmd=detect&mode=auto"); if (scene === "four") for (const id of ["77E0A102", "0C0C0C0C"]) await set(id, {0: 5658, 1: 5695, 3: 5769});
+  const t = await open(name, {mock, path: "?mode=practice&quiet#signal"}), front = () => t.js(`Object.defineProperty(document, "hidden", {value: false, configurable: true}); 0`);   // a tab behind the others asks nothing of the timers beside
+  await front(); await until("both are read", () => t.js(`!!kept && crew()?.every(x => stateOf(x.id)?.slots) && !!$("sync")?.querySelector(".btn")`)); await t.js(`sit((pilotNamed("Anna") || addPerson("Anna")).id, 0); 0`);
+  return {t, A, B, front, post, cmd, slot: async (id, i) => (await read(id)).slots[i], all: async id => { const s = await read(id); return {slots: s.slots, mode: s.detect.mode, drop: s.detect.drop}; }, bar: () => t.js(`[...document.querySelectorAll("#tsw button")].map(b => b.querySelector("b").textContent + (b.getAttribute("aria-pressed") === "true" ? "*" : ""))`),
+    show: async id => { await t.js(`document.querySelector('[data-sigof="${id}"]').click()`); await until("its cards", () => t.js("!!document.querySelector('[data-sc]')")); },
+    press: async (act, id) => { const q = `[data-sync=${act}]${id ? `[data-id="${id}"]` : ""}`; await until(`the button ${act}`, () => t.js(`!!document.querySelector('${q}:not(:disabled)')`)); await t.js(`document.querySelector('${q}').click()`); },
+    rows: ticks => t.js(`[...document.querySelectorAll(".syto li")].map(l => { const chip = l.querySelector(".chip")?.textContent, w = [...l.querySelectorAll("span:has(> .on)")].map(s => (s.querySelector("small") ? s.querySelector("small").textContent + " " : "") + s.querySelector("s").textContent + " > " + s.querySelector(".on b").textContent + (${!!ticks} ? s.querySelector(":scope > i")?.textContent || "" : "")); return (chip ? chip + " " : "") + l.querySelector("b").textContent + ": " + w.join(", "); })`)};
+}
 // The dongle's page in Settings at its timers, in a scene of mock_pair.py.
 async function tied(name, scene = "new", more = "", published = false) {
   const i = serve("--gate", ...published ? ["--published", PUB] : []), at = `http://127.0.0.1:${MOCK + i}`, set = q => fetch(`${at}/mock/pair?${q}`, {method: "POST"}); await until("the mock", () => set(`scene=${scene}&find_s=3&${more}`));
@@ -530,6 +542,39 @@ const TESTS = {
     const said = await t.js(`{ const tick = performance.now, say = age => { const p = {boot: boot(), seat: 0, ms: Math.round(timerNow() - age), n: 0, peak: 0}; passes.splice(0, passes.length, p); CALLED.length = 0; realAnnounce([p]); return CALLED.length > 0; };
       performance.now = () => hears + 1000; try { [say(1200), say(800)] } finally { performance.now = tick; } }`);
     same("before it was opened, and after", said, [false, true]);
+  },
+  async "signal: of several timers one is shown, its trigger goes to that one, and the laps stay where they were"() {
+    const s = await signals("sigs-1"), {t, A, B} = s; same("both, the one that counts first", await s.bar(), ["Start gate*", "Back field"]);
+    await s.show(B); same("the other", [await s.bar(), await t.js(`document.querySelector(".whose").textContent`), await t.js("inUse().id")], [["Start gate", "Back field*"], "Trigger at Back field", A]);
+    const was = [await s.slot(A, 0), await s.slot(B, 0)]; await t.js(`document.querySelector('[data-tstep="0"][data-d="1"]').click()`); await until("written there", async () => (await s.slot(B, 0)).t === was[1].t + 64); await until("and shown", () => t.js(`document.querySelector("[data-k=pill]").textContent !== "Sending…"`));
+    same("the one that counts has its own still", [await s.slot(A, 0), await t.js("inUse().id")], [was[0], A]);
+    await s.post(`/mock/lost?cmd=slot&next=1&timer=${B}`); await t.js(`document.querySelector('[data-tstep="0"][data-d="1"]').click()`); await until("not saved", () => t.js(`document.querySelector("[data-k=pill]").textContent === "Not saved"`), 9000); same("as it was", (await s.slot(B, 0)).t, was[1].t + 64);
+    await t.js(`tieDo("do=use&id=${B}")`); await until("in use", () => t.js(`timerId() === "${B}" && online() && !!st.slots`)); await until("still shown", async () => JSON.stringify(await s.bar()) === '["Start gate","Back field*"]'); same("no fault", t.errors, []);
+  },
+  async "signal: sync says from which to which and what changes, writes that, and takes it back"() {
+    const s = await signals("sigs-2"), {t, A, B} = s, before = await s.all(B), source = await s.all(A);
+    await until("the difference", () => t.js(`$("sync").textContent === "Back field has other channels and detection.Sync to Back field"`)); await s.press("open");
+    same("from, and to", await t.js(`[document.querySelector(".syfrom").textContent, ...[...document.querySelectorAll(".syto > .hd b")].map(e => e.textContent)]`), ["FromStart gate", "Back field"]);
+    same("old and new", await s.rows(), ["R1 Anna: F1 > R1", "R3 5732 MHz: R3 > Off", "R4 5769 MHz: Off > R4", "Detection: Auto (beta) > Manual"]); same("nothing is written before", await s.all(B), before);
+    await s.press("trig"); same("the triggers too", (await s.rows()).filter(x => /Trigger/.test(x)).length, 3); await s.press("trig"); same("and not", (await s.rows()).filter(x => /Trigger/.test(x)).length, 0); await s.press("trig");
+    await s.press("go"); await until("written", () => t.js(`document.querySelector(".syto em").textContent === "Same as Start gate"`), 40000); const now = await s.all(B), on = x => x.slots.map(y => y.on && y.mhz);
+    same("the same channels and detection", [on(now), now.mode], [on(source), "manual"]); same("over the quiet level as there", await t.js(`[0, 1, 3].map(i => Math.abs(overQuiet("${A}", i) - overQuiet("${B}", i)) < TRIG_ALIKE)`), [true, true, true]); same("the source has all that it had", await s.all(A), source);
+    await s.press("undo"); await until("undone", () => t.js(`document.querySelector(".syto em").textContent === "As it was before"`), 40000); same("as before", await s.all(B), before); await s.press("close"); same("the way to it again", await t.js(`!!document.querySelector("[data-sync=open]")`), true); same("no fault", t.errors, []);
+  },
+  async "signal: sync tells what a timer did not get, tries again, and stays away from a round"() {
+    const s = await signals("sigs-3"), {t, A, B} = s; await s.press("open"); await s.post(`/mock/lost?cmd=slot&next=1&timer=${B}`); await s.press("go");
+    await until("told", () => t.js(`document.querySelector(".syto em").textContent === "Not all of it"`), 20000); same("what it got and why", [(await s.rows(true)).map(x => x.at(-1)).join(""), await t.js(`document.querySelector(".syno p").textContent`)], ["✕✕✕✓", "The timer did not confirm the change of channel 1. It has what is ticked."]);
+    await s.press("again"); await until("the rest", () => t.js(`document.querySelector(".syto em").textContent === "Same as Start gate"`), 20000); await s.press("close"); await until("quiet when they are the same", () => t.js(`!!$("sync").querySelector(".same") && !$("sync").querySelector(".btn")`));
+    await s.cmd(B, "cmd=slot&seat=1&on=1&mhz=5740&t=2150"); await s.press("open"); await s.cmd(A, "cmd=start"); await until("not during a round", () => t.js(`document.querySelector(".syend p").textContent === "Not during a round." && document.querySelector("[data-sync=go]").disabled`)); same("no fault", t.errors, []);
+  },
+  async "signal: sync takes the triggers along between two of a kind, and keeps what was chosen for the two"() {
+    const s = await signals("sigs-4"), {t, A, B} = s, on = () => t.js(`document.querySelector(".sytr .sw").getAttribute("aria-checked")`), why = () => t.js(`document.querySelector(".sytr small")?.textContent || ""`), kind = async (id, b) => { await s.post(`/mock/timers?id=${id}&board=${b}`); await t.js("followedAt = -Infinity; 0"); await until("told", () => t.js(`nowOf("${id}").board === "${b}"`)); };
+    await s.press("open"); same("not known", [await on(), await why()], ["false", "Two kinds of timer hear differently."]); await kind(A, "c5"); await kind(B, "zero"); await until("two kinds", async () => (await why()) === "They are two kinds of timer, and hear differently."); same("out", await on(), "false");
+    await kind(B, "c5"); await until("of a kind: in", async () => (await on()) === "true"); same("nothing to explain", await why(), ""); await s.press("trig"); same("left out", await on(), "false"); await reloaded(t); await s.front(); await until("read", () => t.js("!!$('sync')?.querySelector('.btn') && !!nowOf(timerId())?.board")); await s.press("open"); same("kept", await on(), "false"); same("no fault", t.errors, []);
+  },
+  async "signal: sync to several: all of them, or those chosen"() {
+    const s = await signals("sigs-5", "four"), {t, B} = s, C = "77E0A102", go = () => t.js(`document.querySelector("[data-sync=go]").textContent`); await s.cmd(C, "cmd=slot&seat=0&on=1&mhz=5740&t=2150"); await until("two differ", () => t.js(`document.querySelector("[data-sync=open]")?.textContent === "Sync to 2 timers"`)); await s.press("open"); same("both", await go(), "Write to 2 timers");
+    const was = await s.all(B); await s.press("who", B); same("one", await go(), "Write to Long straight"); await s.press("go"); await until("written", () => t.js("!syncBusy() && !!sync.to")); same("only that one", [(await s.slot(C, 0)).mhz, await s.all(B)], [5658, was]); same("no fault", t.errors, []);
   },
   async "a page opened or loaded again in Signal starts"() {
     const t = await open("signalfirst", {mock: serve(), path: "?mode=practice&quiet#signal"}), starts = async () => { await until("an answer", () => t.js("!window.old && !!st?.slots").catch(() => false)); same("a card for each channel", await t.js("document.querySelectorAll('[data-sc]').length > 0"), true); };

@@ -41,6 +41,7 @@ const DEFAULTS = {minLap: 4000, maxLap: 60000,
                   profiles: [], seated: Array(8).fill(""), clipAt: Array(8).fill(""),   // see pilots, channels and heats
                   heats: null, heatNext: 0, heatsSet: false, benched: [], raceUse: null, raced: false,
                   callouts: {on: true, name: true, time: true, diff: false, best: true, speed: true, voice: "", rate: 1, chime: true, dsp: false},
+                  syncTrig: {},   // whether the triggers go along when one timer's settings are written to another, by the pair of them
                   mph: false,   // speeds are told in mph
                   expert: false};   // all of the settings are shown
 // Several tabs of a browser share what is kept. Before a write, what another tab wrote since this one last read
