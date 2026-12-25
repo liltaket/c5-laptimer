@@ -625,6 +625,23 @@ const TESTS = {
     } finally { delete nameFiles.how.names; }
     same("no fault", t.errors, []);
   },
+  async "names in the backup voice: asked in Practice and offered on Callouts, and each says how the fetching goes"() {
+    const t = await named("nameq"), ask = () => t.js(`$("p-names")?.textContent`), row = () => t.js(`$("namerow")?.textContent`), press = (at, act) => t.js(`{ namesAt = -Infinity; document.querySelector('#${at} [data-names="${act}"]').click(); 0 }`), size = "0 MB";
+    const callouts = () => t.js(`location.hash = "#settings"; openPage("callouts"); 0`), practice = () => t.js(`document.querySelector("[data-nav=practice]").click(); 0`);
+    try {
+      await practice(); const kept = await t.js("JSON.stringify([prefs.profiles, prefs.seated])"); await t.js(`prefs.seated = Array(8).fill(""); prefs.heats = [{}]; 0`); await sleep(600); same("nobody with a name in Practice or a heat: not asked", await ask(), "");
+      await t.js(`[prefs.profiles, prefs.seated] = ${kept}; 0`); await until("the question", async () => (await ask()) === `Say the pilots' names? Needs a voice, ${size}, fetched once. Fetch\u2003No thanks`);
+      nameFiles.how.nameq = {model: "stuck"}; await press("p-names", "fetch"); await until("under way", async () => /^Fetching the voice for names \d+ of 0 MB Cancel$/.test(await ask()));
+      await t.js(`namesAt = -Infinity; namesPress("cancel"); namesPress("fetch"); 0`); same("cancelled, and the second press of a double one did not fetch again", await t.js("maker.state"), "none"); same("not asked again", await ask(), "");
+      await t.js(`localStorage.removeItem("c5names"); 0`); nameFiles.how.nameq = refused; await until("asked anew", async () => /^Say/.test(await ask())); await press("p-names", "fetch"); await until("why", async () => (await ask()) === "No voice for names yet. There is no internet. Try again\u2003No thanks");
+      await callouts(); await until("the row too", async () => (await row()) === "Voice for namesThere is no internet. Nothing was kept.Try again");
+      await practice(); await press("p-names", "no"); same("answered", await ask(), "");
+      nameFiles.how.nameq = {}; await callouts(); await press("namerow", "fetch"); await until("here", async () => (await row()) === `Voice for names${size}, kept in this browserRemove`); await until("said", () => t.js(`!!madeNames.get("Ana") && !maker.worker`));
+      await practice(); await until("nothing to ask", async () => (await ask()) === ""); await callouts(); await press("namerow", "drop"); same("removed", await row(), `Voice for names${size}, fetched once. Names never leave this computer.Fetch`);
+    } finally { delete nameFiles.how.nameq; }
+    const own = await open("nameown"); await own.tap(); await own.js(`location.hash = "#settings"; openPage("callouts"); 0`); await until("drawn", () => own.js(`!!$("namerow")`)); await sleep(600); same("a browser with a good voice is offered nothing", await own.js(`$("namerow").textContent`), "");
+    same("no fault", [...t.errors, ...own.errors], []);
+  },
   async "names in the backup voice: what goes wrong leaves nothing behind, and the names are said as before"() {
     const t = await named("namefail"), why = () => t.js("[maker.state, maker.why, !!maker.worker]"), none = () => t.js(`nameStore("readonly", s => s.count())`);
     const tried = async (what, word) => { await t.js("fetchNameVoice(); 0"); await until(what, async () => (await why())[0] === "failed"); same(what, await why(), ["failed", word, false]); same(`${what}: nothing kept`, await none(), 0); same(`${what}: said`, await nameSaid(t), ["backup pilot_1 n_12 t_4"]); };

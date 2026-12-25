@@ -104,7 +104,7 @@ li.struck b,.lapl li.struck .t{color:var(--ink-3);text-decoration:line-through}
 @container (max-width:860px){.minis[data-n="7"]{grid-template-columns:repeat(4,minmax(0,1fr))}} @container (max-width:780px){.minis{grid-template-columns:repeat(4,minmax(0,1fr))!important}}
 .mini.hit{animation:flash 1.2s ease-out}
 #pbody{scroll-margin-top:72px} .pgrid + .pcols{margin-top:10px}
-.p-wait{margin:14px 0 0;font-size:14px;color:var(--ink-2)} .p-wait:empty{display:none} .p-wait .lnk{margin-left:0} .p-wait b{color:var(--ink);font-weight:600}
+.p-wait{margin:14px 0 0;font-size:14px;color:var(--ink-2)} .p-wait:empty{display:none} .p-wait .lnk{margin-left:0} .touch .p-wait .lnk{margin-left:-4px} .p-wait b{color:var(--ink);font-weight:600}
 /* phone: the latest pass on fixed lines, and a board whose rows slide to their rank */
 .spot{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:18px 44px 20px;align-items:center;gap:4px 12px;padding:12px 16px;margin-bottom:10px;border:1px solid var(--line);border-radius:16px;position:relative;overflow:hidden}
 .spot .k{font-size:12px;color:var(--ink-3)}

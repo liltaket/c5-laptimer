@@ -166,7 +166,6 @@ function nameWorker() {
 
 // The page's side. What it is doing: "none", "fetching", "here" or "failed", and why it failed.
 const NAMES_SIZE = NAME_FILES.reduce((n, f) => n + f[2], 0), NAMES_ARE = NAME_FILES.map(f => f[3]).join(" ");
-function drawNameVoice() {}   // the question and the line in Settings
 const maker = {state: "none", got: 0, why: "", worker: null, tried: new Set()}, madeNames = new Map();   // name: its sound, null when it cannot be said
 const NAMES_LATER_MS = 10000;   // after the page has opened: the browser has told of its voices by then
 const onPhone = /Android|iPhone|iPad/.test(navigator.userAgent) || navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent);   // too little memory for it, and they have good voices

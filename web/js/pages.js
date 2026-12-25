@@ -125,7 +125,7 @@ function drawSettings() {
       <div class="dep">${srow("For each lap", esc(sampleNote()), `<div class="says">${LAP_SAYS.map(([k, t]) => `<label>${t}${sw(c[k], `data-call="${k}"`, t)}</label>`).join("")}</div>`, "lapnote")}
       ${srow("Chime", "Two tones before each pass.", sw(c.chime, 'data-call="chime"', "Chime"))}
       ${onCourse() && course.timers.some(t => t.m) ? srow("Speed on a stretch", `Anna, speed ${perHour(28.6)}. In ${hourly()}, as soon as the timer at its end is heard.`, sw(c.speed, 'data-call="speed"', "Speed on a stretch")) : ""}</div></div>
-      <div class="card dep"><div id="browserVoice">${srow("Voice", "", `<span class="inp"><select id="voice" aria-label="Voice"></select></span>`, "voicenote")}</div>
+      <div class="card dep"><div id="browserVoice">${srow("Voice", "", `<span class="inp"><select id="voice" aria-label="Voice"></select></span>`, "voicenote")}</div><div id="namerow"></div>
       ${srow("Speed", null, `<span class="btns"><input type="range" min="0.7" max="1.8" step="0.1" value="${c.rate}" id="rate" aria-label="Speed"><span class="t" id="ratenow" style="width:36px;text-align:right">${rateText()}</span><button class="btn" data-act="saytest">Test</button></span>`)}</div>
       <details class="deep ${browserSpeaks() ? "xp" : ""}" id="callmore"><summary>Backup voice</summary>
         <p class="note">Used only when this browser cannot speak, or only like a robot. It is downloaded once with internet and ${direct() ? "kept in this browser" : "kept on the dongle"}.</p>
