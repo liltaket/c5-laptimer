@@ -559,7 +559,7 @@ static void theOther() {
     run(5000);
     x.pass(), run(500);
     CHECK(has(x.splits("since=1"), "\"why\":\"waiting\""));
-    run(5000);
+    run(base::kTellMs + 2000);
     CHECK(has(x.splits("since=1"), "\"why\":\"none\""));
     // It starts again: another clock, the laps before stay.
     u.station = gate::Station(gate::kDefaultNet, 91);

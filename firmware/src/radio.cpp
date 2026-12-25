@@ -55,18 +55,21 @@ bool txForcedOff = false, rxForcedOn = false;
 bool asleep = false;
 }  // namespace
 
-bool begin(int bwMode) {
+bool begin(int bwMode, void (*step)(const char*)) {
     esp_event_loop_create_default();
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     if (esp_wifi_init(&cfg) != ESP_OK) return false;
     esp_wifi_set_storage(WIFI_STORAGE_RAM);
     if (esp_wifi_set_mode(WIFI_MODE_NULL) != ESP_OK) return false;
-    if (esp_wifi_start() != ESP_OK) return false;
+    step("driver set up");
+    if (esp_wifi_start() != ESP_OK) return false;   // calibrates the PHY
+    step("PHY on");
     esp_wifi_set_ps(WIFI_PS_NONE);
     esp_wifi_set_promiscuous(true);
     esp_wifi_set_channel(1, WIFI_SECOND_CHAN_NONE);
     bandMode = bwMode;
     bandSetup(bwMode);
+    step("on 5 GHz");
     return true;
 }
 

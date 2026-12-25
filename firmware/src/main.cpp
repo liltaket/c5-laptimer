@@ -107,7 +107,8 @@ bool bringUp() {
     mp::BandMeter check(true);
     const bool meters = check.configure(kCheckSamples) && scanMeter.configure(kScanSamples);
     if (!meters) ESP_LOGE(kTag, "no memory for the meters");
-    bool wifi = radio::begin(kBwMode);
+    // A start has hung somewhere below: the last of these lines says where.
+    bool wifi = radio::begin(kBwMode, [](const char* step) { ESP_LOGW(kTag, "start: %s", step); });
     ESP_LOGW(kTag, "wifi=%d gainmax=%d xtalsel=%u trim=%d", wifi, radio::gainMax(), radio::xtalSel(),
              radio::freqTrim());
     scanRadio.usable = meters && wifi;
