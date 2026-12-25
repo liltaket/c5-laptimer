@@ -2190,7 +2190,7 @@ function seatsMoved() { if (view === "timing") { if (mode === "race") renderPane
 async function toPractice() {
   if (!st?.slots || !online() || racing() || ties?.aside) return;
   const good = await sendSeats(() => jobsFor([...new Set([...seatsOn(), ...prefs.seated.flatMap((id, i) => id ? [i] : [])])]));
-  if (good && prefs.raced) { prefs.raced = false; if (raceOwns()) noteFlew([Math.round(timerNow()), -1, 0]); savePrefs(); seatsMoved(); }
+  if (good && (prefs.raced || raceOwns())) { prefs.raced = false; if (raceOwns()) noteFlew([Math.round(timerNow()), -1, 0]); savePrefs(); seatsMoved(); }
 }
 // On every answer: the timer listens, and in Practice whoever it hears gets a seat. A page only opened leaves a race's channels alone between two rounds.
 let listenAt = -Infinity, noSeat = [];   // when this page last asked for something; who is heard when all eight are taken
@@ -7715,7 +7715,7 @@ addEventListener("popstate", () => {
 document.addEventListener("visibilitychange", () => { if (!document.hidden) pollHw(); });
 // A new one in Practice; the one before can be taken back.
 function startSession() {
-  if (prefs.raced) toPractice();
+  if (prefs.raced || raceOwns()) toPractice();   // raced is one for all timers, the hold each timer's own
   const wasActive = practiceView().active, b = boot(), {from, stops: were} = practiceIs();
   const lastBootMs = passes.reduce((m, p) => p.boot === boot() && p.ms > m ? p.ms : m, 0);
   setPractice({from: Math.max(1, Math.round(timerNow()), lastBootMs + 1), stops: []}); gogDo.add("fresh"); renderTiming();
