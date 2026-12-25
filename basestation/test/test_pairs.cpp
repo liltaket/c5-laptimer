@@ -2974,6 +2974,81 @@ static void changedFor() {
     }
 }
 
+// LiveTime is there while a timer is chosen that has yet to answer: the laps
+// made there from then on are its, and none from before.
+static void chosenUnheard() {
+    enum { Stays, Back, Aside, Again, Restart };
+    for (const unsigned loss : {0u, 20u})
+        for (const uint8_t channel : {1, 3})   // on another one it is not followed until it is chosen
+            for (const int what : {Stays, Back, Aside, Again, Restart}) {
+                Course c({1, channel}, loss);
+                c.off(1);
+                CHECK(c.allUp(30000));
+                bridge::PassFeed feed;
+                std::map<uint16_t, unsigned> told;   // by its peak
+                std::map<uint16_t, bool> flown;      // whether it is the client's
+                bool connected = true;
+                const auto run = [&](uint32_t ms) {
+                    for (const uint32_t end = c.w.now + ms; c.w.now < end;) {
+                        c.w.step();
+                        if (!connected) feed.disconnected();
+                        feed.feed(*c.s->link, c.w.now, true, [&](uint8_t, uint32_t, uint16_t peak) { return ++told[peak], true; });
+                    }
+                };
+                const auto fly = [&](size_t i, bool counts) {
+                    const uint16_t peak = (uint16_t)(900 + flown.size());
+                    c.timers[i]->station->addPass((uint8_t)i, c.w.now, peak);
+                    flown[peak] = counts;
+                };
+                const auto choose = [&](size_t i) { c.w.post(*c.s, "do=use&id=" + idText(c.timers[i]->id)); };
+                feed.connected(c.w.now);
+                run(1000);
+                fly(0, true);
+                fly(1, false);
+                run(10000);
+                fly(1, false);
+                run(200);
+                if (what == Aside) c.w.post(*c.s, "do=aside");
+                else choose(1);
+                run(1000);
+                if (what == Back || what == Aside) {
+                    // Chosen again before the other one has answered: as if it had never been left.
+                    fly(0, true);
+                    run(3000);
+                    choose(0);
+                    run(1000);
+                    fly(0, true);
+                } else {
+                    if (what == Stays) fly(1, true);
+                    if (what == Again || what == Restart) {
+                        const bridge::Mark mark = feed.mark(0);
+                        feed.disconnected();
+                        connected = false;
+                        run(1000);
+                        if (what == Restart) c.s->start(c.w.now), feed = bridge::PassFeed(), feed.resume(mark);
+                        run(1000);
+                        feed.connected(c.w.now);
+                        connected = true;
+                    }
+                    run(1000);
+                    fly(1, true);
+                    run(1000);
+                    c.off(1, false);
+                    run(9000);
+                    fly(1, true);
+                }
+                run(40000);
+                bool good = true;
+                for (const auto& f : flown) good = good && told[f.first] == f.second;
+                CHECK(good);
+                if (!good) {
+                    printf("  loss %u, channel %u, case %d:", loss, channel, what);
+                    for (const auto& f : flown) printf(" %u of %d", told[f.first], f.second);
+                    printf("; skipped %lu, lost %lu\n", (unsigned long)feed.skipped(), (unsigned long)feed.lost());
+                }
+            }
+}
+
 // Which are followed, and by whose link a request goes.
 static void whichFollowed() {
     Course c({1, 1, 3, 1});
@@ -4098,6 +4173,7 @@ int main(int argc, char** argv) {
     notInUse(0);
     notInUse(15);
     roles();
+    chosenUnheard();   // last: some of those before have limits that fit their random numbers
     printf("test_pairs: %d checks, %d failed\n", checks, fails);
     return fails != 0;
 }
