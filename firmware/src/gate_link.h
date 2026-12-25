@@ -102,8 +102,9 @@
 //
 // With nothing else to send the timer answers kTypeIdle, two thirds of a
 // status's time on the air, and the status only every kStatusEvery replies,
-// or the next two after the race, its start or the seats changed. Short
-// replies make the poll cycle short, so a pass waits less for the next poll.
+// or the next two after the race, its start or the seats changed, with new
+// passes first (kPassesBeforeNews). Short replies make the poll cycle
+// short, so a pass waits less for the next poll.
 //
 // Times are the timer's milliseconds since boot. Passes are numbered from 1
 // in each boot (boot is a random nonzero number per start); the timer sends
@@ -137,6 +138,10 @@ constexpr unsigned kSeats = 8;
 constexpr unsigned kPassesPerReply = 5;
 constexpr unsigned kSlotsPerReply = 4;
 constexpr unsigned kStatusEvery = 4;
+// So many replies with passes go before a status with news, and before any
+// other: the two with news may both be lost.
+constexpr unsigned kPassesBeforeNews = 3;
+constexpr unsigned kPassesBeforeStatus = 12;
 constexpr unsigned kRoundsPerReply = 3;
 constexpr uint32_t kLapRFRaceForgetMs = 90000;
 constexpr uint32_t kNeighbourMs = 20000;
@@ -510,8 +515,10 @@ public:
     }
     // The reply to p: the update state to an update command, slots if
     // asked for and current, else waiting passes, else the race session or
-    // pass detection if asked for, else status when due, else idle. Passes given again come
-    // after those two and a status with news.
+    // pass detection if asked for, else status when due, else idle. Passes
+    // given again come after those two and a status with news. After
+    // kPassesBeforeNews replies with passes that status goes first, and after
+    // kPassesBeforeStatus any.
     size_t reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out, size_t cap);
 
     unsigned waiting() const { return (uint16_t)(next_ - first_); }
@@ -563,6 +570,7 @@ private:
         }
     } said_;
     unsigned statusLeft_ = 0, sinceStatus_ = 0;
+    unsigned passesFirst_ = 0;   // replies with passes since the last status
     // Pass detection as last reported: held until it differs enough
     // (detectDiffers), so the noise floor's wander does not make the base
     // station read it again and again.
