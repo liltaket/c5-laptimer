@@ -7,11 +7,11 @@ const NAMES = [["ada", "Ada", "R1", 0, 12500], ["nils", "Nils", "R2", 1, 13100],
 const pilot = ([k, name, ch, c]) => ({k, name, ch, c});
 
 /** One link, kept up by `step(now)`, which gives the session as the timer's page would. */
-export function feed(base, step, {silent = 0, ends = 0, renew = 2 * 3600_000} = {}) {
+export function feed(base, code, step, {silent = 0, ends = 0, renew = 2 * 3600_000} = {}) {
   const store = new Map(); let url = "", since = 0, quiet = false;
   const share = makeShare({base, read: k => store.get(k) ?? null, write: (k, t) => t === null ? store.delete(k) : store.set(k, t), say: s => { if (s.url && s.url !== url) { url = s.url; since = Date.now(); } },
     ask: (...a) => quiet ? Promise.reject(new TypeError("no coverage")) : fetch(...a)});
-  share.start();
+  share.start(code);
   const t = setInterval(() => {
     const age = since && Date.now() - since;
     if (ends && age > ends) { share.end(); clearInterval(t); return; }

@@ -8,8 +8,9 @@ export interface Pilot { k: string; name: string; ch: string; c: number }
 export interface Round { k: string; n: number; final: boolean; by: "laps" | "mins"; laps: number; mins: number; heat: string; start: number; end: number | null; who: string[] }
 /** The session the pilot's page shows now. `max`: a gap longer than this is a landing (ms). */
 export interface Session { s: string; kind: "practice" | "race"; pilots: Pilot[]; rounds: Round[]; max: number }
-/** A lap. `at`: when it ended, ms on the timer's clock moved to about UTC. `r`: its round, "" in practice. */
-export interface Lap { id: string; s: string; p: string; ms: number; at: number; r: string }
+/** A lap. `at`: when it ended, ms on the timer's clock moved to about UTC. `r`: its round, "" in practice.
+ * `unsure`: the timer doubts a pass that it begins or ends with, and nobody has kept it. There only when it is so. */
+export interface Lap { id: string; s: string; p: string; ms: number; at: number; r: string; unsure?: true }
 
 /** Where a lap is: its id, session and pilot. */
 export type Place = Pick<Lap, "id" | "s" | "p">;
@@ -77,7 +78,7 @@ function readSession(x: unknown): Session {
 
 function readLap(x: unknown): Lap {
   const l = obj(x, "lap");
-  return { id: id(l.id, "lap.id"), s: id(l.s, "lap.s"), p: id(l.p, "lap.p"), ms: int(l.ms, 1, 3_600_000, "lap.ms"), at: time(l.at, "lap.at"), r: l.r === "" || l.r === undefined ? "" : id(l.r, "lap.r") };
+  return { id: id(l.id, "lap.id"), s: id(l.s, "lap.s"), p: id(l.p, "lap.p"), ms: int(l.ms, 1, 3_600_000, "lap.ms"), at: time(l.at, "lap.at"), r: l.r === "" || l.r === undefined ? "" : id(l.r, "lap.r"), ...(l.unsure === true ? { unsure: true } : {}) };
 }
 
 export function readBatch(x: unknown): Batch {

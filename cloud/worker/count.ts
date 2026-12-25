@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { type From, today } from "./kept";
-import { A_DAY, ALARM_AGAIN, DAY, HISTORIES_MAX, HISTORIES_WARN, ROWS_OPEN, SWEEP } from "./limits";
+import { A_DAY, ALARM_AGAIN, DAY, HISTORIES_MAX, HISTORIES_WARN, LINKS_LIVE, ROWS_OPEN, SWEEP } from "./limits";
 
 export type Sort = "link" | "history";
 type What = keyof typeof A_DAY;
@@ -13,9 +13,10 @@ interface Day { day: string; all: Used; by: Record<string, Used> }
 export class Count extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS there (o TEXT PRIMARY KEY, sort TEXT NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID`);   // at: when to look at it
+    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS there (o TEXT PRIMARY KEY, sort TEXT NOT NULL, at INTEGER NOT NULL, live INTEGER NOT NULL) WITHOUT ROWID`);   // at: when to look at it, live: until when it is a live link at most
   }
   private get sql() { return this.ctx.storage.sql; }
+  private get room() { return Number(this.env.ROOM) || 1; }
   private today(): Day {
     const day = today(), was = this.ctx.storage.kv.get<Day>("day"); if (was?.day === day) return was;
     const now = { day, all: {}, by: {} }; this.ctx.storage.kv.put("day", now); return now;
@@ -28,8 +29,8 @@ export class Count extends DurableObject<Env> {
 
   /** Uses all of it, or nothing when that is more than there is today: for everybody, or for this address or network. */
   private async use(want: Used, from: From): Promise<"ok" | "all" | "some"> {
-    const room = Number(this.env.ROOM) || 1, wants = Object.entries(want) as [What, number][], codes = await this.codes(from);
-    const d = this.today(), places = [d.all, ...codes.map(c => d.by[c] ?? {})], full = places.findIndex((p, i) => wants.some(([what, n]) => (p[what] ?? 0) + n > A_DAY[what][i]! * room));
+    const wants = Object.entries(want) as [What, number][], codes = await this.codes(from);
+    const d = this.today(), places = [d.all, ...codes.map(c => d.by[c] ?? {})], full = places.findIndex((p, i) => wants.some(([what, n]) => (p[what] ?? 0) + n > A_DAY[what][i]! * this.room));
     if (full >= 0) return full ? "some" : "all";
     for (const [what, n] of wants) for (const p of places) p[what] = (p[what] ?? 0) + n;
     codes.forEach((c, i) => { d.by[c] = places[i + 1]!; });
@@ -37,13 +38,18 @@ export class Count extends DurableObject<Env> {
   }
 
   private histories() { return this.sql.exec<{ n: number }>(`SELECT count(*) AS n FROM there WHERE sort = 'history'`).one().n; }
-  /** One more is about to be opened, and should be gone `at` that time. */
-  async open(sort: Sort, o: string, at: number, from: From): Promise<boolean> {
-    if (sort === "history" && this.histories() >= HISTORIES_MAX) return false;
-    if (await this.use({ [sort]: 1, rows: ROWS_OPEN }, from) !== "ok") return false;
-    this.sql.exec(`INSERT INTO there (o, sort, at) VALUES (?, ?, ?)`, o, sort, at + ALARM_AGAIN);
-    return true;
+  private live() { return this.sql.exec<{ n: number }>(`SELECT count(*) AS n FROM there WHERE live > ?`, Date.now()).one().n; }
+  /** One more is about to be opened, live until then at the latest (a history: 0), and should be gone `at` that time. Answers why not. */
+  async open(sort: Sort, o: string, live: number, at: number, from: From): Promise<"ok" | "full today" | "too many links"> {
+    if (sort === "history" && this.histories() >= HISTORIES_MAX) return "full today";
+    const many = () => sort === "link" && this.live() >= LINKS_LIVE * this.room; if (many()) return "too many links";
+    if (await this.use({ [sort]: 1, rows: ROWS_OPEN }, from) !== "ok") return "full today";
+    if (many()) return "too many links";   // another one was opened while the codes were made
+    this.sql.exec(`INSERT INTO there (o, sort, at, live) VALUES (?, ?, ?, ?)`, o, sort, at + ALARM_AGAIN, live);
+    return "ok";
   }
+  /** A link has ended: another one may be live. */
+  ended(o: string) { this.sql.exec(`UPDATE there SET live = 0 WHERE o = ?`, o); }
   gone(o: string) { this.sql.exec(`DELETE FROM there WHERE o = ?`, o); }
   /** Somebody is about to write so many rows, this one's own among them. */
   rows(n: number, from: From) { return this.use({ rows: n + 1 }, from); }

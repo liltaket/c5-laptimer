@@ -4,8 +4,8 @@ import type { Lap, Place } from "./wire";
 
 /** There is no room: what was begun in the same transaction is undone. */
 export class Full extends Error {}
-/** r: the lap's round, left out in practice. */
-type Row = [id: string, at: number, ms: number, r?: string];
+/** r: the lap's round, "" or left out in practice. unsure: 1 for one the timer is not sure of, otherwise left out. */
+type Row = [id: string, at: number, ms: number, r?: string, unsure?: 1];
 
 /** Laps, one row for each pilot in a session: a request costs few rows, however many laps are in it. */
 export class Laps {
@@ -20,7 +20,7 @@ export class Laps {
   each(s?: string): { s: string; p: string; laps: Lap[] }[] {
     type Text = { s: string; p: string; laps: string };
     return (s === undefined ? this.run<Text>(`SELECT s, p, laps FROM flown`) : this.run<Text>(`SELECT s, p, laps FROM flown WHERE s = ?`, s))
-      .map(x => ({ s: x.s, p: x.p, laps: (JSON.parse(x.laps) as Row[]).map(([id, at, ms, r]) => ({ id, s: x.s, p: x.p, ms, at, r: r ?? "" })).sort((a, b) => a.at - b.at) }));
+      .map(x => ({ s: x.s, p: x.p, laps: (JSON.parse(x.laps) as Row[]).map(([id, at, ms, r, unsure]): Lap => ({ id, s: x.s, p: x.p, ms, at, r: r ?? "", ...(unsure ? { unsure: true } : {}) })).sort((a, b) => a.at - b.at) }));
   }
 
   /** Takes laps out, then puts laps in; one that is there already takes its own place. Answers how many more there are. Within a transaction. */
@@ -28,7 +28,7 @@ export class Laps {
     const rows = new Map<string, { s: string; p: string; was: number; laps: Map<string, Row>; touched: boolean }>();
     const row = ({ s, p }: Place) => { let r = rows.get(`${s} ${p}`); if (!r) { const laps = this.read(s, p); rows.set(`${s} ${p}`, r = { s, p, was: laps.size, laps, touched: false }); } return r; };
     for (const d of del) { const r = row(d); if (r.laps.delete(d.id)) r.touched = true; }
-    for (const l of put) { const r = row(l); r.laps.set(l.id, l.r ? [l.id, l.at, l.ms, l.r] : [l.id, l.at, l.ms]); r.touched = true; }
+    for (const l of put) { const r = row(l); r.laps.set(l.id, l.unsure ? [l.id, l.at, l.ms, l.r, 1] : l.r ? [l.id, l.at, l.ms, l.r] : [l.id, l.at, l.ms]); r.touched = true; }
     let more = 0;
     for (const { s, p, was, laps, touched } of rows.values()) {
       if (!touched) continue;

@@ -6,7 +6,8 @@
   // Without tools/deploy.mjs nothing gets an address: it turns workers_dev on, for the account and address it is told.
   "workers_dev": false,
   "preview_urls": false,
-  "assets": { "directory": "./site", "binding": "ASSETS", "not_found_handling": "404-page", "run_worker_first": ["/api/*"] },
+  // What is a file, or asks for one that is not there, never wakes the server: only what wakes it counts on the free plan.
+  "assets": { "directory": "./site", "binding": "ASSETS", "not_found_handling": "404-page", "run_worker_first": ["/api/*", "!/*.*"] },
   "durable_objects": {
     "bindings": [
       { "name": "LINKS", "class_name": "Link" },
@@ -19,14 +20,15 @@
   "ratelimits": [
     { "name": "OPEN_RATE", "namespace_id": "5101", "simple": { "limit": 5, "period": 60 } },
     { "name": "SEND_RATE", "namespace_id": "5102", "simple": { "limit": 90, "period": 60 } },
-    { "name": "WATCH_RATE", "namespace_id": "5103", "simple": { "limit": 60, "period": 60 } }
+    { "name": "WATCH_RATE", "namespace_id": "5103", "simple": { "limit": 20, "period": 60 } }
   ],
   // Just after midnight UTC, when the free plan's day begins.
   "triggers": { "crons": ["17 0 * * *"] },
-  // Makes the codes that addresses are counted under. Without it the server stays closed. tools/deploy.mjs makes it up, once.
-  "secrets": { "required": ["CODES"] },
+  // CODES makes the codes that addresses are counted under, OPENING is what somebody types to open a link. Without both the server
+  // stays closed. tools/deploy.mjs makes them up.
+  "secrets": { "required": ["CODES", "OPENING"] },
   // CLOSED "1": the API answers nothing but "closed", and everything stays stored. COMMIT: what runs. tools/deploy.mjs sets both.
-  // ROOM multiplies what may be used in a day (A_DAY): "1" stays well inside Cloudflare's free plan.
+  // ROOM multiplies what may be used in a day (A_DAY) and the links that are live (LINKS_LIVE): "1" is a small part of Cloudflare's free plan.
   // HISTORY: only "open" lets anybody have a history. Anything else: every request for one is answered "closed".
   "vars": { "CLOSED": "", "COMMIT": "", "ROOM": "1", "HISTORY": "" },
   // Logs would hold the addresses and link ids of requests, also those the server writes itself: off. Cloudflare counts failures all the same.

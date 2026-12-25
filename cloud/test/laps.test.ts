@@ -23,6 +23,19 @@ describe("the board", () => {
     expect(standing(set(), laps, null).find(r => r.pilot.k === "a")!.three).toBe(33000);
     expect(lapList(laps).map(l => l && l.n)).toEqual([7, 6, 5, null, 4, 3, null, 2, 1]);
   });
+  it("counts a lap the timer is not sure of as flown, and as nobody's best", () => {
+    const unsure = (laps: Lap[], ...which: number[]): Lap[] => laps.map((l, i) => which.includes(i) ? { ...l, unsure: true } : l);
+    const laps = [...unsure(flown("a", 0, [13000, 3000, 12500, 12000, 12600]), 1), ...unsure(flown("b", 0, [12200, 4000]), 1), ...unsure(flown("c", 0, [2000]), 0)], rows = standing(set(), laps, null), a = rows[0]!;
+    expect(rows.map(r => [r.pilot.k, r.pos, r.n, r.best, r.isFast, r.gap])).toEqual([["a", 1, 5, 12000, true, ""], ["b", 2, 2, 12200, false, "+0.20"], ["c", 0, 1, 0, false, ""]]);
+    expect([a.avg, a.three, a.prev]).toEqual([10620, 37100, 12000]);   // the average is of all laps, as on the timer's page
+    expect(rows.map(verdict)).toEqual([["+0.60", ""], ["?", ""], ["?", ""]]);
+    expect(lapList(a.laps).map(l => l && l.unsure)).toEqual([false, false, false, true, false]);
+    expect(standing(set(), laps.map(({ unsure: _, ...l }) => l), null).map(r => [r.pilot.k, r.best])).toEqual([["c", 2000], ["a", 3000], ["b", 4000]]);   // somebody kept them, or an old page or server does not tell
+  });
+  it("places a round by all laps, whichever the timer is sure of", () => {
+    const rows = standing(set({ kind: "race" }), [...flown("a", 0, [5000, 5000], "1").map(l => ({ ...l, unsure: true as const })), ...flown("b", 0, [11000], "1")], round);
+    expect(rows.map(r => [r.pilot.k, r.pos, r.n, r.best, r.isFast, r.gap])).toEqual([["a", 1, 2, 0, false, ""], ["b", 2, 1, 11000, true, "+1 lap"], ["c", 0, 0, 0, false, ""]]);
+  });
 });
 
 describe("a pack", () => {
@@ -30,9 +43,15 @@ describe("a pack", () => {
     expect(packStats([12000, 11000, 13000, 11500, 11200])).toMatchObject({ n: 5, best: 11000, bestAt: 1, avg: 11740, even: 500, lostAll: 3700, worst: 2, lost: [1000, 0, 2000, 500, 200] });
     expect(packStats([12000]).even).toBeNull();
   });
+  it("leaves a lap the timer is not sure of out of the best, the worst and the time lost, but not out of the laps", () => {
+    expect(packStats([12000, 3000, 13000, 30000], [false, true, false, true])).toMatchObject({ n: 4, best: 12000, bestAt: 0, avg: 14500, lost: [0, 0, 1000, 0], lostAll: 1000, worst: 2 });
+    expect(packStats([12000, 3000], [true, true])).toMatchObject({ n: 2, best: 0, bestAt: -1, avg: 7500, lost: [0, 0], lostAll: 0, worst: -1 });
+  });
   it("survives the way through a link, whatever the name", () => {
-    const p = { name: "Åsa & <b>#1", ch: "R1", c: 0, at: 1_790_000_000_000, laps: [12345, 11999] };
-    expect(readPack("#" + packHash(p))).toEqual(p);
+    const p = { name: "Åsa & <b>#1", ch: "R1", c: 0, at: 1_790_000_000_000, laps: [12345, 11999], unsure: [false, false] };
+    expect(readPack("#" + packHash(p))).toEqual(p); expect(packHash(p)).toBe(packHash({ ...p, unsure: undefined }));
+    const q = { ...p, unsure: [false, true] }; expect(readPack("#" + packHash(q))).toEqual(q);
+    expect(new URLSearchParams(packHash(q)).get("l")).toBe("9ix.99b?"); expect(parseInt("99b?", 36)).toBe(11999);   // as a report page from before reads it
   });
   it("takes nothing odd from a link", () => {
     for (const h of ["", "#", "#l=", "#l=zz.-1", "#l=!!", "#l=zzzzzzzzz"]) expect(readPack(h), h).toBeNull();
