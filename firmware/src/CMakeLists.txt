@@ -1,5 +1,5 @@
 idf_component_register(
-    SRCS "main.cpp" "radio.cpp" "dump.cpp" "meter.cpp" "scan_core.cpp" "channel_finder.cpp" "who_flies.cpp" "detect.cpp" "auto_finder.cpp" "pass_shape.cpp" "detect_json.cpp" "timing.cpp" "rest.cpp" "saving.cpp"
+    SRCS "main.cpp" "radio.cpp" "dump.cpp" "meter.cpp" "scan_core.cpp" "scan_lend.cpp" "channel_finder.cpp" "who_flies.cpp" "detect.cpp" "auto_finder.cpp" "pass_shape.cpp" "detect_json.cpp" "timing.cpp" "rest.cpp" "saving.cpp"
          "laprf_usb.cpp" "laprf_outbox.cpp" "laprf_tcp.cpp" "webui.cpp"
          "board_init.cpp" "boot_policy.cpp" "crashlog.cpp" "direct_dhcp.cpp" "spi_diag.cpp" "weblog.cpp"
          "eth.cpp" "netname.cpp" "mdns.cpp" "mdns_socket.cpp" "power.cpp" "gps.cpp" "leds.cpp"
