@@ -16,6 +16,9 @@ def good_name(name):
     return len(name.encode()) <= 24 and not any(c in '"\\&' or ord(c) < 32 or ord(c) == 127 for c in name)
 
 
+GUEST_THERE = "a friend uses the timer: take it back first"
+
+
 def uses(by, round=False, off=()):
     """The friend who uses one's own timer. off: one's channels that are not counted meanwhile, None: not known."""
     return {"by": by, "round": round, "back": False, "off": off if off is None else list(off)}
@@ -161,6 +164,8 @@ class Dongle:
         gone = why in ("taken", "other", "restart", "silent")
         now = other(self.KALLES, "Kalle", -71, None if gone or why == "alone" else why, flew_s, guest or why == "other")
         self.around = [f for f in self.around if f["id"] != self.KALLES] + [now]
+        if self.searched > float("-inf"):
+            self.searched = time.monotonic()   # heard again, as by another search
         if gone and self.held(self.KALLES):
             self.returned = {"id": self.KALLES, "owner": "Kalle", "why": why, "at": time.monotonic()}
             self.drop(self.KALLES)
@@ -322,7 +327,7 @@ class Dongle:
             elif f.get("alone") or not self.held(id)["mine"]:
                 self.drop(id)
             elif self.held(id)["guest"]:
-                return "a friend uses it: take it back first"
+                return GUEST_THERE
             else:
                 self.target = id
                 self.go("forgetting")

@@ -494,10 +494,12 @@ const TESTS = {
     if (heard.flat().length !== called.length) throw Error(`${called.length} passes, heard ${JSON.stringify(heard)}`);
   },
   async "two tabs that take over at the same moment say it once, also when they hear each other late"() {
-    const [a, b, c] = [await open("both"), await open("both"), await open("both")], n = async t => said(await t.heard()).length;
-    for (const t of [a, b, c]) { await t.tap(); await t.clear(); }
-    for (const t of [a, b]) await t.js(`{ const post = chan.postMessage.bind(chan); chan.postMessage = m => { if (m.claim || m.said) setTimeout(post, 120, m); else post(m); }; }`);
-    await c.js("chan.onmessage = null; 0"); await Promise.all([a, b].map(t => t.js(`callout({...${lap}, key: "both"})`))); await sleep(400); same("once", await n(a) + await n(b), 1);
+    for (const late of [120, 500]) {
+      const [a, b, c] = await Promise.all([0, 1, 2].map(() => open(`both${late}`))), n = async t => said(await t.heard()).length;
+      for (const t of [a, b, c]) { await t.tap(); await t.clear(); }
+      for (const t of [a, b]) await t.js(`{ const post = chan.postMessage.bind(chan); chan.postMessage = m => { if (m.claim || m.said) setTimeout(post, ${late}, m); else post(m); }; }`);
+      await c.js("chan.onmessage = null; 0"); await Promise.all([a, b].map(t => t.js(`callout({...${lap}, key: "both"})`))); await sleep(400); same(`${late} ms late: once`, await n(a) + await n(b), 1);
+    }
   },
   async "another tab takes over when the one that speaks is closed, or stops answering"() {
     const [a, b, c] = [await open("close"), await open("close"), await open("close")], n = async t => said(await t.heard()).length;
@@ -893,8 +895,12 @@ const TESTS = {
     const o = await racer("nodelay", {min: 0, max: 0}); await o.js("startRace(false)"); same("heard and tone", (await tone(o)).map(x => x[0]), ["tone"]); same("sent", await o.js("SENT.map(x => x.replace(/&by=\\d+$/, ' in time'))"), ["cmd=start in time"]);
   },
   async "start call: earliest delay 0, the longest wait is still less than the number"() {
-    const t = await racer("zero", {min: 0, max: 5, random: 0.9999}); await t.js("startRace(false)"); const times = await tone(t);
-    same("said", times[0][0], "In less than 5."); inTime(times, 5);
+    // The call has 0.3 s to spare: a page that stood still for longer just then leaves it out, as it should, and that try does not count.
+    for (let k = 1; ; k++) {
+      const t = await racer(`zero${k}`, {min: 0, max: 5, random: 0.9999}); await t.js("{ const call = callStart; callStart = (calls, end, key) => { window.LEFT = end - timerNow() - bestCallMs(calls); call(calls, end, key); }; } startRace(false)");
+      const times = await tone(t); if (k < 5 && times[0][0] === "tone" && await t.js("LEFT < 0")) { await t.close(); continue; }
+      same("said", times[0][0], "In less than 5."); return inTime(times, 5);
+    }
   },
   async "a browser that tells this page of no voices: a frame is told of them"() {
     const t = await open("novoices", {kind: "novoices"}); await t.tap(); await until("the voices", () => t.js("voices.length > 0"));
@@ -2431,6 +2437,7 @@ const TESTS = {
     await nav("practice"); await until("in place of the laps", async () => /Alex uses the timer ?Your laps come when you take it back. R1 and R3 are not counted now. ?Take it back/.test(await body())); same("said once", (await body()).match(/Alex uses/g).length, 1); await press("take", own); await until("back", () => t.js("!inUse().guest && online()"), 20000); same("asked once", await asked(), "take");
     // In a round: taken back when it is over, or stopped now.
     await set("guest=Alex&round=1&off="); await until("in a round", async () => /Alex is in a round ?Your laps come when you take it back. Some of your channels may not be counted now. ?Take it after the round ?Stop the round/.test(await body())); await until("nothing of one's own runs", async () => JSON.stringify(await t.js(`[$("p-say").textContent, $("p-time").textContent, $("p-dot").hidden, tvView().clock]`)) === '["Not counting","–",true,null]'); same("the same words in the list", await t.js(`[...document.createRange().createContextualFragment(guestBtns(inUse(), "")).querySelectorAll("button")].map(b => b.textContent)`), ["Take it after the round", "Stop the round"]); await press("take", own); await until("it waits", async () => /It is yours when the round is over/.test(await body()) && await acts() === "stop"); same("the round goes on", (await pair()).step, "idle");
+    await t.js(`location.hash = "#update"; 0`); await until("nor asked to turn on what a friend uses", async () => /Alex is in a round take it back first/.test(await body()) && !/turn timer on|does not answer/.test(await body())); await nav("practice");
     await set("guest=Alex&round=0"); await until("back after the round", () => t.js("!inUse().guest && online()"), 20000);
     await set("guest=Alex&round=1"); await press("stop", own); await until("asked at once", async () => (await pair()).step === "stopping"); await until("back again", () => t.js("!inUse().guest && online()"), 20000);
     await nav("race"); const start = () => t.js(`[document.querySelector("#panel .main")?.disabled, $("p-state")?.textContent]`); await until("ready", async () => JSON.stringify(await start()) === '[false,"Ready"]'); await set("start=old"); await until("why", async () => JSON.stringify(await start()) === '[true,"Needs an update"]'); await set("start=1"); await until("ready again", async () => (await start())[0] === false); same("no fault on the way", t.errors, []);
