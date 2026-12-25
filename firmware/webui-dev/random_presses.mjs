@@ -273,7 +273,7 @@ export function randomPresses({open, serve, until, sleep, lost, MOCK, PUB, chrom
       if (what === "pass") { sent++; await tell(`flood?seat=${one([0, 1, 3, 6])}`); } else if (what === "flood") { sent += 4; await tell(`flood?seat=0,1,3,6&ago=${Math.floor(r() * 300)}`); }
       else if (what === "hide") await t.js(`HIDE = !HIDE; document.dispatchEvent(new Event("visibilitychange")); 0`); else if (what === "tap") await t.tap();
       else if (what === "tab") { if (tabs.length < 3) await tab(); } else if (what === "shut") { if (tabs.length > 1) { await ears(t); tabs.splice(tabs.indexOf(t), 1); await t.close(); } }
-      else if (what === "load") { await ears(t); await t.js("setTimeout(() => location.reload()); 0"); await sleep(300); await ready(t); }
+      else if (what === "load") { await ears(t); await t.js("window.old = 1; setTimeout(() => location.reload()); 0"); await until("the page again", () => t.js("!window.old").catch(() => false)); await ready(t); }
       else if (what === "net") net[t.no] = one([0, 0, 300, 1200, "refused"]); else if (what === "clock") await t.js(`OFF = ${one([0, 3600e3, -3600e3, 20000])}; 0`);
       else if (what === "voices") await t.js(`{ const s = speechSynthesis, all = s.ALL ??= s.getVoices(); s.getVoices = () => ${one(["all", "all", "[]", "all.slice(0, 1)"])}; s.dispatchEvent(new Event("voiceschanged")); } 0`);
       else if (what === "station" && r() < .4) await tell("station?restart=1&reading=600"); else if (what === "race" && mode === "race") await t.js("startRace(); 0"); else if (what === "hush") await t.js(`{ const on = prefs.callouts.on; prefs.callouts.on = !on; savePrefs(); if (on) hush(); setTimeout(() => { prefs.callouts.on = true; savePrefs(); }, 400); } 0`);

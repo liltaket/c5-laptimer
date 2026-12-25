@@ -1,0 +1,7 @@
+/* phones: the status panel under the top bar, sticky things under it, the toast above the bottom bar */
+@media (max-width:720px){
+  .spop{position:fixed;right:12px;top:calc(60px + env(safe-area-inset-top));z-index:25;width:300px;max-height:calc(100vh - 140px - env(safe-area-inset-top));padding:4px 0;border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.14)}
+  .dock:not(.open) .spop{display:none}
+  .sec{scroll-margin-top:calc(110px + env(safe-area-inset-top))}
+  .toast{bottom:calc(76px + var(--ban,0px) + env(safe-area-inset-bottom))}
+}

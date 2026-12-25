@@ -34,9 +34,10 @@ fails if static data reaches the SRAM bank the radio's I/Q dumps are written
 to (`check_sram.py`). After changing `sdkconfig.defaults`, delete the
 generated `sdkconfig.c5laptimer` so the new settings apply.
 
-The web page goes in without comments and with short names for the script's own
+`web/index.html` is the frame of the web page: each `@@` line in it stands for a file of `web/css/` or
+`web/js/`, put in by `tools/page_join.py`. The page goes in without comments and with short names for the script's own
 variables (`tools/page_short.py`), so an error in the browser's console names
-variables that `web/index.html` does not have. `PAGE_AS_WRITTEN=1 pio run`
+variables that `web/js/` does not have. `PAGE_AS_WRITTEN=1 pio run`
 builds it in as it is written, some 40 kB larger; the same goes for the base
 station. Without a board, `webui-dev/mock_server.py` always serves it as it is
 written. On a Mac with Apple's own processor the names stay long, and the build

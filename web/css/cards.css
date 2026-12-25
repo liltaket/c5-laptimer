@@ -1,0 +1,52 @@
+/* system */
+.hwgrid{columns:2 300px;column-gap:14px}
+.hwc{display:inline-block;width:100%;break-inside:avoid;margin-bottom:14px;vertical-align:top;border:1px solid var(--line);border-radius:16px;padding:14px 18px 16px}
+.hwc h3{color:var(--ink);font-size:14px;font-weight:550;margin:0 0 8px}
+.hwc dl,.kvl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 16px;font-size:13px}
+.hwc dt,.kvl dt{color:var(--ink-2)} .hwc dd,.kvl dd{margin:0;text-align:right;text-wrap:balance}
+.hwc dd.bad{color:var(--stop)} .hwc dd.warn{color:var(--warn)} .hwc dd.ok{color:var(--go)} .hwc dd.unk{color:var(--ink-3)}
+.note{font-size:13px;color:var(--ink-2);margin:10px 0 0;white-space:pre-wrap}
+.note.bad{color:var(--stop)} .note.ok{color:var(--go)}
+.confirm{margin-top:12px;padding:12px 14px;border:1px solid color-mix(in srgb,var(--warn) 40%,var(--line));border-radius:10px;font-size:14px}
+.confirm p{margin:0 0 10px}
+progress{width:220px;accent-color:var(--ink)}
+input[type=file]{font-size:13px;color:var(--ink-2);max-width:100%}
+input[type=file]::file-selector-button{height:34px;margin-right:12px;padding:0 14px;border:1px solid var(--line);border-radius:10px;background:none;color:var(--ink);font:500 13px var(--font);cursor:pointer}
+.touch input[type=file]::file-selector-button{height:44px;font-size:15px}
+input[type=color]{width:40px;height:30px;border:1px solid var(--line);border-radius:7px;background:none;padding:2px;cursor:pointer}
+input[type=range]{accent-color:var(--ink);width:170px}
+.links{display:flex;gap:16px;flex-wrap:wrap;font-size:14px}
+/* the timer's battery */
+/* a card says one thing large (the battery, the gate link), then a few facts, each a label over a value */
+.card{border:1px solid var(--line);border-radius:16px;margin-bottom:6px;overflow:hidden}
+.hero{padding:16px 18px 14px}
+.hero .pb-top{font-size:14px}
+.hero .pb-top b{display:inline-flex;align-items:center;gap:10px;font-size:32px}
+.hero .pb-top b.w{font-size:20px}
+.hero .pb-line{font-size:14px}
+.hero .pb-top + .pb-line{margin-top:6px}
+.hero b.good{color:var(--go)} .hero b.check{color:var(--warn)} .hero b.bad{color:var(--stop)} .hero b.wait{color:var(--ink-3)}
+.hero .bars{height:20px;gap:3px} .hero .bars i{width:5px;border-radius:1.5px}
+.hero .bars i:nth-child(1){height:8px} .hero .bars i:nth-child(2){height:14px} .hero .bars i:nth-child(3){height:20px}
+/* each fact draws the lines on its left and top; the card clips those along its edge, so rows that wrap stay ruled */
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}
+.facts > div{display:flex;flex-direction:column;gap:3px;min-width:0;padding:11px 18px 12px;box-shadow:-1px 0 0 var(--line-2),0 -1px 0 var(--line-2)}
+.facts small{font-size:12px;color:var(--ink-3)}
+.facts b{display:flex;align-items:center;gap:7px;font-size:15px;font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.facts span{font-size:12.5px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.facts b:has(.pm){overflow:visible} .facts b.warn{color:var(--warn)} .facts b.bad{color:var(--stop)}
+.facts i.st{flex:none;width:8px;height:8px;border-radius:50%;background:var(--go)}
+.facts i.st.warn{background:var(--warn)} .facts i.st.bad{background:var(--stop)} .facts i.st.unk{background:var(--line)}
+@media (max-width:720px){   /* on a phone each fact is a row: the label left, the value right */
+  .hero{padding:14px 16px 12px}
+  .facts{grid-template-columns:1fr}
+  .facts > div{flex-direction:row;align-items:baseline;gap:8px;padding:11px 16px} .facts > div:has(.pm){align-items:center}
+  .facts small{flex:1;font-size:13.5px}
+}
+/* the numbers behind a card, folded away for those who want them */
+details.deep{margin-top:8px}
+details.deep summary{display:flex;align-items:center;gap:8px;padding:6px 0;list-style:none;cursor:pointer;font-size:13.5px;color:var(--ink-2)}
+details.deep summary::-webkit-details-marker{display:none}
+details.deep summary::before{content:"";width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);margin:0 1px 0 2px;transition:transform .15s}
+details.deep[open] summary::before{transform:rotate(45deg)}
+.card .kvl{padding:10px 18px}

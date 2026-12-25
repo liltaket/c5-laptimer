@@ -1,0 +1,48 @@
+:root{
+  color-scheme:light dark;
+  --bg:light-dark(#FFFFFF,#000000);
+  --raise:light-dark(#FAFAFA,#0A0A0B);
+  --ink:light-dark(#171717,#EDEDED);
+  --ink-2:light-dark(#4D4D4D,#A1A1A1);
+  --ink-3:light-dark(#6E6E6E,#858585);   /* at least 4.5:1 on --bg and --line-2 */
+  --line:light-dark(#EBEBEB,#1F1F1F);
+  --off:light-dark(#8F8F8F,#666);       /* a switch that is off: 3:1 on the page */
+  --line-2:light-dark(#F3F3F3,#151515);
+  --go:light-dark(#0B7F47,#2BC275);
+  --stop:light-dark(#D42A21,#FF4F45);
+  --fast:light-dark(#7C3AED,#A78BFA);
+  --pb:light-dark(#0B7F47,#2BC275);
+  --warn:light-dark(#9E5E00,#E0A030);
+  --font:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 var(--font);-webkit-font-smoothing:antialiased;overflow-x:clip}
+button,input,select{font:inherit;color:inherit}
+button{background:none;border:0;padding:0;cursor:pointer}
+.t{font-variant-numeric:tabular-nums}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px;border-radius:6px}
+.page{max-width:1240px;margin:0 auto;padding:0 28px}
+.muted{color:var(--ink-2)} .faint{color:var(--ink-3)}
+.fast{color:var(--fast)} .pb{color:var(--pb)}
+
+/* navigation: a sidebar on wide screens, a rail of icons on narrower ones, a bar at the bottom on phones */
+:root{--nav-w:216px;--ease:cubic-bezier(.3,.7,.2,1)}   /* --ease: the page's one curve, quick out and soft in */
+body{padding-left:var(--nav-w)}
+header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);display:flex;flex-direction:column;gap:2px;padding:calc(18px + env(safe-area-inset-top)) 12px calc(16px + env(safe-area-inset-bottom));border-right:1px solid var(--line);background:var(--bg)}
+.brand{display:flex;align-items:center;gap:11px;padding:0 8px;margin-bottom:22px;color:var(--ink);text-decoration:none;white-space:nowrap}
+.gig{display:block;width:32px;height:32px;flex:none}
+.brand .wm{display:flex;flex-direction:column;line-height:1.25}
+.brand .wm b{font-size:15px;font-weight:600;letter-spacing:-.015em}
+.brand .wm small{font-size:12.5px;color:var(--ink-3)}
+.brand .wm small:empty::before{content:"\a0"}   /* keeps its line before the first answer: the name does not jump */
+.tabs{position:relative;display:flex;flex-direction:column;gap:2px}
+/* the current tab's background is one marker that slides to the tab picked */
+.tabmark{position:absolute;left:0;right:0;top:0;border-radius:10px;background:var(--line-2);pointer-events:none;transition:transform .26s var(--ease),height .26s var(--ease)}
+.tabs > :not(.tabmark){position:relative}
+.tabs > *{display:flex;align-items:center;gap:11px;height:40px;padding:0 10px;border-radius:10px;font-size:14px;color:var(--ink-2);text-decoration:none;white-space:nowrap}
+.tabs svg{flex:none}
+.tabs [aria-current=page]{color:var(--ink);font-weight:500}

@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import type { View } from "../page/share.js";
 import { Friend, newCaller, Page, post, view } from "./tools";
 
 const MIN = 60_000;
@@ -119,6 +120,53 @@ describe("the uploader", () => {
     expect((await Friend.at(id)).laps.size).toBe(0);   // the board starts empty, as the pilot's does
     page.share.sync(view(page, [1, 2])); await page.pass(2000);
     expect((await Friend.at(id)).laps.size).toBe(2);
+  });
+
+  // As the timer's page has them (startOf in web/index.html): the timer's id before its own number for the start.
+  const A = 0x80EC27C7 * 65536 + 7, B = 0x5D5D5D5D * 65536 + 7;
+  const of = (page: Page, boot: number, laps: number[], more: Partial<View> = {}) => { const v = view(page, laps, { s: `p${boot}.0`, boot, ...more }); return { ...v, laps: v.laps.map(l => ({ ...l, id: `${boot}.0:${l.at}` })) }; };
+  /** When each lap ended, as a friend gets it. */
+  const times = (f: Friend) => (f.news.findLast(m => m.t === "all") as { laps: { at: number }[] }).laps.map(l => l.at);
+
+  it("two timers with the same number for their start keep their own laps, also when the pilot goes back to the first", async () => {
+    const page = new Page(), id = await page.open(), at = (f: Friend) => [...f.laps.keys()];
+    page.share.sync(of(page, A, [1, 2])); await page.pass(2000); const a = await Friend.at(id), first = times(a); expect(at(a)).toEqual([1, 2].map(n => `${A}.0:${1_000_000 + n * 13_000}`));
+    page.share.sync(of(page, B, [2, 3])); await page.pass(2000);   // a pass at the same moment of its own clock
+    expect(at(await Friend.at(id))).toEqual([2, 3].map(n => `${B}.0:${1_000_000 + n * 13_000}`));
+    page.skew = 40 * MIN;   // somebody sets the computer's clock meanwhile
+    page.share.sync(of(page, A, [1, 2, 3])); await page.pass(2000);
+    const back = await Friend.at(id); expect(at(back)).toEqual([1, 2, 3].map(n => `${A}.0:${1_000_000 + n * 13_000}`));
+    expect(times(back)).toEqual([...first, first[1]! + 13_000]);   // on the clock that the first two are on
+    expect(page.sent.flatMap(b => b.del ?? [])).toEqual([]); expect(page.sent.flatMap(b => b.put ?? []).length).toBe(5);
+  });
+
+  it("laps that wait for coverage go to the timer they were flown at", async () => {
+    const page = new Page(), id = await page.open(); vi.spyOn(console, "warn").mockImplementation(() => {});
+    page.net = "off"; for (const [boot, laps] of [[A, [1, 2]], [B, [1]], [A, [1, 2, 3]], [B, [1, 2]]] as const) { page.share.sync(of(page, boot, [...laps])); await page.pass(3000); }
+    page.load(); page.time += 20_000; page.net = "on"; await page.pass(31_000); expect(page.state).toMatchObject({ step: "live", left: 0, lost: 0 });
+    expect((await Friend.at(id)).laps.size).toBe(2);
+    page.share.sync(of(page, A, [1, 2, 3])); await page.pass(2000); expect((await Friend.at(id)).laps.size).toBe(3);
+    expect(page.sent.flatMap(b => b.put ?? []).length).toBe(5); expect(page.sent.flatMap(b => b.del ?? [])).toEqual([]);
+  });
+
+  it("a timer that starts again in the middle begins anew, and the other one is as it was", async () => {
+    const page = new Page(), id = await page.open(), again = A + 2, since = page.time;
+    page.share.sync(of(page, A, [1, 2])); await page.pass(2000); const first = times(await Friend.at(id));
+    page.share.sync(of(page, B, [1])); await page.pass(2000);
+    page.share.sync({ ...of(page, again, [], { now: 5 }) }); await page.pass(2000); expect((await Friend.at(id)).laps.size).toBe(0);
+    const flown = { id: `${again}.0:20000`, p: "ada", ms: 12_000, at: 20_000 };
+    page.share.sync({ ...of(page, again, [], { now: 25_000 }), laps: [flown] }); await page.pass(2000);
+    const now = times(await Friend.at(id)); expect(now.length).toBe(1); expect(now[0]! - since).toBeGreaterThan(20_000); expect(now[0]! - since).toBeLessThan(30_000);   // on a clock that began with this start
+    page.share.sync(of(page, B, [1])); await page.pass(2000); expect(times(await Friend.at(id))).toEqual(first.slice(0, 1));
+    expect(page.sent.flatMap(b => b.del ?? [])).toEqual([]);
+  });
+
+  it("a dongle that does not name its timer: by the start's number alone, and nothing is lost or shown twice when it does", async () => {
+    const page = new Page(), id = await page.open();
+    page.share.sync(of(page, 7, [1, 2])); await page.pass(2000); page.share.sync(of(page, 7, [1, 2, 3])); await page.pass(2000);
+    expect((await Friend.at(id)).laps.size).toBe(3);
+    page.load(); page.time += 20_000; page.share.sync(of(page, A, [1, 2, 3, 4])); await page.pass(2000);   // the dongle has been updated
+    expect([...(await Friend.at(id)).laps.keys()]).toEqual([1, 2, 3, 4].map(n => `${A}.0:${1_000_000 + n * 13_000}`)); expect(page.sent.flatMap(b => b.del ?? [])).toEqual([]);
   });
 
   it("two tabs send one after the other, never both", async () => {

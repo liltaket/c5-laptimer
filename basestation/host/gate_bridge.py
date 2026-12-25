@@ -20,7 +20,8 @@ import time
 
 import serial
 
-PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "web", "index.html")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "firmware", "tools"))
+import page_join  # noqa: E402
 
 
 def own_page(origin, host):
@@ -94,8 +95,7 @@ def handler(station):
 
         def do_GET(self):
             if self.path.split("?", 1)[0] in ("/", "/index.html"):   # the page takes ?mode=race
-                with open(PAGE, "rb") as f:
-                    return self._send(200, f.read(), "text/html; charset=utf-8")
+                return self._send(200, page_join.join(), "text/html; charset=utf-8")
             if self.path.startswith("/api/"):
                 return self._send(*station.request("GET " + self.path))
             self._send(404, '{"ok":false,"error":"not found"}')

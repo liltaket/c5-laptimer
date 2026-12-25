@@ -1,0 +1,180 @@
+/* settings */
+/* a list of pages beside the one open; below 1000 px they take turns, the list first */
+.settings{display:grid;grid-template-columns:248px minmax(0,1fr);gap:48px;padding:36px 0 140px}
+.snav{position:sticky;top:32px;align-self:start;display:flex;flex-direction:column;gap:2px}
+.snavl{display:flex;flex-direction:column;gap:2px}
+.snav h1{font-size:24px;letter-spacing:-.02em;line-height:1.25;margin:0 0 16px 10px}
+.snavl button{display:flex;align-items:center;gap:12px;text-align:left;padding:8px 10px;border-radius:10px;color:var(--ink-2)}
+/* each page's own state as a small picture, drawn as in the status button: the battery, the bars, who is on */
+.snav .ico{display:flex;align-items:center;justify-content:center;flex:none;width:30px;height:20px;color:var(--ink-2)}
+.snavl button[aria-current=page] .ico{color:var(--ink)}
+.seats{display:grid;grid-template-columns:repeat(4,5px);gap:3px}
+.seats i{width:5px;height:5px;border-radius:50%;background:var(--c,var(--line))}
+.seats .air{animation:beat 1.6s ease-in-out infinite}
+.snavl button > .nm{display:flex;flex-direction:column;flex:1;min-width:0}
+.snavl button b{font-weight:500;font-size:14px;color:var(--ink)}
+.snavl button small{font-size:12.5px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:1.5em} .snavl button small:empty{display:none}
+.snavl button[aria-current=page]{background:var(--line-2)}
+.snavl button[aria-current=page] small{color:var(--ink-2)}   /* the faint grey would sink into the grey under it */
+.snavl button[aria-current=page] .seats i:not([style]){background:color-mix(in srgb,var(--ink-3) 45%,transparent)}
+.settings:not(.expert) .xp{display:none}
+.xprow{display:flex;align-items:center;gap:12px;margin:14px 0 6px;padding:14px 10px 6px;border-top:1px solid var(--line)}
+.xprow > span{flex:1} .xprow b{display:block;font-weight:500;font-size:14px} .xprow small{font-size:12.5px;color:var(--ink-3)}
+.xsay{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:6px 10px 0;font-size:13px} .xsay:empty{display:none}
+.snav .chev{display:none;flex:none;order:2;color:var(--ink-3)}
+.snavl button.has-up::after{content:"";width:7px;height:7px;border-radius:50%;background:var(--warn);flex:none;order:1}
+.sback{display:none}
+.spage > .sec:first-child{padding-top:0}
+.spage > .sec:first-child > h2{font-size:24px;letter-spacing:-.02em;line-height:1.25;margin-bottom:6px}
+#setlink{position:relative}
+#setlink.has-up::after{content:"";width:7px;height:7px;border-radius:50%;background:var(--warn);flex:none;margin-left:auto}
+@media (max-width:1099px){#setlink.has-up::after{position:absolute;top:8px;right:calc(50% - 14px);margin:0}}
+.scontent{max-width:740px}
+.sec{padding-top:36px;scroll-margin-top:24px}
+.sec > h2{font-size:16px;margin-bottom:4px} #s-off{padding-top:14px}
+.sec > p{margin:0 0 16px;color:var(--ink-2);font-size:14px;max-width:62ch}
+/* settings that belong together share a card, ruled like the facts: each row draws the line above it, and the card clips the first */
+.srow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:24px;align-items:center;min-height:56px;padding:11px 18px;box-shadow:0 -1px 0 var(--line-2)}
+.srow > span > b{display:block;font-weight:500;font-size:14px}
+.srow > span small{display:block;color:var(--ink-3);font-size:13px;line-height:1.45;margin-top:1px;max-width:52ch}
+.srow > span small:empty{display:none}
+/* one of a few choices, each with a word about it */
+.srow.pick{width:100%;text-align:left} .srow.pick[disabled]{opacity:.5;cursor:default}
+.srow.pick > i{width:20px;height:20px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--off);transition:box-shadow .18s}
+.srow.pick[aria-pressed=true] > i{box-shadow:inset 0 0 0 6px var(--ink)}
+.sec > h2 + .card{margin-top:12px}
+.card + .card,.card + .note + .card{margin-top:14px}
+.card > .note,.card > .empty,.card .btns.pad{padding:12px 18px;margin:0;box-shadow:0 -1px 0 var(--line-2)}
+.note.hold{min-height:1.5em;margin:8px 0 -14px 2px}   /* its line is there before the words are: nothing below moves */
+.range{display:inline-flex;align-items:center;gap:8px;color:var(--ink-3);font-size:14px}
+.range .inp{color:var(--ink)} .range .inp input{width:52px}
+#s-callouts:has([data-call=on][aria-checked=false]) .dep{opacity:.45}
+.inp{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:10px;height:36px;background:var(--bg);overflow:hidden}
+.inp input,.inp select{border:0;background:none;height:100%;padding:0 10px;width:84px;font-size:15px;outline:0;text-align:right}
+.inp select{appearance:none;-webkit-appearance:none;text-align:left;width:auto;padding-right:30px;text-overflow:ellipsis;cursor:pointer}
+.inp:has(> select),.simwho{position:relative} .inp:has(> select)::after,.simwho::after{content:"";position:absolute;right:14px;top:50%;width:6px;height:6px;margin-top:-5px;border-right:1.5px solid var(--ink-3);border-bottom:1.5px solid var(--ink-3);transform:rotate(45deg);pointer-events:none}
+input[type=number]{appearance:textfield;-moz-appearance:textfield} input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button{appearance:none;-webkit-appearance:none;margin:0}
+.inp em{font-style:normal;color:var(--ink-3);font-size:13px;padding-right:10px}
+.inp:focus-within{border-color:var(--ink-3)}
+a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--ink)}
+.btn{height:34px;padding:0 14px;border-radius:10px;border:1px solid var(--line);font-size:13px;font-weight:500;white-space:nowrap}
+.btn.dark{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.btn.danger{color:var(--stop)}
+.btns{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+/* the people: who is here today, and where they fly */
+.whor{display:grid;grid-template-columns:minmax(0,1fr) 32px;gap:14px;align-items:center;min-height:52px;padding:7px 10px 7px 7px;box-shadow:0 -1px 0 var(--line-2)}
+.whor .inp{border-color:transparent;background:none;transition:border-color .15s} .whor .inp:focus-within{border-color:var(--ink-3)}
+.whor .inp input{text-overflow:ellipsis} .whor .inp input,.who-add .inp input{width:100%;text-align:left;font-weight:500}
+.whor .x{width:32px;height:32px;border-radius:10px;color:var(--ink-3);font-size:18px;line-height:1}
+.pwhy{flex:1 0 100%;margin:0} .pwhy:empty{display:none!important} #gogform{display:flex;flex-wrap:wrap;gap:8px;flex:1 0 100%} #gogform .inp{flex:1;max-width:360px;border-color:var(--line);background:var(--bg)} #gogform input{font-weight:400}
+.secret button{flex:none;width:40px;align-self:stretch;display:grid;place-items:center;color:var(--ink-3)} .secret .cross{opacity:0;transition:opacity .16s} .secret.hid .cross{opacity:1} .secret.hid input:not(:placeholder-shown){-webkit-text-security:disc;letter-spacing:.12em}
+#huntbox{flex:1 0 100%;padding:14px 16px;border:1px solid var(--line);border-radius:12px} #huntbox b{font-weight:500} #huntbox p{margin:2px 0 12px}
+.offer{padding:16px 18px;border:1px solid var(--line);border-radius:16px} #profiles .offer{border:0} .offer b{font-weight:600} .offer p{margin:2px 0 12px;font-size:14px;color:var(--ink-2)}
+.who-more{grid-column:1/-1;padding:4px 8px 8px 11px} .who-more .field{flex:1 0 100%;display:flex;align-items:center;gap:12px;height:auto;border:0;font-size:14px} .who-more .field .inp{flex:1;max-width:260px;border-color:var(--line)} .who-more p{flex:1 0 100%;margin:0;font-size:13px;color:var(--ink-3)}
+.who-add{display:flex;gap:8px;padding:10px 18px;box-shadow:0 -1px 0 var(--line-2)} .who-add .inp{flex:1;min-width:0}
+.ch-who{font-size:14px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .ch-who i{font-style:normal;font-weight:450;color:var(--ink-3)}
+.touch .whor{grid-template-columns:minmax(0,1fr) 44px;gap:10px;padding:6px 6px 6px 6px}
+/* a race's setup: how many heats, on which channels */
+.rset{display:flex;flex-wrap:wrap;align-items:center;gap:10px 26px;padding:16px 0 4px;font-size:14px;color:var(--ink-2)}
+.rset > div{display:flex;align-items:center;gap:10px} .rset > .btn{margin-left:auto}
+.uses{display:flex;gap:5px}
+.uses button{min-width:38px;height:32px;padding:0 6px;border-radius:10px;border:1px solid var(--line);font-size:13px;font-weight:600;color:var(--ink-3);transition:background .2s,color .2s}
+.uses [aria-pressed=true]{background:var(--c);border-color:transparent;color:var(--on)}
+.rsay{margin:6px 0 14px;min-height:20px;font-size:13.5px;line-height:1.45;color:var(--ink-2)} .rsay b{color:var(--ink);font-weight:600}
+/* a row per heat: the letter, the pilots on columns that all heats share, and what to do with it */
+.heats:first-child{padding-top:18px}
+.heat{display:grid;grid-template-columns:78px minmax(0,1fr) 92px;min-height:88px;margin-bottom:10px;border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.heat-l{display:grid;place-items:center;align-content:center;gap:6px;background:var(--raise);border-right:1px solid var(--line);color:var(--ink-3)}
+.heat-l b{font-size:42px;font-weight:700;letter-spacing:-.04em;line-height:1} .heat-l .vw{margin:0;font-size:12px;font-weight:500;color:inherit} .heat-l .vw:empty{display:none}
+.heat.now .heat-l,.heats:not(:has(.now)) .heat.next .heat-l{background:var(--ink);color:var(--bg);border-color:transparent}
+.heat ul{list-style:none;margin:0;padding:12px 4px 12px 18px;display:grid;grid-template-columns:repeat(auto-fill,minmax(max(150px,(100% - var(--cols)*8px)/var(--cols)),1fr));gap:4px 8px;align-content:center}   /* fewer columns before a name is cut in two */
+@media (min-width:721px){.heat:not(:has(.heat-go)){grid-template-columns:78px minmax(0,1fr)}}
+.heat li button{position:relative;display:grid;grid-template-columns:42px minmax(0,1fr);gap:0 10px;align-items:start;width:100%;min-height:44px;padding:9px 0 9px 6px;border-radius:10px;text-align:left;font-size:16.5px;font-weight:550;letter-spacing:-.01em;color:var(--ink)}
+.heat li .chip{justify-content:center;height:26px;padding:0;font-size:13px}
+.heat li b{position:relative;min-width:0;font-weight:inherit;line-height:1.2;padding:calc(12px - .6em) 0}   /* the first line is level with its chip */
+.heat li b > span{display:-webkit-box;padding:1px 0 1px 2px;margin-left:-2px;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;line-height:1.2;overflow-wrap:break-word}
+.heat li em{position:absolute;left:0;top:calc(100% - 4px);white-space:nowrap;font-style:normal;font-size:12px;font-weight:450;letter-spacing:0;line-height:1.1;color:var(--ink-3)}
+.heat li .free{color:var(--ink-3);font-weight:450} .heat li .free .chip{opacity:.45}
+.heat li [aria-pressed=true]{outline:2px solid var(--ink);outline-offset:-2px}
+.heat li .add{align-items:center;grid-template-columns:34px minmax(0,1fr);color:var(--ink-3);font-weight:450} .heat li .add svg{justify-self:center}
+@media (hover:hover){.heat li button:enabled:hover{background:var(--line-2)} .heat-go:enabled:hover{color:var(--ink);background:var(--line-2)}}
+.heat-go{align-self:center;justify-self:end;min-height:36px;margin-right:8px;padding:0 10px;border-radius:10px;font-size:13px;line-height:1.2;color:var(--ink-3)} .touch .heat-go{min-height:44px;padding:0 14px}
+.fin{list-style:none;margin:0;padding:0;display:grid;gap:7px} .fin li{display:flex;align-items:center;gap:10px;min-width:0;font-size:14px} .fin li span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fin-k{margin:10px 0 8px!important}
+@media (max-width:720px){.who-add{padding:10px 16px} 
+  .heat{grid-template-columns:56px minmax(0,1fr)} .heat-l{grid-row:span 2} .heat-l b{font-size:34px} .heat-l{padding-left:2px;padding-right:2px;text-align:center;font-size:12px;line-height:1.2}
+  .heat ul{grid-template-columns:repeat(2,minmax(0,1fr));padding:10px 4px 10px 8px} .heat li button{font-size:15.5px;padding-left:4px}
+  .heat li button{grid-template-columns:34px minmax(0,1fr);gap:0 8px;font-size:15px;letter-spacing:-.02em} .heat li .chip{min-width:34px}
+  .heat-go{margin:-6px 6px 8px} .rset{gap:12px 20px} .rset > [role=group]{order:1;flex:1 0 100%;flex-direction:column;align-items:stretch;gap:6px} .uses{display:grid;grid-template-columns:repeat(8,minmax(0,1fr))} .uses button{min-width:0;padding:0;height:40px}
+  .rankrow{flex-wrap:wrap} .rankrow > div:has(#p-off:not(:empty)){flex:1 0 100%}}
+#s-callouts .inp,#s-callouts select{max-width:100%;min-width:0}
+.says{display:grid;grid-template-columns:1fr 1fr;gap:2px 28px} .says label{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:40px;font-size:14px}
+#packStatus{overflow-wrap:anywhere} #speaks:empty{display:none}
+
+
+
+/* hover only where something can hover: a tap must not leave a highlight behind */
+@media (hover:hover){
+  .ch .inp:hover:not(:focus-within){border-color:var(--line)}
+  .snavl button:hover{background:var(--line-2);color:var(--ink)}
+  .snavl button:hover small{color:var(--ink-2)}
+  .tabs > :hover{background:var(--line-2);color:var(--ink)}
+  .stat:hover{background:var(--line-2);color:var(--ink)}
+  .stat:hover .si small:not(.warn):not(.bad){color:var(--ink-2)}   /* the grey under it would swallow the faint words */
+  .row:hover{background:var(--raise)}
+  .step button:hover{color:var(--ink)}
+  /* hover keeps each button's own colours, a shade deeper; a disabled one does not answer */
+  .cta.ghost:not([disabled]):hover,.btn:not([disabled]):hover,.x:hover{background:var(--line-2)}
+  .btn.dark:not([disabled]):hover,.cta.go:not([disabled]):hover{background:color-mix(in srgb,var(--ink) 84%,var(--bg));border-color:transparent}
+  .btn.danger:not([disabled]):hover,.cta.halt:not([disabled]):hover,[data-hold]:not([disabled]):hover{background:color-mix(in srgb,var(--stop) 7%,var(--bg))}
+}
+
+@keyframes up{from{opacity:0;transform:translate(-50%,10px)}}
+.toast{position:fixed;left:50%;bottom:calc(20px + var(--ban,0px));transform:translateX(-50%);z-index:40;background:var(--ink);color:var(--bg);border-radius:10px;padding:10px 16px;font-size:14px;animation:up .25s ease-out}
+.toast:has(button){display:flex;align-items:center;gap:6px;padding:4px 6px 4px 16px;width:max-content;max-width:calc(100vw - 32px)} .toast button{flex:none;min-height:36px;padding:0 12px;border-radius:7px;font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.touch .toast button{min-height:44px}
+
+
+@media (max-width:1000px){
+  .round .cols,.round .row{grid-template-columns:24px minmax(150px,1.6fr) minmax(52px,.7fr) 96px repeat(3,minmax(56px,.8fr))}
+  .round .cols span:nth-child(6),.round .row [data-k=avg]{display:none}
+  @media (max-width:800px){
+    .round .cols,.round .row{grid-template-columns:24px minmax(150px,1.6fr) minmax(52px,.7fr) 96px repeat(2,minmax(56px,.8fr))}
+    .round .cols span:nth-child(7),.round .row [data-k=total]{display:none}
+  }
+  .settings{grid-template-columns:minmax(0,1fr);gap:0;padding-top:20px}
+  .settings.list .scontent,.settings:not(.list) .snav{display:none}
+  .snav{position:static;gap:0;max-width:740px}
+  .snav h1{margin:0 0 14px}
+  .xprow{margin:14px 0;padding:12px 16px;border:1px solid var(--line);border-radius:16px} .xprow b{font-size:15.5px} .xsay{padding:0 16px;gap:10px;font-size:14px}
+  .snavl{gap:0;border:1px solid var(--line);border-radius:16px;overflow:hidden}
+  .snavl button{width:100%;min-height:56px;padding:12px 16px;border-radius:0;box-shadow:0 -1px 0 var(--line-2)}
+  .snavl button[aria-current=page]{background:none}
+  .snavl button[aria-current=page] .ico{color:var(--ink-2)} .snavl button[aria-current=page] small{color:var(--ink-3)}
+  .snavl button > .nm{flex-direction:row;align-items:baseline;justify-content:space-between;gap:16px}
+  .snavl button b{font-size:15.5px;flex:none}
+  .snavl button small{font-size:14px;min-height:0}
+  .snav .chev{display:block}
+  .sback{display:inline-flex;align-items:center;gap:2px;height:36px;margin:0 0 14px -8px;padding:0 10px 0 4px;border-radius:10px;color:var(--ink-2);font-size:15px}
+}
+@media (max-width:720px){
+  .page{padding:0 16px}
+  h1,.snav h1,.spage > .sec:first-child > h2{font-size:22px}
+  .lb .cols{display:none}
+  .round .row,.session .row{grid-template-columns:18px minmax(0,1fr) auto;grid-template-areas:"p w a" "p w g";grid-template-rows:40px 24px;row-gap:0;column-gap:12px;height:76px;padding:4px 16px 8px}
+  .row .pos{grid-area:p;font-size:17px} .row .who{grid-area:w}
+  .row .n{display:none}
+  .row .n.a{display:block;grid-area:a;align-self:end;font-size:27px} .session .row .n.a{font-size:18px}
+  .row .n.g{display:block;grid-area:g;font-size:13px;color:var(--ink-3)}
+  .session .row .under{display:flex} .row .sub{display:flex;gap:12px} .row .sub b,.row .sub b:not(.fast){font-size:13px;font-weight:500;letter-spacing:0;color:var(--ink-2)}
+  .row .sub b.fast{color:var(--fast)}
+  .srow{grid-template-columns:1fr;gap:10px}
+  .srow > .btns{display:flex;flex-wrap:nowrap} .srow > .btns input[type=range]{flex:1;width:auto} .srow > .seg{display:flex} .srow > .seg button{flex:1;padding-left:4px;padding-right:4px}
+  .srow{padding:12px 16px} .srow:has(> .sw,> i,> .step,> .btn,> .num,> .range,> .t,> input[type=color]){grid-template-columns:minmax(0,1fr) auto;gap:16px}   /* what is small stays beside its words */
+  .pt-open{grid-template-columns:minmax(0,1fr);gap:2px;padding:9px 0}
+}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.pop{position:fixed;right:max(28px,calc((100vw - 1240px)/2 + 28px));top:60px;z-index:25;width:320px;background:var(--bg);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.12);padding:6px;font-size:13px}
+.pop div{display:flex;justify-content:space-between;gap:12px;padding:8px 10px}
+.pop div span:first-child{color:var(--ink-2);flex:none}
+.pop div span:last-child{text-align:right}

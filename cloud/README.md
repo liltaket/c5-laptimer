@@ -62,8 +62,8 @@ comes with it, in the same commit: a test sees to that. The tests and the protot
 
 ## For the timer's page
 
-`web/index.html` has `page/share.js` (without `export`) and `shareView()` from `page/view.js` in its script, and a Share button that
-uses them. `const CLOUD = "";` there is the server's address: empty, there is no button. `prototype/history-ui.js` shows one way to use the rest.
+`web/js/livelink.js` has `page/share.js` (without `export`) and `shareView()` from `page/view.js`, and a Share button that
+uses them. `const CLOUD = "";` in the page is the server's address: empty, there is no button. `prototype/history-ui.js` shows one way to use the rest.
 
 ```js
 const share = makeShare({base: "https://…", read: k => keepRead(k), write: (k, text) => keepWrite(k, text), say: draw});
@@ -99,8 +99,9 @@ The view, times in ms on the timer's own clock:
 
 | Field | |
 |---|---|
-| `s` | the session. Another one is shown instead of the last; its laps stay. |
-| `boot`, `now` | the timer's start, and its clock now |
+| `s` | the session. Another one, at another timer too, is shown instead of the last; its laps stay. |
+| `boot` | which start of which timer. Each timer numbers its own starts, so two can have the same number: the page puts the timer's id before it (`startOf`), here and first in `s` and in the laps' ids. The number alone, when the dongle does not name the timer: then two with the same cannot be told apart |
+| `now` | the timer's clock now |
 | `age` | how long ago the timer said so. Friends see "No signal" when it is more than 2.5 minutes. |
 | `kind`, `max` | `practice` or `race`; a lap longer than `max` is none, so the running clock stops there |
 | `pilots` | `{k, name, ch, c}`: a key, the name, the channel, the colour 0–7 |

@@ -1,6 +1,6 @@
 """The web page as the devices serve it: without comments and indentation
 (page_cut.py), and with short names for what only its own script sees, which
-takes a good tenth off its size in flash. web/index.html stays as it is written.
+takes a good tenth off its size in flash. web/ stays as it is written.
 
     python3 firmware/tools/page_short.py web/index.html short.html
 
@@ -18,6 +18,7 @@ import re
 import sys
 
 from page_cut import cut, cut_script
+from page_join import join
 
 NO_PACKAGE = sys.platform == "darwin" and platform.machine() == "arm64"   # as the marker in requirements-build.txt
 
@@ -60,10 +61,9 @@ def short(page):
 
 
 if __name__ == "__main__":
-    with open(sys.argv[1], encoding="utf-8", newline="") as f:
-        try:
-            result = short(f.read())
-        except Error as e:
-            sys.exit(str(e))
+    try:
+        result = short(join(sys.argv[1]))
+    except Error as e:
+        sys.exit(str(e))
     with open(sys.argv[2], "w", encoding="utf-8", newline="") as f:
         f.write(result)
