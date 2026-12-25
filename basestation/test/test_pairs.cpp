@@ -682,8 +682,10 @@ static void sameChannel() {
         w.busy = {{khz, 1900}};
         u.start(w.now);
         CHECK(w.pair(s, u) && w.linked(s, t, 20000) && s.khz == khz);
-        for (const uint32_t end = w.now + 20000; w.now < end && !(s.crew->of(8) && s.crew->of(8)->linkUp(w.now));) w.step();
-        CHECK(s.crew->of(8) && s.crew->of(8)->linkUp(w.now) && s.link->linkUp(w.now) && u.khz == khz);
+        // Both at once: on a channel that busy one of them can be without an answer for some seconds.
+        const auto both = [&] { return s.crew->of(8) && s.crew->of(8)->linkUp(w.now) && s.link->linkUp(w.now); };
+        for (const uint32_t end = w.now + 20000; w.now < end && !both();) w.step();
+        CHECK(both() && u.khz == khz);
     }
     CHECK(chosen.size() > 1);
     // From before, on two channels: where most are, else where the one in use is.
