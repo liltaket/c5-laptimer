@@ -328,7 +328,7 @@ h3{font-size:13px;font-weight:500;color:var(--ink-3);margin:0 0 8px}
 .ldots{display:inline-flex;gap:4px;vertical-align:middle} .ldots i{width:9px;height:9px;border:1.5px solid var(--ink-3);border-radius:50%;box-sizing:border-box}
 .ldots i.on{background:var(--c);border-color:var(--c)}
 .row.lead{background:color-mix(in srgb,var(--ink) 4%,transparent)} .row.lead .pos{color:var(--ink);font-weight:600}
-.empty{color:var(--ink-3);font-size:14px;padding:16px 0;margin:0} .empty .em{display:block;margin-bottom:2px;font-size:17px;font-weight:600;color:var(--ink)}
+.empty{color:var(--ink-3);font-size:14px;padding:16px 0;margin:0} #rows > .empty{padding:16px 18px} .empty .em{display:block;margin-bottom:2px;font-size:17px;font-weight:600;color:var(--ink)}
 
 .dot{width:7px;height:7px;border-radius:50%;background:var(--go);animation:beat 1.6s ease-in-out infinite}   /* a live race breathes */
 .dot.wait{background:var(--warn);animation-duration:.8s}
@@ -824,7 +824,7 @@ button,a,input,select,.row{touch-action:manipulation}
 .race .sb-acts .cta{width:auto;padding:0 18px} .race .sb-acts .cta.main{padding:0 26px}
 .race .rulespop{width:348px} .race .rulespop .cta{width:100%;margin:6px 0 10px}
 .race .rankrow{flex-wrap:wrap} .race .rankrow > div:first-child{flex:1 1 300px} #rtabs{max-width:100%}
-.rankrow p{margin:2px 0 0;font-size:14px;color:var(--ink-2)} .rankrow p:empty{display:none}
+.rankrow p{margin:2px 0 0;font-size:14px;color:var(--ink-2)} .rankrow p:empty{display:none} .rankrow p.bad{color:var(--stop)}
 .sb-hint{margin:0 0 5px;font-size:14px;color:var(--ink-2)}
 .rules > button::after{content:"";width:6px;height:6px;margin:-3px 0 0 9px;display:inline-block;vertical-align:middle;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg);opacity:.6}
 .race .rules > button::after{margin-left:0}
@@ -866,7 +866,7 @@ b > i{font-style:normal;font-weight:450;color:var(--ink-3)}
 .t-main{display:flex;align-items:flex-end;gap:16px;min-width:0}
 .t-big{display:flex;align-items:baseline;gap:10px;white-space:nowrap;min-width:0}
 .t-big b{font-size:clamp(44px,19cqi,150px);font-weight:600;letter-spacing:-.05em;line-height:.9}
-.t-big .dl{font-size:clamp(13px,4cqi,22px);min-width:4.5ch} .t-big .dl:empty::before{content:"\a0"}
+.t-big b.none{font-weight:300;color:var(--ink-3)} .t-big .dl{font-size:clamp(13px,4cqi,22px);min-width:4.5ch} .t-big .dl:empty::before{content:"\a0"}
 .pace{position:relative;height:6px;border-radius:3px;background:var(--line-2)}
 .pace i{position:absolute;top:0;bottom:0;border-radius:3px;background:var(--c);transform-origin:left;transform:scaleX(0);transition:transform .1s linear}
 .pace .fill{left:0;width:80%}
@@ -878,7 +878,7 @@ b > i{font-style:normal;font-weight:450;color:var(--ink-3)}
 .t-foot b.fast{color:var(--fast);font-weight:600}
 .t-foot .t-cur{margin-left:auto;text-align:right}
 .t-foot .t-cur b{font-size:17px;min-width:4ch}
-@container (max-width:300px){.t-foot .t-more{display:none}}   /* a narrow tile keeps laps, best and this lap */
+@container (max-width:300px){.t-foot .t-more{display:none} [data-rank=best3] .t-foot .t-row{display:block} [data-rank=best3] .t-foot .t-bst{display:none}}   /* a narrow tile keeps laps, this lap and what the order goes by */
 .t-laps{display:none}
 .tile.hit{animation:flash 1.2s ease-out}
 @keyframes flash{0%{background:color-mix(in srgb,var(--c) 14%,var(--bg))}100%{background:var(--bg)}}   /* the pass, in the colour the timer flashes; no coloured edges */
@@ -1025,7 +1025,7 @@ b > i{font-style:normal;font-weight:450;color:var(--ink-3)}
 .tm{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:14px;align-items:center;min-height:72px;padding:12px 18px;box-shadow:0 -1px 0 var(--line-2)}
 .tm > svg,.tm > .ico{color:var(--ink-2);justify-self:center} .tm b{display:block;font-size:16px;font-weight:600;letter-spacing:-.01em;overflow-wrap:anywhere} .tm small{display:block;color:var(--ink-3);font-size:13.5px}
 .tm .r{display:flex;align-items:center;gap:14px} .tm .bars{height:16px} .tm .btn{min-width:84px}
-button.tm{width:100%;border-radius:0;text-align:left} .how{display:flex;gap:14px;margin:0;padding:0 18px 18px 64px;color:var(--ink-2);font-size:14.5px;line-height:1.45} .how b{color:var(--ink);font-weight:600}
+button.tm{width:100%;border-radius:0;text-align:left} .tm .r > svg:last-child:not(.bars){color:var(--ink-3);transition:transform .2s var(--ease)} .tm[aria-expanded=true] .r > svg:last-child:not(.bars){transform:scaleY(-1)} .how{display:flex;gap:14px;margin:0;padding:0 18px 18px 64px;color:var(--ink-2);font-size:14.5px;line-height:1.45} .how b{color:var(--ink);font-weight:600}
 .edit{color:var(--ink-3);width:34px;height:34px;display:inline-grid;vertical-align:middle;place-items:center;margin:-7px 0 -7px -8px;border-radius:10px} .edit svg{width:17px;height:17px} .touch .edit{width:44px;height:44px;margin:-12px 0 -12px -8px}
 .sure,.renam{padding:16px 18px;box-shadow:0 -1px 0 var(--line-2);display:grid;gap:12px} .sure p{margin:0;font-size:14.5px;line-height:1.45;color:var(--ink-2)} .sure p b{display:block;color:var(--ink);font-size:16px;font-weight:600} .sure div{display:flex;flex-wrap:wrap;gap:8px}
 .renam{grid-template-columns:minmax(0,1fr) auto} .renam .inp input{width:100%;text-align:left}
@@ -2055,7 +2055,7 @@ const TIME = new Intl.DateTimeFormat([], {hour: "2-digit", minute: "2-digit"});
 function clockText() {
   if (!st) return "";   // not heard yet
   if (utcOff == null) return "The timer does not know the time of day.";
-  const at = new Date(timerNow() + utcOff), day = at.toDateString() === new Date().toDateString() ? "" : `${at.toLocaleDateString([], {dateStyle: "medium"})} `;
+  const at = new Date(timerNow() + utcOff), day = at.toDateString() === new Date().toDateString() ? "" : `${at.toLocaleDateString("en-GB", {dateStyle: "medium"})} `;
   return `The timer's clock: ${day}${TIME.format(at)}, from ${{ntp: "the internet", page: clockMine ? "this device" : "another device"}[st?.timer?.utc_from] || "the GPS"}.`;
 }
 const tickClock = () => { for (const e of document.querySelectorAll("[data-clock]")) setText(e, clockText()); };
@@ -2403,7 +2403,7 @@ function heatRows(S, busy) {
   const heats = prefs.heats.map((_, h) => now === h ? L.s : heatWho(h)), k = moving ? use.length : Math.max(...heats.map(w => Object.keys(w).length)), cols = k < 4 ? 3 : k === 4 ? 4 : k < 7 ? 3 : 4;
   return `<div class="heats" style="--cols:${cols}">${heats.map((who, h) => {
     const next = many && h === prefs.heatNext, flies = now === h, flew = many && !busy && L?.h === h;
-    const say = flies ? S.state === "staged" ? "Get ready" : "Flying" : next ? "Next" : flew ? "Just flew" : many ? "" : `pilot${k > 1 ? "s" : ""}`;
+    const say = flies ? S.state === "staged" ? "Get ready" : "Flying" : next ? "Next" : flew ? "Just flew" : many ? "" : `pilot${k === 1 ? "" : "s"}`;
     const seats = [...new Set([...Object.keys(who).map(Number), ...moving ? use : []])].sort((a, b) => a - b), room = !moving && !busy && use.some(s => !who[s]);
     return `<section class="heat ${flies ? "now" : next ? "next" : ""}" data-heat="${h}" aria-label="${many ? `Heat ${heatName(h)}` : "Pilots"}"><div class="heat-l"><b>${many ? heatName(h) : k}</b><span class="vw">${say}</span></div>
       <ul>${seats.map(s => { const p = who[s], own = p?.id ? prefs.seated.indexOf(p.id) : -1;
@@ -2919,7 +2919,7 @@ function pastItem(d) {
   const laps = n => `${n} lap${n === 1 ? "" : "s"}`, t = pastWhen(d), open = pastSel === d.key, rs = d.rounds.filter(r => !r.off).length, loose = d.rounds.length ? practiceOf(d.loose)?.laps : 0, first = rs && sessionView({rounds: d.rounds, format: {rank: d.rank}}, archCtx(d)).rows[0];
   const what = [d.rounds.length ? `${rs} round${rs === 1 ? "" : "s"}` : `${d.lent ? "Lent out" : "Practice"}, ${laps(practiceOf(d).laps)}`, loose ? `${loose} other lap${loose === 1 ? "" : "s"}` : "", first?.pos ? `${esc(pastWho(first.p))} first` : ""].filter(Boolean).join(", ");
   const rows = open ? pastRows(d) : [], fast = Math.min(...rows.map(r => r.best));
-  return `<li><button class="pt-open" data-past="${esc(d.key)}" aria-expanded="${open}"><span>${t == null ? "Date unknown" : new Date(t).toLocaleString([], {dateStyle: "medium", timeStyle: "short"})}</span><span>${what}${d.cut ? `<em>some missing</em>` : ""}</span></button><button class="btn" data-arch="${esc(d.key)}" aria-label="Save as CSV">CSV</button>
+  return `<li><button class="pt-open" data-past="${esc(d.key)}" aria-expanded="${open}"><span>${t == null ? "Date unknown" : new Date(t).toLocaleString("en-GB", {dateStyle: "medium", timeStyle: "short"})}</span><span>${what}${d.cut ? `<em>some missing</em>` : ""}</span></button><button class="btn" data-arch="${esc(d.key)}" aria-label="Save as CSV">CSV</button>
     ${open ? `<ol>${rows.map(r => `<li>${chip(r.p.seat, r.p.mhz)}<b>${esc(r.p.name)}</b><span class="t">${laps(r.n)}</span><span class="t ${r.best === fast ? "fast" : ""}">${sec(r.best)}</span></li>`).join("") || `<li><span>No laps timed</span></li>`}</ol>` : ""}</li>`;
 }
 function drawPast() {
@@ -3332,7 +3332,7 @@ function renderBoard() {
   const say = html => { morph(box, `<p class="empty">${html}</p>`); box.dataset.order = ""; }, S = session(), sess = roundSel === "session";
   // Before the first round the heats above say it all: no board without a time on it.
   const early = !sess && !!st?.slots && !S.reading && !S.rounds.length && !busyState(S.state) && raceNeeds().length > 0;
-  for (const e of [box.parentElement, $("lbh"), $("lbsub")]) e.hidden = early;
+  for (const e of [box.parentElement, $("lbh"), $("lbsub")]) e.hidden = early; document.querySelector(".rankrow .tvgo").hidden = early;
   document.querySelector(".rankrow").hidden = early && narrow.matches && !$("rtabs").firstElementChild;
   if (!st?.slots) return say(noChannelsYet());
   if (!raceNeeds().length) return say(noChannels());
@@ -3451,7 +3451,8 @@ function drawPractice() {
 const moved = seat => { const h = airOf(seat); return !h ? [] : prefs.seated.filter((id, i) => { const o = id && i !== seat && airOf(i); return o && o.ago >= 5 && timerNow() - o.ago * 1000 <= h.since + 3000; }); };
 const askNames = p => { const gone = moved(p.seat), all = peopleFor(p.seat).filter(x => gone.includes(x.id) || !prefs.seated.includes(x.id)).sort((a, b) => gone.includes(b.id) - gone.includes(a.id)).slice(0, 3); return all.map(x => `<button class="btn" data-pick="${esc(x.id)}" data-at="${p.seat}" aria-label="This is ${esc(x.name)}">${PLUS}${esc(x.name)}</button>`).join("") + `<button class="btn more" data-who="${p.seat}">${all.length ? "Other…" : "Add a name"}</button>`; };
 const UNKNOWN = "Unknown pilot", UNKNOWN_CUT = `Unknown<span class="unk-p"> pilot</span>`;   // the channel stands beside it; UNKNOWN_CUT: in HTML, without its second word where a phone has no room
-const showName = p => p.id || p.name !== label(p.mhz) ? esc(p.name) : `<i>${UNKNOWN_CUT}</i>`;
+const given = p => p.id || p.name !== label(p.mhz) ? esc(p.name) : "";   // "" without a name: the channel stands beside it already
+const showName = p => given(p) || `<i>${UNKNOWN_CUT}</i>`;
 // One pilot as a tile, a small card or a board row, made again only when what is fixed in it changes.
 function pilotEl(p, kind) {
   const open = !p.id && !p.left, ask = open && kind === "tile" ? askNames(p) : "", sig = `${kind}|${p.name}|${p.seat}|${p.mhz}|${!!p.left}|${ask}`;
@@ -3465,7 +3466,7 @@ function pilotEl(p, kind) {
       <span class="t-head">${p.id && !p.left ? `<button class="t-ch" data-who="${p.seat}" aria-label="${plain}: who flies on ${label(p.mhz)}">${ch}<b>${name}</b></button>` : `${ch}<b>${name}</b>`}<span class="t-pos t" data-f="pos"></span></span>
       <span class="t-main"><span class="t-big"><b class="t" data-f="last"></b><span class="dl t" data-f="dl"></span></span></span>
       ${pace}<span class="legs" data-f="legs"></span>
-      ${open ? `<div class="t-ask" role="group" aria-label="Who is on ${label(p.mhz)}?">${ask}</div>` : `<span class="t-foot"><span>Laps<b class="t" data-f="n"></b></span><span>Best<b class="t" data-f="best"></b></span><span class="t-more">Average<b class="t" data-f="avg"></b></span><span class="t-more">3 in a row<b class="t" data-f="best3"></b></span><span class="t-cur">This lap<b class="t run" data-f="cur"></b></span></span>`}
+      ${open ? `<div class="t-ask" role="group" aria-label="Who is on ${label(p.mhz)}?">${ask}</div>` : `<span class="t-foot"><span>Laps<b class="t" data-f="n"></b></span><span class="t-bst">Best<b class="t" data-f="best"></b></span><span class="t-more">Average<b class="t" data-f="avg"></b></span><span class="t-more t-row">3 in a row<b class="t" data-f="best3"></b></span><span class="t-cur">This lap<b class="t run" data-f="cur"></b></span></span>`}
       <ol class="t-laps t" data-f="laps" tabindex="0" aria-label="${plain}'s laps, the latest first"></ol>`
     : kind === "mini" ? `<span class="t-head">${ch}<b>${name}</b><span class="t-pos t" data-f="pos"></span></span><b class="t" data-f="last"></b>${pace}`
     : `<span class="pos t" data-f="pos"></span>
@@ -3501,7 +3502,7 @@ function fillPilot(el, r, hit) {
   const f = k => el.querySelector(`[data-f=${k}]`), put = (k, txt) => { const e = f(k); if (e) setText(e, txt); };
   const [dl, dlc] = deltaOf(r);
   const off = !r.p.on && (seatWay ? el.classList.contains("prow") ? "…" : "Setting…" : "Off");   // the timer has the channel off
-  put("pos", off || (el.classList.contains("prow") ? r.pos || "–" : r.pos ? `P${r.pos}` : "")); el.classList.toggle("off", !!off); el.classList.toggle("away", !off && !!r.p.left || !!r.p.id && listens() && !resting() && !isHere(r.p.seat)); put("n", r.n); put("last", sec(r.last)); put("dl", dl); const cur = flying() ? null : r.cur; put("cur", cur != null ? sec1(cur) : "–");   // nobody hears the timer then
+  put("pos", off || (el.classList.contains("prow") ? r.pos || "–" : r.pos ? `P${r.pos}` : "")); el.classList.toggle("off", !!off); el.classList.toggle("away", !off && !!r.p.left || !!r.p.id && listens() && !resting() && !isHere(r.p.seat)); put("n", r.n); put("last", sec(r.last)); f("last").classList.toggle("none", r.last == null); put("dl", dl); const cur = flying() ? null : r.cur; put("cur", cur != null ? sec1(cur) : "–");   // nobody hears the timer then
   put("best", sec(r.best)); put("avg", sec(r.avg)); put("best3", r.best3 ? sec(r.best3) : "–");
   if (f("dl") && f("dl").className !== `dl t ${dlc}`) f("dl").className = `dl t ${dlc}`;
   f("cur")?.classList.toggle("idle", r.cur == null); f("best")?.classList.toggle("fast", !!r.isFast);
@@ -3572,7 +3573,7 @@ function tickPractice(fresh) {
     btn.disabled = !online() || receiverDown();
     setText(btn, v.active ? "New session" : "Start session");
   }
-  morph($("p-off"), st?.slots ? offSay() : "");
+  morph($("p-off"), st?.slots ? offSay() : ""); $("p-off").classList.toggle("bad", !!st?.slots && !!lostSay("seat"));
   morph($("p-wait"), st?.slots ? findSay() : "");
   const msg = !st?.slots ? noChannelsYet()
     : !v.rows.length ? listens() && resting() ? `<b class="em">The timer rests</b>A drone that is turned on wakes it. <button class="lnk" data-act="wake">Wake it now</button>`
@@ -3580,7 +3581,7 @@ function tickPractice(fresh) {
   $("spot")?.toggleAttribute("hidden", !!msg);   // no passes can come: no empty latest-pass card
   if (msg) { if (box.dataset.msg !== msg) { box.innerHTML = `<p class="empty">${msg}</p>`; box.dataset.msg = msg; delete box.dataset.lay; pEls.clear(); } return; }
   // Tiles on a wide screen, and on a phone too for one or two pilots; a board for more. One can be large, the others small below.
-  const small = narrow.matches, one = v.rows.length > 1 && v.rows.find(r => r.p.key === zoomed), tile = !small || v.rows.length <= 2, seats = v.rows.toSorted((a, b) => a.p.seat - b.p.seat);
+  box.dataset.rank = rankBy; const small = narrow.matches, one = v.rows.length > 1 && v.rows.find(r => r.p.key === zoomed), tile = !small || v.rows.length <= 2, seats = v.rows.toSorted((a, b) => a.p.seat - b.p.seat);
   if (!one) zoomed = null;
   const parts = one ? [["pgrid", "tile", [one]], small ? ["prows", "prow", v.rows.filter(r => r !== one)] : ["minis", "mini", seats.filter(r => r !== one)]] : [tile ? ["pgrid", "tile", seats] : ["prows", "prow", v.rows]];
   $("spot")?.toggleAttribute("hidden", tile || !!one);
@@ -4069,7 +4070,7 @@ function renderSignal() {
       <span class="sig-sum" id="sigsum"></span></div>
     ${!st?.slots ? `<p class="empty">${noChannelsYet()}</p>` : !on.length ? `<p class="empty">${noChannels()}</p>`
       : `<div class="sigs">${on.map(p => `<div class="sc" data-sc="${p.seat}" style="${hue(p.seat)}">
-        <div class="sc-top">${chip(p.seat, p.mhz)}<b>${esc(p.name)}</b><small class="mhz t">${p.mhz} MHz</small><span class="vw wait" data-k="pill">…</span></div>
+        <div class="sc-top">${chip(p.seat, p.mhz)}${given(p) && `<b>${given(p)}</b>`}<small class="mhz t">${p.mhz} MHz</small><span class="vw wait" data-k="pill">…</span></div>
         <div class="scope" data-scope="${p.seat}"><canvas></canvas><span class="tl t" data-k="tl" role="slider" aria-label="${esc(p.name)} trigger level" tabindex="0"></span></div>
         <div class="sc-facts"><p class="sc-say" data-k="say"></p><span>Passes<b class="t" data-k="peak"></b></span><span>Margin<b class="t" data-k="clear"></b></span>
           <span class="sc-trig"><button class="btn" data-k="fix" data-fix="${p.seat}" hidden></button><span data-k="hand">${stepper(`data-tstep="${p.seat}"`, "", "trigger level, 1 dB a step")}</span></span></div>
@@ -4342,8 +4343,8 @@ const saidElsewhere = new Map();   // callout: when another tab took it
 function elsewhere() { return !!speaker && speaker.id !== TAB; }
 // Who should speak: a tab the browser lets play sound (it has been tapped) before one in view.
 const rank = () => (navigator.userActivation?.hasBeenActive ?? true ? 2 : 0) + (document.hidden ? 0 : 1);
-const speaksNote = () => elsewhere() ? "Another tab in this browser speaks now. Tap here to move the sound to this one." : "";
-function setSpeaker(s) { speaker = s; const el = $("speaks"); if (el) el.textContent = speaksNote(); drawSound(); }
+const speaksNote = () => elsewhere() ? `Another tab in this browser speaks now. <button class="lnk">Speak here</button>` : "";
+function setSpeaker(s) { speaker = s; const el = $("speaks"); if (el) el.innerHTML = speaksNote(); drawSound(); }
 // The sound button: [class, words, what a tap does].
 function soundState() {
   return soundBlocked ? ["ask", "Tap for sound", "This browser plays no sound before a tap"]
@@ -5013,11 +5014,11 @@ function battWords(p) {
 function renderBattery() {
   const p = power();
   if (view !== "settings" || !$("bstat")) return;
-  $("s-battery").hidden = !p && unread();
+  $("s-battery").hidden = !p && unread() || !!tieSub;
   const ps = setNow("power"), live = online() && !!p, bare = noBatt(p);
   if (direct() && !allPages().some(([x]) => x === "power") === !!document.querySelector(".snav [data-goto=power]")) return renderSettings();   // its page is all about the battery
   if (!direct()) morph($("s-battery").querySelector("h2"), (bare ? "Power" : "Battery") + (crew() ? `<em>${esc(tieName(inUse()))}</em>` : ""));
-  $("s-off").hidden = !p || bare; for (const id of ["s-power", "s-saving"]) if ($(id)) $(id).hidden = bare;
+  $("s-off").hidden = !p || bare || !!tieSub; for (const id of ["s-power", "s-saving"]) if ($(id)) $(id).hidden = bare;
   // The ring, what the charger is doing beside it, and a line only when there is something to do or to know.
   const off = !!p && timerOff(), note = !p ? "" : p.faults ? `Charger fault: ${chargerFaults(p.faults).join("; ")}.` : off ? "Plug in power to turn it on." : !live ? "" : p.battery == null ? "On outside power a full battery and none look the same, until the timer sees one charge or run." : p.low && p.source === "battery" ? "It turns itself off at 3.3 V." : tempHeld(p) ? `Too ${p.cold ? "cold" : "hot"} to charge.` : "";
   morph($("bstat"), !p ? `<p class="faint" style="margin:0;padding:16px 18px">${!st?.timer ? flying() ? noChannelsYet() : "Waiting for the timer…" : "The timer does not report its battery (older firmware)."}</p>`
@@ -5026,7 +5027,7 @@ function renderBattery() {
         ${p.bat_mv != null ? fact("Battery", volt2(p.bat_mv), "") : ""}
         ${bare ? "" : fact("Charger", CHARGE[p.charge] || "Unknown", p.faults ? "bad" : "", p.faults ? "fault" : p.charge_ma ? `${p.charge_ma} mA` : "")}
         ${p.temp_c != null ? fact("Inside the timer", `${p.temp_c.toFixed(1)} °C`, !bare && (p.cold || p.hot) ? "warn" : "", bare ? "" : p.cold ? "too cold to charge" : p.hot ? "too hot to charge" : p.throttled ? "the charger is warm" : "") : ""}
-        ${!bare && p.poe_mv != null ? fact("System rail", volts(p.sys_mv), "", `PoE ${volts(p.poe_mv)}, USB ${volts(p.vbus_mv)}`) : ""}</div>${note ? `<p class="pmnote">${note}</p>` : ""}</div>`);
+        ${expert() && !bare && p.poe_mv != null ? fact("System rail", volts(p.sys_mv), "", `PoE ${volts(p.poe_mv)}, USB ${volts(p.vbus_mv)}`) : ""}</div>${note ? `<p class="pmnote">${note}</p>` : ""}</div>`);
   $("bstat").classList.toggle("stale", !!p && !live && !off); seeDay();
   const chg = document.querySelector("[data-pwr=charge]");
   if (chg) { chg.setAttribute("aria-checked", !!ps?.charge); chg.hidden = !ps; chg.disabled = !live; }
@@ -5341,7 +5342,7 @@ function pageSum(id) {
     case "detect": return !st || D === null ? "" : detCalibrating() ? "Waiting for a fly-through" : MODES[detMode()][0];
     case "race": return reading ? "" : `Start tone after ${f.delay_min}–${f.delay_max} s`;
     case "callouts": return c.on ? LAP_SAYS.filter(([k]) => c[k]).map(([, t], i) => i ? t.toLowerCase() : t).join(", ") || "Only the chime" : "Off";
-    case "power": { if (noBatt(p)) return ""; const c = setNow("power"), s = setNow("saving"); return [c && (c.charge ? `${c.max_ma} mA` : "Charging off"), s && (s.rest ? `rests after ${s.rest_min} min` : "never rests")].filter(Boolean).join(", "); }
+    case "power": { if (noBatt(p)) return ""; const c = setNow("power"), s = setNow("saving"); return [c && (c.charge ? `${c.max_ma} mA` : "Charging off"), s && (s.rest ? `rest ${s.rest_min} min` : "never rests")].filter(Boolean).join(", "); }
     case "link": { const t = inUse(), n = crewSum(); return n ? n.n === n.of ? `${n.n} connected` : `${n.n} of ${n.of} connected` : t ? esc(t.lent ? `Lent to ${lentTo(t)}` : tieName(t)) : ties?.state === "damaged" ? "Cannot be read" : st?.link || flying() ? linkQuality(st?.link).word : ""; }
     case "sim": return flying() ? simWord() : sim == null ? "" : simOld() ? "Needs newer firmware" : "Off";
     case "dongle": return !ties ? "" : ties.lent ? `Lent to ${esc(lentTo(ties))}` : ties.state === "damaged" ? "Cannot be read" : ties.state === "paired" ? esc(ties.owner || "Paired") : "Not paired";
@@ -5376,6 +5377,7 @@ function fromList(open) {
 }
 const toList = () => history.state?.page ? history.back() : closePage();
 function closePage() { setList = true; $("setwrap")?.classList.add("list"); scrollTo(0, 0); }
+const rateSay = () => `${prefs.callouts.rate.toFixed(1)}×`;
 function renderSettings() { keepFocus(drawSettings); }
 function drawSettings() {
   if (!draft && st?.slots) draft = st.slots.map(s => ({...s}));
@@ -5412,7 +5414,7 @@ function drawSettings() {
       ${srow("Chime", "Two tones before each pass.", sw(c.chime, 'data-call="chime"', "Chime"))}
       ${onCourse() && course.timers.some(t => t.m) ? srow("Speed on a stretch", `Anna, speed ${perHour(28.6)}. In ${hourly()}, as soon as the timer at its end is heard.`, sw(c.speed, 'data-call="speed"', "Speed on a stretch")) : ""}</div></div>
       <div class="card dep"><div id="browserVoice">${srow("Voice", "", `<span class="inp"><select id="voice" aria-label="Voice"></select></span>`, "voicenote")}</div>
-      ${srow("Speed", null, `<span class="btns"><input type="range" min="0.7" max="1.8" step="0.1" value="${c.rate}" id="rate" aria-label="Speed"><button class="btn" data-act="saytest">Test</button></span>`)}</div>
+      ${srow("Speed", null, `<span class="btns"><input type="range" min="0.7" max="1.8" step="0.1" value="${c.rate}" id="rate" aria-label="Speed"><span class="t" id="ratev" style="width:36px;text-align:right">${rateSay()}</span><button class="btn" data-act="saytest">Test</button></span>`)}</div>
       <details class="deep ${browserSpeaks() ? "xp" : ""}" id="callmore"><summary>Backup voice</summary>
         <p class="note">Used only when this browser cannot speak. It is downloaded once with internet and ${direct() ? "kept in this browser" : "kept on the dongle"}.</p>
         <div class="card" style="margin-top:12px">${srow("Backup voice", "", `<button class="btn" id="testBackup" data-act="testbackup">Test</button>`, "packStatus")}
@@ -5536,7 +5538,7 @@ function renderDetect() {
       ${nOwn ? `<button class="btn" data-act="shareall">Share all again</button>` : `<small>${M === "manual" ? "Set by hand, 1 dB a step" : ""}</small>`}</div>
     ${on.map(p => { const i = p.seat, ds = D?.seats[i], fl = floorOf(i), pk = peakOf(i), t = trigOf(i), own = tuned && ds.own, v = verdict(i, t), word = ds?.held && ds.state === "learning" ? "One more pass" : v.word;
       return `<div class="det ${own ? "own" : ""}" style="${hue(p.seat)}">
-        <span class="who">${chip(p.seat, p.mhz)}<b>${esc(p.name)}</b></span>
+        <span class="who">${chip(p.seat, p.mhz)}<b>${given(p) || `${p.mhz} MHz`}</b></span>
         <span class="meter" aria-hidden="true">${fl != null ? `<i class="fl" style="width:${pos(fl)}"></i>` : ""}${t != null ? `<i class="en" style="left:${pos(t)}"></i>` : ""}${pk != null ? `<i class="pk" style="left:${pos(pk)}"></i>` : ""}</span>
         ${M !== "manual" ? `<span class="vw ${v.cls}">${D.mode === M ? word : "…"}</span>` : `<span class="nums t"><span>Passes<b>${overDb(pk, fl)}</b></span></span>
         <span class="acts">${stepper(`data-tstep="${i}"`, overDb(t, fl), "trigger level, 1 dB a step")}</span>`}
@@ -5798,7 +5800,7 @@ function tieSearch() {
       : tieRow(tieMark(), esc(tieName(t)), "In your list already", q + (ties.pending ? "" : tieBtn("Pair again", "anew", f.id, {off}))) + tieAsked(f.id);
     if (f.state !== "locked") return tieRow(tieMark(), name, f.no ? esc(cap(f.no)) : f.state === "free" ? "Free" : "Ready to borrow", q + (ties.pending ? "" : tieBtn("Blink", "blink", f.id, {dark: true, off})));
     const open = tieHow === f.id;
-    return `<button type="button" class="tm" data-tie="how" data-id="${f.id}" aria-expanded="${open}">${tieMark(true)}<span><b>${name}</b></span><span class="r">${q}</span></button>${open ? `<p class="how">${t ? "Its owner may have taken it back. To borrow it again" : "To borrow it"}, press Pair with a dongle on ${CABLE_PAGE}.</p>` : ""}`;
+    return `<button type="button" class="tm" data-tie="how" data-id="${f.id}" aria-expanded="${open}">${tieMark(true)}<span><b>${name}</b><small>Locked</small></span><span class="r">${q}${DOWN}</span></button>${open ? `<p class="how">${t ? "Its owner may have taken it back. To borrow it again" : "To borrow it"}, press Pair with a dongle on ${CABLE_PAGE}.</p>` : ""}`;
   }).join("");
   return `<h2>Add timer${on ? SEEK : ""}</h2>${tiePending(off)}<div class="card">${rows || `<p class="empty" style="padding:16px 18px" role="status">${on ? "Searching…" : !ties.timers.length && tieOld() || "No timer found. Turn it on and bring it closer."}</p>`}</div>
 ${!on && ties.aside !== undefined && inUse() && !ties.pending && (ties.older || !tieFound().some(f => /free|borrow/.test(f.state) && !tieOf(f.id))) ? `<div class="card"><div class="sure" role="status"><p><b>${ties.older ? "There may be an older timer near" : "Is it an older timer?"}</b>Firmware from before pairing does not answer a search. ${esc(tieName(inUse()))} can wait while you update it.</p><div>${tieBtn("Find older timer", "aside", "", {off})}</div></div></div>` : ""}
@@ -5810,6 +5812,7 @@ const tiePending = off => !ties.pending ? "" : tieStep() === "adding" ? tieWarn(
 function drawTies() {
   if (view !== "settings") return; if (direct()) return drawDongle();
   const el = $("mytimers"); if (!el) return; if (!ties) return morph(el, `<h2>Timer</h2><p class="empty">Waiting for the dongle…</p>`); if (looksAsked === null) askLooks();
+  if (!!tieSub !== $("s-battery").hidden) renderBattery();   // the search has the page to itself
   if (tieSub) return morph(el, tieSearch());
   const T = ties.timers, use = inUse(), off = tieHeld() || tieBusy(), one = T.length < 2 && !ties.aside, rows = T.filter(t => !(one && t === use) && t.id !== ties.aside?.id);
   morph(el, `<h2>${T.length > 1 ? "Timers" : "Timer"}</h2>
@@ -6280,7 +6283,7 @@ function splitLaps() {
 // One board for each stretch: a pilot's highest speed there, or without one that is good enough the shortest time.
 // A record needs company: a speed more than 10 % over that pilot's next one waits for another like it.
 const topSpeed = legs => { const v = legs.filter(g => g.mps_board).sort((a, b) => b.mps - a.mps); return v.find((g, i) => !v[i + 1] || g.mps <= 1.1 * v[i + 1].mps); };
-const noSpeed = g => !g ? "" : g.mps_err === null ? `For speeds, set the timers to <a href="#settings" data-sec="detect">Auto</a>` : !g.mps_board && g.sure ? "Too short for a speed board" : "";
+const noSpeed = g => !g ? "" : g.mps_err === null ? `For speeds, turn on <a href="#settings" data-sec="detect">Auto detection</a>` : !g.mps_board && g.sure ? "Too short for a speed board" : "";
 function drawSplits() {
   const el = $("splits"); if (!el || view !== "timing") return;
   if (!onCourse() || splits.run == null) { stretchBest = []; topWas = null; return morph(el, noRoom() ? `<h1 class="sph">Splits<span class="beta">Beta</span></h1><div class="stretches"><section class="card"><p>Not enough memory for your course. ${toSettings("course", "Settings")}</p></section></div>` : ""); }
@@ -6331,7 +6334,7 @@ function drawCourse() {
   morph(el, `<h2>Course<span class="beta">Beta</span></h2><p>The time from each timer to the next, on every lap. With a length also the speed.</p>
     ${noRoom() ? `<div class="card"><div class="sure"><p><b>Not enough memory for your course</b>Laps go on without splits.</p><div><button type="button" class="btn dark" data-course="again" ${off}>Try again</button><button type="button" class="btn" data-course="none" ${off}>Remove course</button></div></div></div>` : ""}
     ${T.length ? `${use && T[0].id && T[0].id !== use.id && !courseTurns ? `<div class="card"><div class="sure"><p><b>The course starts at ${esc(placeAt(0))}</b>${esc(tieName(use))} counts the laps, so no stretches are timed.</p><div><button type="button" class="btn dark" data-course="turn" ${off}>Start at ${esc(tieName(use))}</button></div></div></div>` : ""}
-      <div class="card crs">${T.map(place).join("")}<div class="crt end"><i></i><b>${esc(placeAt(0))}</b></div>${T.map((t, i) => placeWhy(i)).filter(w => w?.[2]).slice(0, 1).map(w => `<p class="note">${w[1]}. ${w[2]}</p>`).join("")}${T.some(t => t.m) && st?.detect && !auto ? `<p class="note">For speeds, set the timers to <a href="#settings" data-sec="detect">Auto</a>.</p>` : ""}</div>
+      <div class="card crs">${T.map(place).join("")}<div class="crt end"><i></i><b>${esc(placeAt(0))}</b></div>${T.map((t, i) => placeWhy(i)).filter(w => w?.[2]).slice(0, 1).map(w => `<p class="note">${w[1]}. ${w[2]}</p>`).join("")}${T.some(t => t.m) && st?.detect && !auto ? `<p class="note">For speeds, turn on <a href="#settings" data-sec="detect">Auto detection</a>.</p>` : ""}</div>
       ${T.some(t => t.m) ? `<div class="card xp">${srow("Speeds in mph", "", sw(prefs.mph, 'data-act="mph"', "Speeds in mph"))}</div>` : ""}` : ""}
     <div class="addrow">${T.length ? `<button type="button" class="btn" data-course="none" ${off}>Remove course</button>` : ""}</div>`);
 }
@@ -6862,7 +6865,7 @@ function upHero() {
 }
 function upFacts() {
   const o = ota, t = o?.timer, fw = stn?.firmware, ps = pub?.station, q = linkQuality(st?.link);
-  const when = d => { const x = new Date(d); return isNaN(x) ? "" : x.toLocaleDateString(undefined, {day: "numeric", month: "short", year: "numeric"}); };
+  const when = d => { const x = new Date(d); return isNaN(x) ? "" : x.toLocaleDateString("en-GB", {day: "numeric", month: "short", year: "numeric"}); };
   // Base station row
   let stDot = "unk", stVal = "Asking…", stSub = "&nbsp;";
   if (fw) {
@@ -6944,7 +6947,7 @@ function renderUpNotes() {
   if (!p || p.hidden) return;
   const b = document.querySelector("[data-act=upnotes]");
   if (!b) return closeUpNotes();
-  const when = d => { const x = new Date(d); return isNaN(x) ? "" : x.toLocaleDateString(undefined, {day: "numeric", month: "short"}); };
+  const when = d => { const x = new Date(d); return isNaN(x) ? "" : x.toLocaleDateString("en-GB", {day: "numeric", month: "short"}); };
   const notes = upNotes(), head = upNotesHead();
   const h = pub?.history || [], to = h.findIndex(x => x.id === ota?.timer?.id);
   const older = to > UP_NOTES_MAX ? to - UP_NOTES_MAX : 0;
@@ -7865,7 +7868,7 @@ document.addEventListener("input", e => {
   else if (t.closest("#pairgog")) t.form.querySelector(".go").disabled = !t.value.trim();
   else if (t.closest("#pairown")) t.form.querySelector(".go").disabled = !tieText(t.value);
   else if (t.id === "lbr") $("lbrv").textContent = `${t.value} %`;
-  else if (t.id === "rate") { prefs.callouts.rate = +t.value; savePrefs(); }
+  else if (t.id === "rate") { prefs.callouts.rate = +t.value; savePrefs(); $("ratev").textContent = rateSay(); }
 });
 document.addEventListener("toggle", e => {
   if (e.target.id === "uplogbox") upLogOpen = e.target.open;
