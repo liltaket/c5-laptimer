@@ -39,7 +39,8 @@ for what, values in figures.items():
     worst, number = values[-1]
     print(f"  {what}: {statistics.median(v for v, _ in values):.2f}, {values[len(values) * 95 // 100][0]:.2f}, {worst:.2f} ({number})")
 for check, numbers in failed.items():
-    print(f"  not within its limit with {len(numbers)} of {sets}: {check}")
+    named = ", ".join(map(str, sorted(numbers)[:10])) + (" ..." if len(numbers) > 10 else "")
+    print(f"  not within its limit with {len(numbers)} of {sets} (set {named}): {check}")
 if not failed and not stopped:
     print("  every check holds with all of them")
 for line in stopped:

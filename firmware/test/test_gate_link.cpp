@@ -705,6 +705,23 @@ static void testOlderPasses() {
     CHECK(r.type == lorapkt::kTypeGateOlder && r.count == 3 && r.passes[0].id == 46);
     for (uint16_t none : {46, 45, 1, 0, 303, 60000}) CHECK(older(st, 301, none).type == lorapkt::kTypeGateOlder && !older(st, 301, none).count);
     CHECK(older(st, 301, 302).count == 5);
+    // Its owner had not read them all when friends took it: there still are more, not for the friends, and none twice.
+    Station lent(kDefaultNet, 77);
+    for (unsigned i = 1; i <= 20; ++i) lent.addPass(0, i, 5);
+    lent.accept(poll(77, 20));
+    lent.accept(poll(0, kNewestFirst));
+    CHECK(nextStatusAfter(lent, 20).olderKept);
+    for (int friends = 0; friends < 2; ++friends) {
+        lent.serve(true);
+        lent.accept(poll(0, kNewestFirst));
+        lent.addPass(0, 21 + friends, 5);
+        CHECK(!nextStatusAfter(lent, (uint16_t)(21 + friends)).olderKept);
+    }
+    lent.serve(false);
+    CHECK(ask(lent, poll(77, 20)).passes[0].id == 21 && nextStatusAfter(lent, 22).olderKept && !lent.waiting());
+    do r = older(lent, 22, 16);
+    while (r.type == lorapkt::kTypeGateStatus);
+    CHECK(r.type == lorapkt::kTypeGateOlder && r.count == 5 && r.passes[4].id == 15);
     // Those from before a race that no base station has had go along with it.
     Station had(kDefaultNet, 78);
     for (unsigned i = 1; i <= 20; ++i) had.addPass(0, i, 5);

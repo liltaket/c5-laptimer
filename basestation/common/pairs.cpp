@@ -331,8 +331,8 @@ void Pairs::followFriends(uint32_t nowMs) {
         const Held& h = held_[k];
         if (h.is == Held::Is::Good && !h.mine && nowMs - h.heardMs >= pairing::kGuestGoneMs && !(forgetting_ && k == use_)) gone(k, "silent", "", nowMs);
     }
-    if (exchange_.state() == State::Finding)
-        for (; noted_ < exchange_.found(); ++noted_) note(exchange_.at(noted_), nowMs);
+    if (exchange_.state() == State::Finding && noted_ != exchange_.found())   // a new one may be anywhere among them: the loudest is first
+        for (noted_ = 0; noted_ < exchange_.found(); ++noted_) note(exchange_.at(noted_), nowMs);
 }
 
 bool Pairs::Near::alone() const {
@@ -772,6 +772,8 @@ const char* Pairs::visit(uint32_t id, uint32_t nowMs) {
     if (k == kTimers && emptyPlace() == kTimers) return kFull;
     if (pending().is == Held::Is::Good) return kMaybeAdded;
     const Near* n = nearOf(id, nowMs);
+    if (!n)   // the page shows it for as long as the search it was found in
+        if (const pairing::Found* f = foundOf(id)) note(*f, nowMs), n = nearOf(id, nowMs);
     if (!n) return "it was not heard lately: look for it first";
     if (!n->is.guests) return kTooOld;
     if (!n->alone()) return text(n->is.no);

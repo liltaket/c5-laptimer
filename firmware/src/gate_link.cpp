@@ -819,9 +819,9 @@ void Station::addPass(uint8_t seat, uint32_t ms, uint16_t peak, uint16_t mhz) {
 }
 
 void Station::serve(bool guest) {
-    if (!guest_) ownerHas_ = confirmed_;
+    if (!guest_) ownerHas_ = confirmed_, ownerOlder_ = olderKept_;
     guest_ = since_ = guest;
-    olderKept_ = false;
+    olderKept_ = !guest && ownerOlder_;
     if (guest) {
         from_ = first_ = next_;
         confirmed_ = (uint16_t)(next_ - 1);

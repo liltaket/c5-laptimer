@@ -549,6 +549,7 @@ private:
     bool since_ = false;        // a guest, and passes from before that are still kept: from_ is the first since
     uint16_t from_ = 0;
     uint16_t ownerHas_ = 0;     // confirmed_, before the guest
+    bool ownerOlder_ = false;   // olderKept_, before the guest: its owner may not have read them all yet
     bool guest_ = false;
     Pass kept_[kKept];
     // What the last status said that the base acts on, and when it is due.
