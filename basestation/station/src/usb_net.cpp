@@ -14,6 +14,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "ncm_requests.h"
+#include "own_number.h"
 #include "../../../firmware/src/text_out.h"
 
 // transmit() waits on the TinyUSB task, which hands received frames to lwIP.
@@ -26,7 +27,6 @@ extern "C" bool __real_netd_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_
 
 namespace {
 
-constexpr uint32_t kIp = ESP_IP4TOADDR(192, 168, 7, 1), kMask = ESP_IP4TOADDR(255, 255, 255, 0);
 constexpr uint32_t kTxWaitMs = 20;   // how long a frame may wait for the one before to go out
 
 std::atomic<esp_netif_t*> netif{nullptr};
@@ -222,9 +222,9 @@ bool begin() {
     if (!txDone) return false;
 
     // No gateway: the computer gets no route beyond this link.
-    static const esp_netif_ip_info_t ip = {
-        .ip = {.addr = kIp},
-        .netmask = {.addr = kMask},
+    const esp_netif_ip_info_t ip = {
+        .ip = {.addr = ESP_IP4TOADDR(192, 168, nr::net(ownNumber::get()), 1)},
+        .netmask = {.addr = ESP_IP4TOADDR(255, 255, 255, 0)},
         .gw = {.addr = 0},
     };
     esp_netif_inherent_config_t base = {};

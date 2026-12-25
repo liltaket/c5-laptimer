@@ -212,6 +212,19 @@ Tested on a PC with the code of both ends, not on the hardware yet.
   also has `heap_largest`, the largest piece of memory free now, and
   `stacks`: how many bytes of each task's stack have never been used.
   Not to be asked for all the time: everything else waits while they are read.
+- **With more than one base station in a computer:** all have the same address,
+  so the computer reaches only one of them. Give the others a number of their
+  own, one at a time, with only that one plugged in:
+  `curl -d number=2 http://192.168.7.1/api/address`. It restarts and is then
+  <http://laptimer-2.local> and 192.168.72.1, listed as "Lap timer -
+  laptimer-2.local"; LiveTime finds it there too. The numbers go to 9
+  (192.168.79.1), and number 1 is as without one. `GET /api/address` has the
+  `number` it runs with, its `address` and `name`, and the same for every
+  number in `choices`. Refused, with the reason in `error`, while the simulator
+  is on or for what it is refused for (below); if one of these begins just
+  before the restart, `refused` in the next `GET` says so. What a browser has
+  saved for the page stays at the old address. Tested on a PC, not on a base
+  station yet.
 - **In LiveTime or another LapRF program:** the base station answers as a
   LapRF 8-Way on TCP port 5403, at 192.168.7.1 (one client at a time). Its
   passes are the timer's, with the timer's own times, every pass made since

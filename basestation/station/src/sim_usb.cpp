@@ -17,6 +17,7 @@
 #include "freertos/task.h"
 #include "nvs.h"
 #include "nvs_flash.h"
+#include "own_number.h"
 #include "sim_talk.h"
 
 extern "C" esp_err_t __real_tinyusb_init(tinyusb_device_config_t* config);
@@ -282,6 +283,8 @@ void setOrder(const sim::Choice& c, const goggles::Uid& uid, uint32_t pressedUs)
 // core's order, in which the controller is the first.
 extern "C" esp_err_t __wrap_tinyusb_init(tinyusb_device_config_t* config) {
     readStart();
+    ownNumber::begin();
+    config->product_name = ownNumber::names().usb;   // where its page is
     if (isController &&
         tinyusb_enable_interface(USB_INTERFACE_HID, TUD_HID_DESC_LEN, descriptor) == ESP_OK) {
         config->pid = kProductId;

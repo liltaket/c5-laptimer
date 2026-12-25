@@ -72,9 +72,11 @@
 #include "lap_part.h"
 #include "last_start.h"
 #include "gate_api.h"
+#include "dongle_number.h"
 #include "modem_frame.h"
 #include "ota_store.h"
 #include "ota_update.h"
+#include "own_number.h"
 #include "page.h"
 #include "page_files.h"
 #include "pair_store.h"
@@ -467,6 +469,15 @@ int stationApi(const char* form, char* out, size_t cap, size_t* len) {
     return j.full ? 500 : 200;
 }
 
+constexpr char kNotInSim[] = "the base station is a simulator's game controller now: turn that off first";
+
+// The restart into a new number, once the answer is out.
+constexpr uint32_t kNumberRestartMs = 250;
+bool numberDue = false;
+uint8_t numberNext = 1;
+uint32_t numberDueAt = 0;
+const char* numberRefused = nullptr;
+
 // The restart that puts the simulator's controller into the USB device, or
 // takes it out, once the answer is out.
 constexpr uint32_t kSimRestartMs = 250;
@@ -546,7 +557,7 @@ int simApi(const char* method, const char* form, char* out, size_t cap, size_t* 
         return *len ? 200 : 500;
     }
     sim::Request r;
-    const char* why = simDue ? "the base station is restarting" : sim::readRequest(form, goggleLaps.settings(), &r);
+    const char* why = simDue || numberDue ? "the base station is restarting" : sim::readRequest(form, goggleLaps.settings(), &r);
     if (!why) why = simChange(r);
     if (why) return base::error(why, out, cap, len);
     simRefused = nullptr;
@@ -570,6 +581,41 @@ void simStep(uint32_t now) {
     esp_restart();
 }
 
+const char* numberAgainst() { return simWanted ? kNotInSim : simAgainst(true); }
+
+// /api/address (common/dongle_number.h).
+int numberApi(const char* method, const char* form, char* out, size_t cap, size_t* len) {
+    if (strcmp(method, "POST")) {
+        *len = nr::describe(ownNumber::get(), numberDue, numberRefused, out, cap);
+        return *len ? 200 : 500;
+    }
+    const uint8_t n = nr::readNumber(form);
+    const bool other = n != ownNumber::get();
+    const char* why = simDue || numberDue ? "the base station is restarting" : !n ? "number must be 1 to 9" : other ? numberAgainst() : nullptr;
+    if (why) return base::error(why, out, cap, len);
+    numberRefused = nullptr;
+    if (other) {
+        numberDue = true;
+        numberNext = n;
+        numberDueAt = millis() + kNumberRestartMs;
+    }
+    *len = nr::accepted(n, other, out, cap);
+    return *len ? 200 : 500;
+}
+
+// The restart once it is due, unless something has begun meanwhile.
+void numberStep(uint32_t now) {
+    if (!numberDue || (int32_t)(now - numberDueAt) < 0) return;
+    numberDue = false;
+    {
+        Shared shared;
+        numberRefused = numberAgainst();
+    }
+    if (!numberRefused && !ownNumber::keep(numberNext)) numberRefused = "the base station could not store it";
+    if (!numberRefused) esp_restart();
+    Serial.printf("# new number: %s\n", numberRefused);
+}
+
 // Both APIs, from the USB network or the serial port.
 int api(const char* method, const char* path, const char* form, size_t* len) {
     Shared shared;
@@ -577,6 +623,7 @@ int api(const char* method, const char* path, const char* form, size_t* len) {
     if (!strcmp(path, "/api/course") || !strcmp(path, "/api/splits")) return courseBoard.api(method, path, form, answer, sizeof answer, len);
     if (!strcmp(path, "/api/goggles") && gate.otherTimer(form, answer, sizeof answer, len)) return 400;
     if (!strcmp(path, "/api/goggles")) return gogglesApi(method, form, answer, sizeof answer, len);
+    if (!strcmp(path, "/api/address")) return numberApi(method, form, answer, sizeof answer, len);
     if (!strcmp(path, "/api/sim")) return simApi(method, form, answer, sizeof answer, len);
     return gate.api(method, path, form, ownUpdate(), simWanted, millis(), answer, sizeof answer, len);
 }
@@ -720,7 +767,6 @@ void serveUpdatePage() {
     web.send(302, "text/plain", "");
 }
 
-constexpr char kNotInSim[] = "the base station is a simulator's game controller now: turn that off first";
 
 // The web server calls an upload's function for any other body too, and then
 // it has no upload to give.
@@ -1054,7 +1100,7 @@ void setup() {
     selfFlash::begin();
     statusLed::begin();
     if (!usbNet::begin()) Serial.printf("# USB network failed\n");
-    if (!localName::begin()) Serial.printf("# no laptimer.local\n");
+    if (!localName::begin()) Serial.printf("# no %s.local\n", ownNumber::names().host);
     laprfGate::begin(station);
     const bool voice = voiceStore::begin();
     if (laps::Flash* part = voice ? lapPart::area() : nullptr; part && lapCopy.begin(*part, esp_random(), &pairs)) station.keepLaps(lapCopy);
@@ -1085,6 +1131,7 @@ void setup() {
     web.on("/api/splits", serveApi);
     web.on("/api/pair", serveApi);
     web.on("/api/sim", serveApi);
+    web.on("/api/address", serveApi);
     voiceStore::registerHandlers(web);
     web.onNotFound(serveApi);   // the API's own 404
     web.begin(80);
@@ -1147,6 +1194,7 @@ void loop() {
     for (; const char* name = unusedParts::called(strays); strays++) Serial.printf("# called, but left out of the image: %s\n", name);
     selfStep(now);
     simStep(now);
+    numberStep(now);
     selfFlash::loop(now, modemReady);
     statusLed::tick(now, updating || selfFlash::restarting());
     fromUsb();

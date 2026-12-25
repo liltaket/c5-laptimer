@@ -25,6 +25,7 @@
 
 #include "../../firmware/src/origin.h"
 #include "../../firmware/src/text_out.h"
+#include "dongle_number.h"
 #include "held_answers.h"
 #include "kept.h"
 #include "sim_mode.h"
@@ -332,6 +333,11 @@ static void follow(const sim::Choice&, const goggles::Uid&, uint32_t) {}
 static const sim::Pad& look(sim::View* v) { v->usb = true; return pad; }
 [[noreturn]] static void restartInto(const sim::Choice&) { esp_restart(); }
 }
+namespace ownNumber {
+static uint8_t number = 1, stored = 1;
+static uint8_t get() { return number; }
+static bool keep(uint8_t n) { return stored = n, true; }
+}
 // These four are only as self_flash.cpp and the others write them.
 namespace usbNet { static void describe(char* o, size_t n) { snprintf(o, n, "null"); } }
 namespace usbGuard { static void describe(char* o, size_t n) { snprintf(o, n, "null"); } }
@@ -392,6 +398,7 @@ static void quick(uint32_t ms) { dongle->run(ms), aheadMs += ms; }
 // ?run=ms, pair=<n>, use=<n>, pass=<seat>&timer=<n>[&ago=ms], boot=<number>&timer=<n>, there=0|1&timer=<n>, flies=0|1, restart=1, sim=0|1, lend..
 static void restartNow() {   // as esp_restart() does
     saveKept();
+    ownNumber::number = ownNumber::stored;
     dongle->restart();
 }
 static void simFollows() {   // as simHasBoard() has it
@@ -403,6 +410,8 @@ static void simFollows() {   // as simHasBoard() has it
     if (!simWanted && s.sim) s.sim = false, simOn = false;
     try { simStep(dongle->w.now); }
     catch (Restarts&) { restartNow(), simDue = false, s.sim = simOn = simWanted = simInto; }
+    try { numberStep(dongle->w.now); }
+    catch (Restarts&) { restartNow(), numberDue = false, s.sim = simOn = simWanted = false; }
 }
 // What the page's random test does to its mock, as far as it can happen here.
 static void asMock() {

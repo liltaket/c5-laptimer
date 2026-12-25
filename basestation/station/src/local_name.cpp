@@ -4,11 +4,10 @@
 
 #include "../../../firmware/src/mdns_socket.h"
 #include "esp_netif.h"
+#include "own_number.h"
 
 namespace localName {
 namespace {
-
-constexpr char kName[] = "laptimer";
 
 struct Side {
     const char* key;     // esp_netif's
@@ -42,7 +41,7 @@ void task(void*) {
                 --s.announce;
                 const in_addr out = {s.ip};
                 setsockopt(sock, IPPROTO_IP, IP_MULTICAST_IF, &out, sizeof out);
-                mdns::announce(sock, kName, s.ip);
+                mdns::announce(sock, ownNumber::names().host, s.ip);
             }
         }
         sockaddr_in from = {};
@@ -54,7 +53,7 @@ void task(void*) {
             if (s.ip && !((from.sin_addr.s_addr ^ s.ip) & s.mask)) {
                 const in_addr out = {s.ip};
                 setsockopt(sock, IPPROTO_IP, IP_MULTICAST_IF, &out, sizeof out);
-                mdns::reply(sock, in, (size_t)got, from, kName, s.ip);
+                mdns::reply(sock, in, (size_t)got, from, ownNumber::names().host, s.ip);
             }
     }
 }

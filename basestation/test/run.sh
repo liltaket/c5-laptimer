@@ -4,7 +4,7 @@
 # channel, a scoring program with everything on the way going wrong, the modem's UART frames, its own update, lap times for goggles,
 # splits and speeds on a course, the web server's silent connections and its
 # held answers, how a stuck USB endpoint looks, what the USB
-# network adapter answers, and the simulator receiver:
+# network adapter answers, its number and address, and the simulator receiver:
 # its radio protocol against the vectors in elrs_vectors/, its clock, the game
 # controller, and the receiver board's whole program on a virtual board.
 # Warnings are errors; address and undefined-behaviour sanitizers on.
@@ -72,6 +72,7 @@ fi
 "$CXX" "${flags[@]}" test/test_held_answers.cpp -o "$out/test_held_answers"
 "$CXX" "${flags[@]}" common/usb_stuck.cpp test/test_usb_stuck.cpp -o "$out/test_usb_stuck"
 "$CXX" "${flags[@]}" common/ncm_requests.cpp test/test_ncm_requests.cpp -o "$out/test_ncm_requests"
+"$CXX" "${flags[@]}" common/dongle_number.cpp ../firmware/src/form.cpp test/test_dongle_number.cpp -o "$out/test_dongle_number"
 "$CXX" "${flags[@]}" common/kept.cpp test/test_kept.cpp -Wl,--wrap=malloc,--wrap=realloc,--wrap=free -o "$out/test_kept"
 "$CXX" "${flags[@]}" common/voice_flash.cpp test/test_voice_store.cpp -o "$out/test_voice_store"
 "$CXX" "${flags[@]}" common/elrs_air.cpp common/elrs_follow.cpp test/test_elrs.cpp -o "$out/test_elrs"
@@ -101,6 +102,7 @@ fi
 "$out/test_held_answers"
 "$out/test_usb_stuck"
 "$out/test_ncm_requests"
+"$out/test_dongle_number"
 "$out/test_kept"
 "$out/test_voice_store"
 "$out/test_elrs"
