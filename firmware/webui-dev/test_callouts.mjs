@@ -266,10 +266,10 @@ const lapsOf = t => t.js(`practiceView().rows.filter(r => r.n).map(r => [r.p.nam
 // Loaded again, and the old page gone: WebKit ends what it is asked meanwhile.
 async function reloaded(t) { await t.js("window.old = 1; setTimeout(() => location.reload()); 0"); await until("the page again", () => t.js("!window.old").catch(() => false)); }
 async function twoTimers(name, scene = "pair?scene=two&hear_s=0&same_boot=1") {
-  const i = serve("--gate"), at = `http://127.0.0.1:${MOCK + i}`, set = q => fetch(`${at}/mock/${q}`, {method: "POST"}); await until("the mock", () => set("air?empty=1").catch(() => null)); await set(scene); await set("pass?forget=1");
+  const i = serve("--gate"), at = `http://127.0.0.1:${MOCK + i}`, set = q => fetch(`${at}/mock/${q}`, {method: "POST"}); await until("the mock", () => set("air?empty=1").catch(() => null)); await set(`${scene}&empty=1`); await set("pass?forget=1");
   const t = await open(name, {mock: i}); await until("read", () => t.js("!!ties?.id && !!kept")); await t.js("prefs.minLap = 3000; savePrefs(); 0");
-  const been = new Set(["1A2B3C4D"]); return {i, at, t, set, ids: ["1A2B3C4D", "5D5D5D5D"], laps: () => lapsOf(t), now: () => t.js("Math.round(timerNow())"), fly: (seat, ...ms) => set(`pass?seat=${seat}&ms=${ms.join()}`), sit: (who, seat) => t.js(`sit((pilotNamed("${who}") || addPerson("${who}")).id, ${seat}); 0`),
-    use: async id => { await t.js(`tieDo("do=use&id=${id}")`); if (!been.has(id)) await set("air?empty=1"); been.add(id); await until("heard", () => t.js(`inUse()?.id === "${id}" && online() && !!st.slots`)); await sleep(700); }};
+  return {i, at, t, set, ids: ["1A2B3C4D", "5D5D5D5D"], laps: () => lapsOf(t), now: () => t.js("Math.round(timerNow())"), fly: (seat, ...ms) => set(`pass?seat=${seat}&ms=${ms.join()}`), sit: (who, seat) => t.js(`sit((pilotNamed("${who}") || addPerson("${who}")).id, ${seat}); 0`),
+    use: async id => { await t.js(`tieDo("do=use&id=${id}")`); await until("heard", () => t.js(`inUse()?.id === "${id}" && online() && !!st.slots`)); await sleep(700); }};
 }
 // The dongle's page in Settings at its timers, in a scene of mock_pair.py.
 async function tied(name, scene = "new", more = "", published = false) {
@@ -1784,7 +1784,7 @@ const TESTS = {
   async "whose laps: an answer from before a change of timer is not taken for the new one's"() {
     const w = await twoTimers("whose-11"), [A, B] = w.ids; await w.fly(0, 90000, 100000); await until("A's", async () => (await w.laps())[0] === "R1 10000");
     await w.t.js(`{ const f = fetch; window.fetch = (u, o) => /api.state/.test(u) && window.SLOW ? f(u, o).then(async r => { SLOW = 0; await new Promise(go => setTimeout(go, 1500)); return r; }) : f(u, o); }`);
-    await w.t.js(`SLOW = 1; 0`); await sleep(400); await fetch(`${w.at}/api/pair`, {method: "POST", body: `do=use&id=${B}`}); await until("the other", () => w.t.js(`inUse()?.id === "${B}" && online() && !!st.slots`), 20000); await sleep(2500); same("nothing of the first", (await w.laps()).filter(x => / 10000$/.test(x)), []); same("each with its own", await w.t.js("new Set(passes.map(p => p.boot)).size"), 2); same("no fault", w.t.errors, []);
+    await w.t.js(`SLOW = 1; 0`); await sleep(400); await fetch(`${w.at}/api/pair`, {method: "POST", body: `do=use&id=${B}`}); await until("the other", () => w.t.js(`inUse()?.id === "${B}" && online() && !!st.slots`), 20000); await w.fly(0, 90000, 101000); await sleep(2500); same("its own, and nothing of the first", await w.laps(), ["R1 11000"]); same("each with its own", await w.t.js("new Set(passes.map(p => p.boot)).size"), 2); same("no fault", w.t.errors, []);
   },
   async "the dongle reads the timer anew: nothing here says that it is live, or can be sent"() {
     const i = serve("--gate"); await until("the mock", () => fetch(`http://127.0.0.1:${MOCK + i}/mock/pair?scene=one&hear_s=0`, {method: "POST"}).catch(() => null)); const t = await open("anew", {mock: i, path: "?mode=race&quiet"}); await until("live", () => t.js("online() && !!st.race")); const go = () => t.js(`!!$("panel").querySelector("[data-act=start]:enabled")`); same("Start", await go(), true);

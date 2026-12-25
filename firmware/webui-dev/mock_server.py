@@ -157,6 +157,7 @@ fails, and how long the row stands:
     curl -X POST 'http://localhost:8081/mock/pair?no_id=1'     # /api/state does not say which timer it is of, as before several timers
     curl -X POST 'http://localhost:8080/mock/pass?seat=0&ms=90000,100000'   # or ?forget=1: the timer no longer has any
     curl -X POST 'http://localhost:8081/mock/pair?same_boot=1' # the next timer's start has the same number as this one's
+    curl -X POST 'http://localhost:8081/mock/pair?empty=1'     # nobody flies at the next timer, from its first moment
     curl -X POST 'http://localhost:8081/mock/pair?aside_s=20'  # how long the timer in use waits for it (do=aside)
     curl -X POST 'http://localhost:8081/mock/pair?picture=0'   # the timer's picture cannot be loaded
 
@@ -368,6 +369,8 @@ class Board:
                 self.run = run
             self.save_laps(kind)
             self.passes = []
+            if self.pair.empty:
+                self.set_air({"empty": ["1"]})
         self.quiet_until = time.monotonic() + self.pair.hear_s
 
     def boot(self):
@@ -481,8 +484,7 @@ class Board:
             self.air = mock_air.Air(lambda lap_s: Pilot(self.rng, lap_s, 1500, 1900))
         if "empty" in q:
             self.advance()
-            self.passes.clear()
-            self.first_n = self.next_id   # it goes on counting: only a restart begins anew
+            self.passes.clear()   # it goes on counting: only a restart begins anew
             for i, s in enumerate(self.slots):
                 s["on"] = int(i == 0)
         for mhz in q.get("land", []):
@@ -1262,6 +1264,7 @@ class Handler(BaseHTTPRequestHandler):
                     for k in ("find_s", "key_s", "row_s", "add_s", "take_s", "aside_s", "hear_s"):
                         setattr(p, k, float(q.get(k, getattr(p, k))))
                     p.same_boot = q.get("same_boot", str(int(p.same_boot))) == "1"
+                    p.empty = q.get("empty", str(int(p.empty))) == "1"
                     p.no_id = q.get("no_id", str(int(p.no_id))) == "1"
                 else:
                     if "owner" in q:
