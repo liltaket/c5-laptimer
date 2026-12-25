@@ -246,6 +246,8 @@ class Dongle:
         if do not in ("find", "blink", "add", "use", "guest", "take", "stop", "only", "forget", "aside"):
             return "need do=find, blink, add, cancel, use, guest, take, stop, only, forget, aside, name or owner"
         if do == "only":   # each of its own is told when it is heard next
+            if f.get("on") not in ("0", "1"):
+                return "need on=0 or 1"
             self.only_own = f.get("on") == "1"
             self.found = [x for x in self.found if not self.only_own or x["state"] in ("free", "mine")]
             for t in self.timers:
@@ -274,7 +276,7 @@ class Dongle:
         elif do == "find":
             self.found, self.heard_older = [], False
             self.go("finding")
-        elif do in ("blink", "use", "guest", "take", "stop") and not id:
+        elif do in ("blink", "use", "guest") and not id:
             return "need id"
         elif do == "guest":
             near = next((f for f in self.around if f["id"] == id), None)
@@ -308,13 +310,15 @@ class Dongle:
                     self.ota.timer = self.waits
                 self.follow_timer(id)
             elif do in ("stop", "take"):
-                guest = self.held(id)["guest"]
-                if not guest:
-                    return "nobody else uses it"
-                guest["back"] = True
-                if do == "stop" or not guest["round"]:
-                    self.target = id
-                    self.go("stopping")
+                guest = self.held(id)["guest"]   # nobody there: nothing to take back, and no fault
+                if not self.held(id)["mine"]:
+                    return "only its owner may"
+                self.follow_timer(id)
+                if guest:
+                    guest["back"] = True
+                    if do == "stop" or not guest["round"]:
+                        self.target = id
+                        self.go("stopping")
             elif f.get("alone") or not self.held(id)["mine"]:
                 self.drop(id)
             elif self.held(id)["guest"]:
