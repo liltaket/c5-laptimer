@@ -6,7 +6,7 @@ import { qrPath } from "../page/share.js";
 import worker from "../worker/index";
 import { BATCHES_MAX, BATCH_LAPS, LAPS_MAX, SESSIONS_MAX, VIEWERS_MAX, VIEWER_SILENT } from "../worker/limits";
 import { cleanText } from "../worker/wire";
-import { at, batch, call, Friend, inOneMinute, lap, open, post, set, T0 } from "./tools";
+import { at, batch, call, CODE, Friend, inOneMinute, lap, open, post, set, T0 } from "./tools";
 
 const push = async (l: Awaited<ReturnType<typeof open>>, n: number, more = {}) => { const r = await post(`/api/links/${l.id}`, batch(l, n, more)); return { status: r.status, body: await r.json() as Record<string, any> }; };
 
@@ -106,17 +106,17 @@ describe("the timer", () => {
 describe("closed", () => {
   it("answers nothing, and keeps what there is", async () => {
     const l = await open(), ask = (closed: string) => worker.fetch!(new Request(`https://laps.example/api/links/${l.id}`, { method: "POST", body: JSON.stringify(batch(l, 1, { put: [lap(1)] })) }) as any, { ...env, CLOSED: closed } as any);
-    const r = await ask("1"); expect([r.status, r.headers.get("Retry-After"), await r.json()]).toEqual([503, "60", { error: "closed" }]);
-    const past = await (await post("/api/history", { v: 1 })).json() as { id: string; key: string }, body = JSON.stringify({ v: 1, key: past.key }), to = (path: string, more: object) => worker.fetch!(new Request(`https://laps.example${path}`, { method: "POST", body }) as any, { ...env, ...more } as any);
-    for (const more of [{ CLOSED: "1" }, { CODES: "" }, { CODES: undefined }, { CODES: "short" }]) for (const path of ["/api/links", "/api/history", `/api/history/${past.id}`, `/api/history/${past.id}/look`, `/api/history/${past.id}/erase`]) { const r = await to(path, more); expect([path, r.status, await r.json()]).toEqual([path, 503, { error: "closed" }]); }
+    const r = await ask("1"); expect([r.status, r.headers.get("Retry-After"), await r.json()]).toEqual([503, "900", { error: "closed" }]);
+    const past = await (await post("/api/history", { v: 1 })).json() as { id: string; key: string }, body = JSON.stringify({ v: 1, key: past.key, code: CODE }), to = (path: string, more: object) => worker.fetch!(new Request(`https://laps.example${path}`, { method: "POST", body }) as any, { ...env, ...more } as any);
+    for (const more of [{ CLOSED: "1" }, { CODES: "" }, { CODES: undefined }, { CODES: "short" }, { OPENING: "" }, { OPENING: undefined }, { OPENING: "short" }]) for (const path of ["/api/links", "/api/history", `/api/history/${past.id}`, `/api/history/${past.id}/look`, `/api/history/${past.id}/erase`]) { const r = await to(path, more); expect([path, r.status, await r.json()]).toEqual([path, 503, { error: "closed" }]); }
     const state = async (more: object) => (await to("/api/state", { COMMIT: "abc", ...more })).json(); expect([await state({}), await state({ CLOSED: "1" }), await state({ CODES: "" })]).toEqual(["open", "closed", "no secret"].map(state => ({ state, commit: "abc", history: state === "open" ? "open" : "closed" })));
     expect((await ask("")).status).toBe(200); expect((await post(`/api/history/${past.id}/look`, { key: past.key })).status).toBe(200);
   });
   it("for histories alone: every request for one, unless it is said that they are open, while links go on", async () => {
     const past = await (await post("/api/history", { v: 1 })).json() as { id: string; key: string }, one = `/api/history/${past.id}`;
-    const to = (path: string, HISTORY: unknown, method = "POST") => worker.fetch!(new Request(`https://laps.example${path}`, { method, ...(method === "POST" ? { body: JSON.stringify({ v: 1, key: past.key, what: "dongle", n: 1, tag: "a", now: 1, forget: "Ada" }) } : {}) }) as any, { ...env, HISTORY } as any);
+    const to = (path: string, HISTORY: unknown, method = "POST") => worker.fetch!(new Request(`https://laps.example${path}`, { method, ...(method === "POST" ? { body: JSON.stringify({ v: 1, code: CODE, key: past.key, what: "dongle", n: 1, tag: "a", now: 1, forget: "Ada" }) } : {}) }) as any, { ...env, HISTORY } as any);
     for (const is of ["", undefined, "1", "closed", "Open"]) {
-      for (const path of ["/api/history", one, ...["look", "change", "renew", "erase", "else", "look/more"].map(x => `${one}/${x}`), "/api/history/none"]) for (const how of ["POST", "GET"]) { const r = await to(path, is, how); expect([path, how, r.status, r.headers.get("Retry-After"), await r.json()]).toEqual([path, how, 503, "60", { error: "closed" }]); }
+      for (const path of ["/api/history", one, ...["look", "change", "renew", "erase", "else", "look/more"].map(x => `${one}/${x}`), "/api/history/none"]) for (const how of ["POST", "GET"]) { const r = await to(path, is, how); expect([path, how, r.status, r.headers.get("Retry-After"), await r.json()]).toEqual([path, how, 503, "900", { error: "closed" }]); }
       expect(await (await to("/api/state", is, "GET")).json()).toMatchObject({ state: "open", history: "closed" }); expect((await to("/api/links", is)).status).toBe(201);
     }
     expect(await (await post(`${one}/look`, { key: past.key })).json()).toMatchObject({ you: "dongle" });   // nothing was done to it
@@ -206,8 +206,8 @@ describe("limits", () => {
   });
 
   it("one address connects so many times a minute", async () => {
-    const got = await inOneMinute(80, async ip => { const r = await call(`/api/links/${"A".repeat(22)}/live`, { headers: { Upgrade: "websocket" } }, ip); r.webSocket?.accept(); return r.status; });
-    expect(got.filter(s => s === 101).length).toBe(60); expect(got.at(-1)).toBe(429); expect((await Friend.at("A".repeat(22))).closed).toBe(4404);   // another address
+    const got = await inOneMinute(40, async ip => { const r = await call(`/api/links/${"A".repeat(22)}/live`, { headers: { Upgrade: "websocket" } }, ip); r.webSocket?.accept(); return r.status; });
+    expect(got.filter(s => s === 101).length).toBe(20); expect(got.at(-1)).toBe(429); expect((await Friend.at("A".repeat(22))).closed).toBe(4404);   // another address
   });
   it("so many friends at once; one who left without a word gives up the place", async () => {
     const l = await open(), all = await Promise.all(Array.from({ length: VIEWERS_MAX }, () => Friend.at(l.id)));
@@ -219,7 +219,7 @@ describe("limits", () => {
   });
 
   it("one address opens a few links a minute", async () => {
-    const got = await inOneMinute(8, ip => post("/api/links", { v: 1 }, ip));
+    const got = await inOneMinute(8, ip => post("/api/links", { v: 1, code: CODE }, ip));
     expect(got.filter(r => r.status === 201).length).toBe(5);
     expect(got.at(-1)!.status).toBe(429); expect(got.at(-1)!.headers.get("Retry-After")).toBe("60");
   });
@@ -236,8 +236,14 @@ describe("what comes from outside", () => {
     expect(text).toContain("<img onerror=x><img oner"); expect(text).not.toMatch(/ssid|uid|lat"/);   // only what is named in wire.ts is kept
   });
 
+  it("opens a link only for whoever has the code, however it is typed, and asks no object before", async () => {
+    const asked = async (code: unknown) => { let n = 0; const COUNT = { getByName: (x: string) => { n++; return env.COUNT.getByName(x); } }, r = await worker.fetch!(new Request("https://laps.example/api/links", { method: "POST", body: JSON.stringify({ v: 1, code }) }) as any, { ...env, OPEN_RATE: { limit: async () => ({ success: true }) }, COUNT } as any); return [r.status, (await r.json() as any).error, n]; };
+    for (const code of [CODE, "ONLY for all the tests ", "onlyforallthetests"]) expect(await asked(code)).toEqual([201, undefined, 1]);
+    for (const code of [undefined, null, "", "only-for-all-the-test", `${CODE}s`, 7, ["only-for-all-the-tests"], { a: 1 }, "x".repeat(1000)]) expect(await asked(code)).toEqual([403, "code", 0]);
+  });
+
   it("answers any page, needs no question first, and never lets an answer be kept", async () => {
-    const r = await post("/api/links", { v: 1 });
+    const r = await post("/api/links", { v: 1, code: CODE });
     expect(r.headers.get("Access-Control-Allow-Origin")).toBe("*"); expect(r.headers.get("Cache-Control")).toBe("no-store");
     expect((await call("/api/links", { method: "OPTIONS" })).status).toBe(204);
     expect((await call("/api/links")).status).toBe(405);

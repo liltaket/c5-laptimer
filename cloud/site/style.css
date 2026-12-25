@@ -89,7 +89,6 @@ main{padding-bottom:calc(64px + env(safe-area-inset-bottom))}
 
 .blank{display:grid;place-content:center;justify-items:center;text-align:center;gap:8px;min-height:62svh} .blank p{margin:0;color:var(--ink-2);font-size:16px}
 .old{opacity:.5;filter:grayscale(1);transition:opacity .3s}
-.words{max-width:680px;padding-top:32px} .words p{font-size:17px;color:var(--ink-2)} .words h2{margin-top:36px} .words ul{margin:0;padding:0;list-style:none} .words li{padding:11px 0;border-top:1px solid var(--line-2);color:var(--ink-2)}
 
 /* pack report */
 .report{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:0 64px;align-items:start;padding-top:12px}

@@ -8,21 +8,21 @@ import { feed, rounds, seasons, solo } from "./feed.mjs";
 import { packHash } from "../site/laps.js";
 
 const host = process.argv[2] ?? "127.0.0.1", port = Number(process.argv[3] ?? 8084), CLOUD = `http://${host}:${port}`, HERE = port + 1, MOCK = port + 1000, root = new URL("..", import.meta.url).pathname;
-const kids = [];
+const CODE = "only-for-the-prototype", kids = [];
 const run = (cmd, args, opt = {}) => { const k = spawn(cmd, args, {cwd: root, stdio: ["ignore", "ignore", "inherit"], detached: true, ...opt}); kids.push(k); k.on("exit", code => { console.error(`${cmd} stopped (${code})`); stop(1); }); };
 let stopping = false;
 function stop(code = 0) { if (stopping) return; stopping = true; for (const k of kids) try { process.kill(-k.pid); } catch { /* gone already */ } process.exit(code); }
 process.on("SIGINT", () => stop()); process.on("SIGTERM", () => stop());
 
 // Everybody here comes from one address, so the rate limits are wider, and the secret is made up at each start; nothing else differs.
-writeFileSync(`${root}/wrangler.prototype.jsonc`, readFileSync(`${root}/wrangler.jsonc`, "utf8").replace(/"limit": \d+/g, `"limit": 1000`).replace(/^\s*"secrets":.*$/m, "").replace(`"HISTORY": ""`, `"HISTORY": "open"`).replace(`"ROOM": "1"`, `"ROOM": "100", "CODES": "${randomUUID()}"`));
+writeFileSync(`${root}/wrangler.prototype.jsonc`, readFileSync(`${root}/wrangler.jsonc`, "utf8").replace(/"limit": \d+/g, `"limit": 1000`).replace(/^\s*"secrets":.*$/m, "").replace(`"HISTORY": ""`, `"HISTORY": "open"`).replace(`"ROOM": "1"`, `"ROOM": "100", "CODES": "${randomUUID()}", "OPENING": "${CODE}"`));
 run("node_modules/.bin/wrangler", ["dev", "--config", "wrangler.prototype.jsonc", "--ip", host, "--port", String(port), "--inspector-port", "0", "--persist-to", `.wrangler/prototype-${port}`, "--show-interactive-dev-session=false", "--log-level", "warn"]);
 run("python3", ["-I", "../firmware/webui-dev/mock_server.py", "--gate", "--port", String(MOCK)]);
 for (let i = 0; ; i++) { try { await fetch(`${CLOUD}/`); await fetch(`http://127.0.0.1:${MOCK}/api/state`); break; } catch (e) { if (i > 60) throw e; await new Promise(r => setTimeout(r, 500)); } }
 
 const links = {
-  solo: feed(CLOUD, solo(0)), round: feed(CLOUD, rounds()),
-  quiet: feed(CLOUD, solo(2, 1), {silent: 20_000}), ended: feed(CLOUD, solo(1, 2, false), {ends: 15_000}),
+  solo: feed(CLOUD, CODE, solo(0)), round: feed(CLOUD, CODE, rounds()),
+  quiet: feed(CLOUD, CODE, solo(2, 1), {silent: 20_000}), ended: feed(CLOUD, CODE, solo(1, 2, false), {ends: 15_000}),
 };
 const past = await seasons(CLOUD);
 let dongle = {};   // what the dongle would keep: the history's id and key
@@ -41,7 +41,7 @@ function pilotPage() {
   const page = execFileSync("python3", [`${root}/../firmware/tools/page_join.py`, "-"], {encoding: "utf8", maxBuffer: 1 << 24}), end = page.lastIndexOf("}\n</script>"), parts = page.slice(0, end).split('const CLOUD = "";');
   if (end < 0 || parts.length !== 2) throw new Error("the timer's page has another end, or another place for the server's address, than expected");
   const history = `(() => {\n${bare(read("../page/share.js"))}\n${bare(read("../page/view.js"))}\n${read("history-ui.js")}\n})();\n`;
-  return parts.join(`const CLOUD = ${JSON.stringify(CLOUD)};`).replace("<script>", `<style>${look}</style><script>if (!localStorage.getItem("c5gate")) localStorage.setItem("c5gate", ${JSON.stringify(seed)});\n${cover}</script>\n<script>`) + `\n${history}` + page.slice(end);
+  return parts.join(`const CLOUD = ${JSON.stringify(CLOUD)};`).replace("<script>", `<style>${look}</style><script>if (!localStorage.getItem("c5gate")) localStorage.setItem("c5gate", ${JSON.stringify(seed)}); localStorage.setItem("c5share-code", ${JSON.stringify(JSON.stringify({base: CLOUD, code: CODE}))});\n${cover}</script>\n<script>`) + `\n${history}` + page.slice(end);
 }
 http.createServer((req, res) => {
   const path = new URL(req.url, "http://x").pathname, send = (type, body) => { res.writeHead(200, {"Content-Type": type, "Cache-Control": "no-store"}); res.end(body); };

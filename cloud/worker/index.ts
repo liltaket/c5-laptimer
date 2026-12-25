@@ -3,7 +3,7 @@
 import { encode } from "uqr";
 import { type Fail, secret } from "./history";
 import type { From } from "./kept";
-import { BODY_MAX, KEEP, LIVE_MAX, UNUSED } from "./limits";
+import { BODY_MAX, DAY, KEEP, LIVE_MAX, UNUSED } from "./limits";
 import { Refused, isLinkId, readBatch, readChange, readKey, readNote } from "./wire";
 export { Count } from "./count";
 export { History } from "./history";
@@ -12,7 +12,7 @@ export { Link } from "./link";
 const token = (bytes: number) => crypto.getRandomValues(new Uint8Array(bytes)).toBase64({ alphabet: "base64url", omitPadding: true });
 
 // Any page may ask: every base station has the same address, so an Origin proves nothing. What gives a right is the key in the body.
-const HEADERS = { "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
+const HEADERS = { "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex" };
 const answer = (status: number, body: unknown, more: Record<string, string> = {}) => Response.json(body, { status, headers: { ...HEADERS, ...more } });
 
 /** The body as JSON, never reading more than allowed, whatever its length was said to be. */
@@ -50,7 +50,7 @@ async function history(req: Request, env: Env, url: URL, from: From, id: string 
     await limited(env.OPEN_RATE, from);
     if ((await readBody(req) as { v?: unknown } | null)?.v !== 1) throw new Refused(400, "bad", { what: "v" });
     const id = token(16), key = secret(), recovery = secret(), past = env.HISTORIES.getByName(id);
-    if (!await env.COUNT.getByName("all").open("history", past.id.toString(), Date.now() + UNUSED, from)) throw new Refused(503, "full today");
+    const may = await env.COUNT.getByName("all").open("history", past.id.toString(), 0, Date.now() + UNUSED, from); if (may !== "ok") throw new Refused(503, may);
     await past.open(key, recovery);
     return answer(201, { id, key, url: link(id, recovery) });
   }
@@ -70,8 +70,15 @@ async function history(req: Request, env: Env, url: URL, from: From, id: string 
   throw new Refused(404, "no such address");
 }
 
-/** Without its secret the server stays closed: the codes of addresses would lead back to them. */
-const state = (env: Env) => (env.CODES as string | undefined ?? "").length < 32 ? "no secret" : env.CLOSED as string ? "closed" : "open";
+/** The code that opens a link, however it is typed. */
+const plain = (code: unknown) => typeof code === "string" && code.length < 100 ? code.toLowerCase().replace(/[^a-z0-9]/g, "") : "";
+async function opens(code: unknown, env: Env) {
+  const digest = (x: unknown) => crypto.subtle.digest("SHA-256", new TextEncoder().encode(plain(x)));
+  return crypto.subtle.timingSafeEqual(await digest(code), await digest(env.OPENING));
+}
+
+/** Without its secrets the server stays closed: the codes of addresses would lead back to them, and anybody could open a link. */
+const state = (env: Env) => (env.CODES as string | undefined ?? "").length < 32 || plain(env.OPENING).length < 16 ? "no secret" : env.CLOSED as string ? "closed" : "open";
 
 /** Histories have a switch of their own, and are closed unless it says otherwise. */
 const histories = (env: Env) => env.HISTORY as string | undefined === "open";
@@ -79,7 +86,7 @@ const histories = (env: Env) => env.HISTORY as string | undefined === "open";
 async function api(req: Request, env: Env): Promise<Response> {
   const url = new URL(req.url), [, , what, id, act, ...rest] = url.pathname.split("/"), is = state(env);
   if (what === "state" && id === undefined) return answer(200, { state: is, commit: env.COMMIT, history: is === "open" && histories(env) ? "open" : "closed" });   // what tools/deploy.mjs waits for
-  if (is !== "open") { if (is !== "closed") console.error("The secret CODES is missing or short"); throw new Refused(503, "closed"); }
+  if (is !== "open") { if (is !== "closed") console.error("The secret CODES or OPENING is missing or short"); throw new Refused(503, "closed"); }
   if (what === "history" && !histories(env)) throw new Refused(503, "closed");
   const from = caller(req.headers.get("CF-Connecting-IP") ?? "local");
   if (what === "history" && !rest.length) return history(req, env, url, from, id, act);
@@ -88,9 +95,11 @@ async function api(req: Request, env: Env): Promise<Response> {
   if (id === undefined) {
     if (req.method !== "POST") throw new Refused(405, "method");
     await limited(env.OPEN_RATE, from);
-    if ((await readBody(req) as { v?: unknown } | null)?.v !== 1) throw new Refused(400, "bad", { what: "v" });
-    const link = token(16), key = token(32), stub = env.LINKS.getByName(link);
-    if (!await env.COUNT.getByName("all").open("link", stub.id.toString(), Date.now() + LIVE_MAX + KEEP, from)) throw new Refused(503, "full today");
+    const body = await readBody(req) as { v?: unknown; code?: unknown } | null;
+    if (body?.v !== 1) throw new Refused(400, "bad", { what: "v" });
+    if (!await opens(body.code, env)) throw new Refused(403, "code");   // before any object is asked
+    const link = token(16), key = token(32), stub = env.LINKS.getByName(link), now = Date.now();
+    const may = await env.COUNT.getByName("all").open("link", stub.id.toString(), now + LIVE_MAX, now + LIVE_MAX + KEEP, from); if (may !== "ok") throw new Refused(503, may);
     const { ends, gone } = await stub.open(key);
     const page = `${url.origin}/l#${link}`;
     return answer(201, { id: link, key, url: page, qr: qrRows(page), ends, gone });
@@ -112,12 +121,15 @@ async function api(req: Request, env: Env): Promise<Response> {
   return answer(200, { n: res.n, ends: res.ends, watching: res.watching });
 }
 
+/** For how long there is no use in asking again (s): what is used up comes back at midnight UTC. */
+const wait = (why: string) => why === "full today" ? Math.ceil((DAY - Date.now() % DAY) / 1000) + 60 : why === "closed" ? 900 : why === "too many links" ? 600 : 60;
+
 export default {
   async fetch(req, env): Promise<Response> {
     if (!new URL(req.url).pathname.startsWith("/api/")) return env.ASSETS.fetch(req);
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: { ...HEADERS, "Access-Control-Allow-Methods": "POST", "Access-Control-Allow-Headers": "Content-Type", "Access-Control-Max-Age": "86400" } });
     try { return await api(req, env); } catch (e) {
-      if (e instanceof Refused) return answer(e.status, { error: e.why, ...e.more }, e.status === 429 || e.status === 503 ? { "Retry-After": e.why === "full today" ? "600" : "60" } : {});
+      if (e instanceof Refused) return answer(e.status, { error: e.why, ...e.more }, e.status === 429 || e.status === 503 ? { "Retry-After": `${wait(e.why)}` } : {});
       console.error(e);
       return answer(500, { error: "fault" });
     }

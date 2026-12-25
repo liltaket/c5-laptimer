@@ -5,6 +5,9 @@ import { makeShare, type State, type View } from "../page/share.js";
 import { type Got, take } from "../site/laps.js";
 import type { News } from "../worker/wire";
 
+/** What opens a link: the tests' own, in vitest.config.ts. */
+export const CODE = "only-for-all-the-tests";
+
 export const BASE = "https://laps.example";
 let caller = 0;
 /** Each user of the server from their own network, or the limits would stop the tests. */
@@ -17,7 +20,7 @@ export const post = (path: string, body: unknown, ip?: string) => call(path, { m
 
 export interface Opened { id: string; key: string; url: string; qr: { n: number; rows: string[] }; ends: number; gone: number }
 export async function open(): Promise<Opened> {
-  const r = await post("/api/links", { v: 1 });
+  const r = await post("/api/links", { v: 1, code: CODE });
   expect(r.status).toBe(201);
   return r.json();
 }
@@ -58,7 +61,8 @@ export class Page {
   store = new Map<string, string>(); time = T0; skew = 0;   // skew: how wrong somebody has set the clock
   timers: { at: number; fn: () => void }[] = []; states: State[] = [];
   net: "on" | "off" | "deaf" = "on";      // deaf: the request arrives, its answer does not
-  sent: any[] = []; ip = newCaller(); failing = "";
+  sent: any[] = []; ip = newCaller(); failing = ""; base = BASE;
+  answer: (() => Response) | null = null; asked = 0;   // what the server would say, instead of what it says; and how many requests there were
   held: Promise<void> | null = null;      // answers come only after this
   private under = 0;                      // requests not answered yet
   share: ReturnType<typeof makeShare> = this.load();
@@ -66,9 +70,10 @@ export class Page {
   load(): ReturnType<typeof makeShare> {   // as a reload of the page does: only the storage is left
     this.timers = [];
     return this.share = makeShare({
-      base: BASE, ...(this.kind === "history" ? { kind: "history" as const, gap: 60_000, beat: 0 } : {}), read: k => this.store.get(k) ?? null, write: (k, t) => { if (t === null) this.store.delete(k); else this.store.set(k, t); },
+      base: this.base, ...(this.kind === "history" ? { kind: "history" as const, gap: 60_000, beat: 0 } : {}), read: k => this.store.get(k) ?? null, write: (k, t) => { if (t === null) this.store.delete(k); else this.store.set(k, t); },
       say: s => this.states.push(s), now: () => this.time + this.skew, tick: () => this.time, later: (fn, ms) => this.timers.push({ at: this.time + ms, fn }),
-      ask: async (url, init) => { this.under++; try {
+      ask: async (url, init) => { this.under++; this.asked++; try {
+        if (this.answer) return this.answer();
         if (this.net === "off") throw new TypeError("Failed to fetch");
         if (new URL(url as string).pathname === this.failing) return new Response('{"error":"fault"}', { status: 500 });
         const body = JSON.parse(init!.body as string); this.sent.push(body);
@@ -94,7 +99,7 @@ export class Page {
     }
     this.time = to;
   }
-  async open() { this.share.start(); await this.pass(100); expect(this.state.step).toBe("live"); return new URL(this.state.url).hash.slice(1); }
+  async open() { this.share.start(CODE); await this.pass(100); expect(this.state.step).toBe("live"); return new URL(this.state.url).hash.slice(1); }
 }
 /** The page of a pilot who keeps a history. */
 export function keeper(from?: Page) { const p = new Page(); p.kind = "history"; if (from) { p.store = from.store; p.time = from.time; } p.load(); return p; }

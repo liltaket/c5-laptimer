@@ -191,11 +191,29 @@ await Promise.all([
     // The widest name there is makes no page wider than the phone.
     const wide = String.fromCodePoint(0xFDFD).repeat(24), post = (path, body) => fetch(site + path, {method: "POST", body: JSON.stringify({v: 1, ...body})}).then(async r => { assert.ok(r.ok, `${path} ${r.status}`); return r.json(); }), now = Date.now();
     const set = {s: "a", kind: "practice", max: 60000, rounds: [], pilots: ["a", "b"].map((k, c) => ({k, name: wide + c, ch: "R1", c}))}, put = ["a", "b"].flatMap((p, c) => [1, 2, 3].map(n => ({id: `${c}:${n}`, s: "a", p, ms: 12000 + n, at: now - 60000 + n * 12000 + c, r: ""})));
-    const l = await post("/api/links", {}), h = await post("/api/history", {}); await post(`/api/links/${l.id}`, {key: l.key, n: 1, tag: "a", now, age: 0, set, put, del: []}); await post(`/api/history/${h.id}`, {key: h.key, n: 1, tag: "a", now, set, put, del: []});
+    const l = await post("/api/links", {code: "only-for-the-prototype"}), h = await post("/api/history", {}); await post(`/api/links/${l.id}`, {key: l.key, n: 1, tag: "a", now, age: 0, set, put, del: []}); await post(`/api/history/${h.id}`, {key: h.key, n: 1, tag: "a", now, set, put, del: []});
     for (const [address, there] of [[l.url, ".row"], [h.url, ".days"], [`${site}/r#${packHash({name: wide, ch: "R1", c: 0, at: now, laps: [12000, 12500, 12300]})}`, ".report"]]) {
       await friend.goto("about:blank"); await friend.goto(address); await friend.locator(there).first().waitFor();
       assert.ok(await friend.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll("main *")].every(e => e.getBoundingClientRect().right <= innerWidth + 1 || e.closest(".rounds, .chart") || getComputedStyle(e.parentElement).overflowX !== "visible")), `a wide name on ${there}`);
     }
+  }),
+  part(7, "a friend's page that gets no connection asks less and less often, and stops", async ({site}) => {
+    // A whole day of the page's own time, over a server that is only played here. What it does: `on` is told of each connection.
+    const day = async (what, on, most, word) => {
+      const page = watch(await (await browser.newContext()).newPage(), what); let n = 0;
+      try {
+        await page.clock.install({time: Date.UTC(2026, 11, 26)}); await page.routeWebSocket(/\/live$/, ws => { n++; on(ws); }); await page.goto(`${site}/l#${"A".repeat(22)}`);
+        for (let i = 0; i < 24 * 60; i++) { await page.clock.runFor(30_000); await page.clock.runFor(30_000); }
+        assert.ok(n > 3 && n <= most, `${what}: ${n} connections in a day`); assert.match(await page.textContent("#status"), word, what); console.log(`      ${what}: ${n} connections in a day`);
+      } finally { await page.context().close(); }
+    };
+    const all = ws => ws.send(JSON.stringify({t: "all", now: Date.UTC(2026, 11, 26), off: 0, seen: 0, ended: null, set: null, laps: []}));
+    await Promise.all([
+      day("full", ws => ws.close({code: 4429}), 7, /Not connected/),
+      day("cut off at once", ws => ws.close({code: 1011}), 100, /Not connected/),
+      day("cut off after the first answer", ws => { all(ws); setTimeout(() => ws.close({code: 1011}), 5); }, 100, /Not connected/),
+      day("silent", () => {}, 100, /Not connected/),
+    ]);
   }),
 ]);
 await browser.close(); assert.ok(ran, "no such part");

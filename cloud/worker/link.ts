@@ -102,6 +102,7 @@ export class Link extends Kept<Head> {
   private async close(h: Head) {
     this.tell({ t: "end", ended: h.ended! });
     for (const ws of this.ctx.getWebSockets()) ws.close(CLOSE.ended, "ended");
+    try { await this.env.COUNT.getByName("all").ended(this.ctx.id.toString()); } catch (e) { console.error(e); }   // Count lets it go when its twelve hours are over
     await this.wake();
   }
 

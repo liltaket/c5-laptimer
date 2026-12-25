@@ -9,11 +9,14 @@
  *   age?: number, holes?: [number, number][], track?: {k: string, name: string, place: number}|null}} View  `holes`: from when to when the page may lack passes, on the timer's clock,
  *   `age`: how long ago the timer said this (ms), `boot`: which start of which timer. Two timers can have the same number for theirs: the timer's id goes with it */
 /** @typedef {{step: "off"|"opening"|"live"|"ending"|"ended"|"erasing"|"stopped", waiting: boolean, since: number, left: number, url: string,
- *   qr: {n: number, rows: string[]}|null, ends: number, watching: number, why: string, lost: number, old: {id: string, gone: number, erasing: boolean}[]}} State
- *   `lost`: laps that never got to the link before it ended, `old`: earlier links the server still has, and until when */
+ *   qr: {n: number, rows: string[]}|null, ends: number, watching: number, why: string, code: boolean, lost: number, old: {id: string, gone: number, erasing: boolean}[]}} State
+ *   `code`: whether this browser has the code that opens a link. `lost`: laps that never got to the link before it ended, `old`: earlier links the server still has, and until when */
 
 const BATCH = 100, ROUNDS = 100, CLOCKS = 16, GAP_MS = 1000, LEASE_MS = 15000, LOOK_MS = 5000, TIMEOUT_MS = 10000;
 const WAITS = [2, 4, 8, 15, 30];   // s between tries
+const ASKS = 1800, DAY_MS = 86400000;   // requests of one browser in a day (UTC), whatever goes wrong: an evening with 8 pilots takes half as many
+/** Why no link is opened: nobody asks again by itself. */
+const REFUSED = /** @type {Record<string, string>} */ ({"full today": "today", "too many links": "links", closed: "closed"});
 
 /** Draws the code from the server: the path of an SVG whose viewBox is `0 0 n n`.
  * @param {{n: number, rows: string[]}} qr */
@@ -24,20 +27,26 @@ export const qrPath = ({n, rows}) => rows.map((row, y) => [...BigInt("0x" + row)
  * @param {{base: string, kind?: "links"|"history", gap?: number, beat?: number, read: (key: string) => string|null, write: (key: string, text: string|null) => void, say: (s: State) => void,
  *   ask?: typeof fetch, now?: () => number, tick?: () => number, later?: (fn: () => void, ms: number) => unknown}} o */
 export function makeShare({base, kind = "links", gap = GAP_MS, beat = 60000, read, write, say, ask = (...a) => fetch(...a), now = Date.now, tick = () => performance.now(), later = setTimeout}) {
-  const KEY = kind === "links" ? "c5share" : "c5history", TAB = Math.random().toString(36).slice(2), LEASE = `${KEY}-tab`;
+  const KEY = kind === "links" ? "c5share" : "c5history", TAB = Math.random().toString(36).slice(2), LEASE = `${KEY}-tab`, CODE = `${KEY}-code`, ASKED = `${KEY}-day`;
   // Kept in the browser: the link and its key, what the server has been told or is about to be (known: lap id -> [session, what it says, its start and end on the timer's clock]),
   // what still has to go up (put, del, sets), the batch on its way (out), which stays the same until it is answered, what the server has been told
-  // of each session (says), how many laps were left when the link ended and why it did (lost, cut), and the keys of earlier links (old).
-  const fresh = (/** @type {{id: string, key: string, gone: number, erase?: boolean}[]} */ old = []) => ({step: /** @type {State["step"]} */ ("off"), id: "", key: "", url: "", qr: /** @type {State["qr"]} */ (null), ends: 0, gone: 0, n: 0, why: "",
+  // of each session (says), how many laps were left when the link ended and why it did (lost, cut), until when there is no use in asking (hold),
+  // which server all of it is about (base), and the keys of earlier links (old).
+  const fresh = (/** @type {{id: string, key: string, gone: number, erase?: boolean}[]} */ old = []) => ({base, since: 0, step: /** @type {State["step"]} */ ("off"), hold: 0, id: "", key: "", url: "", qr: /** @type {State["qr"]} */ (null), ends: 0, gone: 0, n: 0, why: "",
     clocks: /** @type {{boot: string|number, base: number}[]} */ ([]), known: /** @type {Record<string, [string, string, number, number]>} */ ({}), put: /** @type {Record<string, any>} */ ({}),
     del: /** @type {{id: string, s: string, p: string}[]} */ ([]), sets: /** @type {any[]} */ ([]), says: /** @type {Record<string, string>} */ ({}), out: /** @type {any} */ (null), lost: 0, cut: "", old});
+  let asked = {day: "", n: 0};   // also here, for a browser that keeps nothing
   let seen = /** @type {string|null} */ (null), k = load(), busy = false, soon = false, tries = 0, since = 0, sentAt = -Infinity, watching = 0, timer = 0, heard = /** @type {{boot: string|number, timer: number, at: number, on: number, age: number}|null} */ (null);
   let wish = /** @type {(() => boolean)|null} */ (null);   // what the pilot asked for in this tab; it answers true while it is not done
 
-  function load() { seen = read(KEY); try { const x = {...fresh(), ...JSON.parse(seen || "{}")}; x.old = x.old.filter((/** @type {any} */ o) => o.gone > now()); return x; } catch { return fresh(); } }
+  function load() { seen = read(KEY); try { const x = {...fresh(), ...JSON.parse(seen || "{}")}; if (x.base !== base) return fresh(); x.old = x.old.filter((/** @type {any} */ o) => o.gone > now()); return x; } catch { return fresh(); } }
   const keep = () => { if (holds()) write(KEY, seen = k.step === "off" && !k.old.length ? null : JSON.stringify(k)); };
   const left = () => Object.keys(k.put).length + (k.out?.put.length || 0);
-  const tell = () => say({step: k.step, waiting: tries > 0, since, left: left(), url: k.url, qr: k.qr, ends: k.ends, watching, why: k.step === "ended" ? k.cut : k.why, lost: k.lost, old: k.old.map((/** @type {any} */ o) => ({id: o.id, gone: o.gone, erasing: !!o.erase}))});
+  /** For how long the server need not be asked (ms). A clock that was set back does not make it longer than a day. */
+  const held = () => { const ms = k.hold - now(); return ms > 0 && ms <= DAY_MS + 120000 ? ms : 0; };
+  /** The code is for one server, and goes to no other. */
+  const code = () => { try { const x = JSON.parse(read(CODE) || "null"); return x?.base === base ? `${x.code}` : ""; } catch { return ""; } };
+  const tell = () => say({step: k.step, waiting: tries > 0 || active() && held() > 0, since: since || (held() ? k.since : 0), code: !!code(), left: left(), url: k.url, qr: k.qr, ends: k.ends, watching, why: k.step === "ended" ? k.cut : k.why, lost: k.lost, old: k.old.map((/** @type {any} */ o) => ({id: o.id, gone: o.gone, erasing: !!o.erase}))});
   const active = () => ["opening", "live", "ending", "erasing"].includes(k.step) || k.old.some((/** @type {any} */ o) => o.erase);
   /** The keys of earlier links, with this one's: the pilot can delete it as long as the server has it. */
   const retired = () => kind === "links" && k.id ? [...k.old, {id: k.id, key: k.key, gone: k.gone}] : k.old;
@@ -68,12 +77,19 @@ export function makeShare({base, kind = "links", gap = GAP_MS, beat = 60000, rea
   function cutOff(cut) { console.error("Ended without the last laps:", cut, left()); drop(); Object.assign(k, {step: "ending", cut, out: {n: k.n + 1, tag: tag(), set: null, put: [], del: [], end: true}}); }
   const bare = () => k.out.end && !k.out.set && !k.out.put.length && !k.out.del.length;
 
-  /** @param {string} path @param {object} body */
-  async function post(path, body) {
+  /** One more request today. False: this browser has asked enough, however it came to that, and only `last` things are asked for. @param {boolean} last */
+  function counted(last) {
+    const day = new Date(now()).toISOString().slice(0, 10); let was; try { was = JSON.parse(read(ASKED) || "null"); } catch { /* counted from here */ }
+    const n = Math.max(was?.day === day ? was.n || 0 : 0, asked.day === day ? asked.n : 0); if (n >= ASKS + (last ? 20 : 0)) return false;
+    asked = {day, n: n + 1}; write(ASKED, JSON.stringify(asked)); return true;
+  }
+  /** @param {string} path @param {object} body @param {boolean} [last] */
+  async function post(path, body, last = false) {
+    if (!counted(last)) throw Object.assign(new Error("This browser has asked too often today"), {why: "today", error: "full today", wait: Math.ceil((DAY_MS - now() % DAY_MS) / 1000)});
     // Plain text makes it a simple request: no second one before it to ask whether it may be sent.
     const r = await ask(`${base}/api/${kind}${path}`, {method: "POST", body: JSON.stringify({v: 1, ...body}), headers: {"Content-Type": "text/plain"}, signal: AbortSignal.timeout(TIMEOUT_MS)});
     const data = await r.json().catch(() => null);   // a network's own login page, say: no answer from the server
-    if (!data || r.status >= 500 || r.status === 429) throw Object.assign(new Error(`HTTP ${r.status}`), {why: data ? "busy" : "", full: data?.error === "full today", wait: Number(r.headers.get("Retry-After")) || 0});
+    if (!data || r.status >= 500 || r.status === 429) throw Object.assign(new Error(`HTTP ${r.status}`), {why: !data ? "" : data.error === "full today" ? "today" : "busy", error: data?.error, wait: Number(r.headers.get("Retry-After")) || 0});
     return {status: r.status, data};
   }
 
@@ -96,29 +112,29 @@ export function makeShare({base, kind = "links", gap = GAP_MS, beat = 60000, rea
     if (busy) return;
     if (!active() && !wish) { follow(); if (!active()) return plan(LOOK_MS); }
     if (!lease()) return look();
-    if (!active()) { keep(); tell(); return plan(LOOK_MS); }
+    if (!active() || held()) { keep(); tell(); return plan(Math.min(held() || LOOK_MS, LOOK_MS)); }
     busy = true; soon = false;
     const me = k, sends = k.step === "live" || k.step === "ending"; let wait = LOOK_MS;   // renews the lease, and sees when a beat is due
     const old = sends && tries % 2 ? undefined : k.old.find((/** @type {any} */ o) => o.erase);   // after a failure every second try goes to the laps
     try {
       if (old) {
-        const {status, data} = await post(`/${old.id}/erase`, {key: old.key});
+        const {status, data} = await post(`/${old.id}/erase`, {key: old.key}, true);
         if (!holds()) return;
         if (status === 200 || status === 404) k.old = k.old.filter((/** @type {any} */ o) => o.id !== old.id);
         else { wish = null; for (const o of k.old) if (o.id === old.id) delete o.erase; if (k.step === "erasing") stop(data.error); else console.error("Not deleted:", data.error); }
         if (k.step === "erasing" && !k.old.some((/** @type {any} */ o) => o.erase)) k = fresh(k.old);
         wait = 0;
       } else if (k.step === "opening") {
-        const {status, data} = await post("", {});
+        const mine = code(), {status, data} = kind === "links" && !mine ? {status: 403, data: {error: "code"}} : await post("", {code: mine});
         if (k !== me || !holds()) return;   // called off meanwhile: the empty link ends by itself
         if (status === 201) { Object.assign(k, {step: "live", id: data.id, key: data.key, url: data.url, qr: data.qr, ends: data.ends, gone: data.gone}); wait = 0; }
-        else stop(data.error);
+        else { if (data.error === "code") write(CODE, null); stop(data.error); }
       } else if (sends) {
         if (!k.out && (k.sets.length || k.del.length || Object.keys(k.put).length || k.step === "ending" || beat && tick() - sentAt >= beat)) nextBatch();
         if (k.out) {
           const {n, tag: t, set, put, del, end} = k.out, clock = clockOf(heard?.boot);   // `tick` may stand still while the computer sleeps: an age is what the clock that says most says
           // A history takes the time of day: laps may wait until the computer has slept, and only the day has to be right.
-          const {status, data} = await post(`/${k.id}`, {key: k.key, n, tag: t, now: Math.round(kind === "links" && heard && clock ? clock.base + heard.timer + tick() - heard.at : now()), ...(heard ? {age: Math.round(heard.age + Math.max(tick() - heard.at, now() - heard.on))} : {}), set, put, del, end});
+          const {status, data} = await post(`/${k.id}`, {key: k.key, n, tag: t, now: Math.round(kind === "links" && heard && clock ? clock.base + heard.timer + tick() - heard.at : now()), ...(heard ? {age: Math.round(heard.age + Math.max(tick() - heard.at, now() - heard.on))} : {}), set, put, del, end}, bare());
           if (k !== me || !holds()) return;   // deleted meanwhile, or another tab goes on: this answer changes nothing
           if (status === 200) { k.n = n; k.out = null; k.ends = data.ends; watching = data.watching; sentAt = tick(); if (end && k.step === "ending") k.step = "ended"; wait = Object.keys(k.put).length >= BATCH ? GAP_MS : gap; }
           else if (status === 409) { k.n = data.n; k.out.n = data.n + 1; wait = 0; }   // another tab has sent meanwhile; a lap that goes up again only takes its own place
@@ -129,11 +145,13 @@ export function makeShare({base, kind = "links", gap = GAP_MS, beat = 60000, rea
       }
       tries = 0; since = 0; if (k.step !== "stopped") k.why = "";
     } catch (e) {
-      if (k === me && holds() && /** @type {any} */ (e).full && k.step === "ending" && k.out && !bare()) { cutOff("room"); wait = 0; }   // no more room today, but friends are not to wait for that
+      const {why = "", error = "", wait: s = 0} = /** @type {any} */ (e);
+      if (k === me && holds() && k.step === "opening" && !old && REFUSED[error]) stop(REFUSED[error]);   // the pilot may press again
+      else if (k === me && holds() && error === "full today" && k.step === "ending" && k.out && !bare()) { cutOff("room"); wait = 0; }   // no more room today, but friends are not to wait for that
       else if (k === me && holds()) {
         if (!tries) console.warn("Live link:", e);
-        since ||= now(); k.why = /** @type {any} */ (e).why || "";
-        wait = Math.max(WAITS[Math.min(tries++, WAITS.length - 1)] * 1000, /** @type {any} */ (e).wait * 1000 || 0);
+        since ||= now(); k.why = why; k.since = since; if (s) k.hold = now() + s * 1000;   // a reload and another tab wait for it too
+        wait = WAITS[Math.min(tries++, WAITS.length - 1)] * 1000;
       }
     } finally {
       busy = false;
@@ -145,8 +163,9 @@ export function makeShare({base, kind = "links", gap = GAP_MS, beat = 60000, rea
 
   plan(active() ? 0 : LOOK_MS);
   return {
-    /** A new link, unless one is live. The one before stays as it is on the server, and its key here for as long. */
-    start() { act(() => { if (!["opening", "live", "ending"].includes(k.step)) k = {...fresh(retired()), step: "opening"}; return false; }); },
+    /** A new link, unless one is live. The one before stays as it is on the server, and its key here for as long.
+     * `code`: what the pilot typed to be let in. This browser keeps it until the server says that it is wrong. @param {string} [code] */
+    start(code) { if (code) write(CODE, JSON.stringify({base, code})); act(() => { if (!["opening", "live", "ending"].includes(k.step)) k = {...fresh(retired()), step: "opening"}; return false; }); },
     /** A history that exists: the dongle has its id and key. @param {string} id @param {string} key */
     use(id, key) {
       const is = () => k.id === id && k.key === key && k.step === "live"; if (holds() && is()) return;
@@ -192,11 +211,11 @@ export function makeShare({base, kind = "links", gap = GAP_MS, beat = 60000, rea
       if (!busy && !tries) plan(Math.max(0, sentAt + gap - tick()));   // after a failure the next try is already planned
     },
     /** Friends keep the result, nothing more goes up. Waits for coverage like a lap does. */
-    end() { const {id} = k; if (k.step === "opening") return this.forget(); act(() => k.id === id && (k.step === "live" ? (k.step = "ending", true) : k.step === "ending")); },
+    end() { const {id} = k; if (k.step === "opening") return this.forget(); act(() => k.id === id && (k.step === "live" ? (k.step = "ending", k.hold = 0, true) : k.step === "ending")); },
     /** Deletes a link and everything in it from the server: this one, or an earlier one. @param {string} [id] */
     erase(id = k.id) {
       if (!id) return this.forget();
-      act(() => { if (k.id === id) k = {...fresh([...k.old, {id, key: k.key, gone: k.gone}]), step: "erasing"}; const o = k.old.find((/** @type {any} */ o) => o.id === id); if (o) o.erase = true; return !!o; });
+      act(() => { if (k.id === id) k = {...fresh([...k.old, {id, key: k.key, gone: k.gone}]), step: "erasing"}; const o = k.old.find((/** @type {any} */ o) => o.id === id); if (o) { o.erase = true; k.hold = 0; } return !!o; });
     },
     /** Back to nothing shared, in this browser only. The key of a link stays among the earlier ones; that of a history does not. */
     forget() { const {id} = k; act(() => { const is = k.id === id && k.step !== "off"; if (is) k = fresh(retired()); return is; }); },

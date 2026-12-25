@@ -91,7 +91,7 @@ describe("a history", () => {
   it("is said to be one of too many while there still is room, after the day's work is done", async () => {
     const h = await history(), count = env.COUNT.getByName("all"), fill = (f: string) => runInDurableObject(count, (_, s) => { s.storage.sql.exec(f); }); await lose(past(h.id));
     const n = (await runInDurableObject(count, (_, s) => s.storage.sql.exec("SELECT count(*) AS n FROM there WHERE sort = 'history'").one().n)) as number;
-    await fill(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${HISTORIES_WARN - n}) INSERT INTO there SELECT 'x' || i, 'history', 9e15 FROM n`);
+    await fill(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${HISTORIES_WARN - n}) INSERT INTO there SELECT 'x' || i, 'history', 9e15, 0 FROM n`);
     await expect(midnight()).rejects.toThrow(`${HISTORIES_WARN} of `); pass(UNUSED + ALARM_AGAIN + 1); await midnight(); expect(await empty(past(h.id))).toBe(true); await fill(`DELETE FROM there WHERE o LIKE 'x%'`);
   });
   it("that never got a lap is deleted after a month", async () => {

@@ -82,8 +82,8 @@ const QUIET_MS = 150000;   // the pilot's page tells at least once a minute when
 /** Has the timer not been read for a while? @param {number} seen @param {number} now */
 export const isQuiet = (seen, now) => now - seen > QUIET_MS;
 /** What the page says about the link: how it looks, the words, and a time to put after them.
- * @param {{ended: number|null, seen: number}} got @param {"connecting"|"on"|"lost"|"gone"|"full"} link @param {number} now @returns {["" | "warn" | "live", string, number?]} */
-export const statusOf = (got, link, now) => got.ended ? ["", "Ended", got.ended] : link === "gone" ? ["", "Ended"] : link === "connecting" ? ["", "Connecting"] : link === "lost" ? ["warn", "Reconnecting"] : link === "full" ? ["warn", "Full"]
+ * @param {{ended: number|null, seen: number}} got @param {"connecting"|"on"|"lost"|"gone"|"full"|"tired"} link @param {number} now @returns {["" | "warn" | "live", string, number?]} */
+export const statusOf = (got, link, now) => got.ended ? ["", "Ended", got.ended] : link === "gone" ? ["", "Ended"] : link === "connecting" ? ["", "Connecting"] : link === "lost" ? ["warn", "Reconnecting"] : link === "full" ? ["warn", "Full"] : link === "tired" ? ["warn", "Not connected"]
   : isQuiet(got.seen, now) ? ["warn", "No signal since", got.seen] : ["live", "Live"];
 
 // ---------- a history ----------
