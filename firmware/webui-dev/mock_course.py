@@ -167,14 +167,16 @@ class Course:
             boot, run = starts.get(t["id"], (2395, 91823))
             row = {"id": t["id"], "name": t["name"], "use": t["id"] == use, "why": why, "board": self.beside.get(t["id"], {}).get("board"),
                    "mine": t["mine"], "owner": t["owner"], "guest": t["guest"] and dict(t["guest"], age_s=3), "owner_seats": t["owner_seats"]}
-            can, no = (False, "guest") if (t["guest"] or {}).get("round") else start if t["id"] == use else (not why, why and "link")
+            can, no = (False, "guest") if t["guest"] else start if t["id"] == use else (not why, why and "link")
             row |= {"start": can, "start_why": no}
             if not why:
                 it = {"up": True, "bat_pct": 81, "battery": True, "source": "battery", "low": False, "turning_off": False, "resting": False, "charge": "none", "snr": 6.0, "loss": 0, **self.beside.get(t["id"], {})}
-                up = it["up"] and not (second and self.follow == "down")
+                up = it["up"] and not (second and self.follow == "down") and not t["guest"]
+                if t["guest"]:   # nothing is known of it but what the friend's dongle says
+                    it |= {k: None for k in ("bat_pct", "battery", "source", "low", "turning_off", "resting", "charge", "loss")}
                 if not self.bare:
                     way = {"loss": it["loss"], "snr": it["snr"]}   # not heard any more: all of it stays as it was told last
-                    row |= {"age": 180 if up else 200000, **{k: it[k] for k in ("bat_pct", "battery", "source", "low", "turning_off", "resting", "charge")}, "to_timer": way, "from_timer": way}
+                    row |= {"age": 180 if up else 12000 if t["guest"] else 200000, **{k: it[k] for k in ("bat_pct", "battery", "source", "low", "turning_off", "resting", "charge")}, "to_timer": way | {"snr": None} if t["guest"] else way, "from_timer": way}
                 row |= {"up": up, "boot": boot if up else 0, "run": run, "next": 57 if up else 1, "sent_to": self.now if up else None, "race": 0}
             out.append(row)
         return {"ok": True, "max": 4, "near": self.speed == "fast", **({"speed": self.speed or None} if self.speed != "none" else {}), **({} if self.bare else {"snr_floor": -15.0}), "timers": out, "others": list(others), "back": back}

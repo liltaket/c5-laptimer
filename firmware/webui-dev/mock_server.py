@@ -407,12 +407,17 @@ class Board:
 
     def start_now(self):
         """/api/timers: (start, start_why) of the one in use."""
-        return self.no_start or ((False, "round") if self.session.state != "idle" else (True, None))
+        return self.no_start or ((False, "round") if self.session.state != "idle" else (False, "link") if self.gate and self.pair.radio() and not self.still_up() else (True, None))
 
     def theirs(self, id=None):
         """That timer, or the one in use, is a friend's."""
         t = self.pair.held(id or self.pair.use) if self.gate else None
         return bool(t) and not t["mine"]
+
+    def lent(self, id=None):
+        """That timer, or the one in use, is one's own and a friend uses it: it takes nothing from here."""
+        t = self.pair.held(id or self.pair.use)
+        return bool(t and t["guest"])
 
     def heard(self, id):
         """Whether one beside the one in use is heard (/mock/timers?id=&up=0)."""
@@ -794,8 +799,15 @@ class Board:
                     snr_floor=-15.0, poll_ms=200, modem=out["link"]["modem"] if modem else "",
                     to_timer={"loss": None, "rssi": None, "snr": None},
                     from_timer={"loss": None, "rssi": None, "snr": None, "noise": None, "noise_peak": None})
+        if self.lent():   # heard until the friend took it
+            was = out["link"]
+            link.update({k: was[k] for k in ("rssi", "snr", "rtt_ms")}, age=12000, from_timer=was["from_timer"] | {"loss": None})
         return {"via": "gate", "timer_id": self.pair.use, "run": self.base_run, "link": link, "older_coming": False, "timer": None, "slots": None, "detect": None,
                 "find": None, "air": None, "race": None, "race_mode": None, "cmd": out["cmd"], "passes": [], "next": 0}
+
+    def still_up(self):
+        """While the radio is used for pairing: the timer that was heard until then does not count as lost yet."""
+        return bool(self.searching) and time.monotonic() - self.searching[0] < (10 if self.searching[1]["link"]["idle"] else 2)
 
     def last_heard(self, since):
         """The base station's state while its radio is used for pairing: what it heard last of the timer, which soon counts as lost."""
@@ -804,7 +816,7 @@ class Board:
         passes = [p for p in out["passes"] if p["n"] <= last]
         return {**out, **{k: was[k] for k in ("timer", "slots", "detect", "find", "air", "race", "race_mode") if k in was}, "passes": passes,
                 "next": passes[-1]["n"] if passes else min(since, last),
-                "link": {**was["link"], "up": gone < (10 if was["link"]["idle"] else 2), "age": was["link"]["age"] + int(1000 * gone)}}
+                "link": {**was["link"], "up": self.still_up(), "age": was["link"]["age"] + int(1000 * gone)}}
 
     def hw_report(self):
         up = self.now_ms() // 1000
@@ -1038,7 +1050,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, data, kind, cache="max-age=31536000, immutable")
         elif path == "/api/ota" and b.gate:
             with b.lock:
-                self.send(200, json.dumps({**({"timer_id": b.pair.use} if b.gate else {}), **self.ota.state()}))
+                self.send(200, json.dumps({**({"timer_id": b.pair.use} if b.gate else {}), **self.ota.state(), **({"timer": None, "link": False} if b.lent() else {})}))
         elif path == "/update" and b.gate:
             self.send(302, "", "text/plain", [("Location", "/#update")])
         elif path == "/mock/page-version" and self.live:
@@ -1126,8 +1138,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/pair":
             with b.lock:
                 self.send(200, json.dumps(b.pair.json()))
-        elif path in ("/api/modes", "/api/laps") and b.theirs():
-            self.ok(False, ONLY_OWNER)
+        elif path in ("/api/modes", "/api/laps") and b.theirs():   # nothing is read of what is its owner's
+            self.send(200, json.dumps({"timer_id": b.pair.use, "log": {"works": True, "all": False, "newest": 0}} if path == "/api/modes" else
+                                      {"timer_id": b.pair.use, "saved": {"works": True, "laps": 0, "all": False, "clearing": False, "area": 0, "newest": 0}}))
         elif path == "/api/modes" and b.modes.kind != "old":
             code, text = b.modes.answer(int(parse_qs(url.query).get("before", ["-1"])[0]))
             self.send(code, text.replace("{", f'{{"timer_id":{json.dumps(b.pair.use)},', 1) if b.gate and code == 200 else text)
@@ -1467,6 +1480,8 @@ class Handler(BaseHTTPRequestHandler):
             of = self.form().get("timer") if b.gate and path in ("/api/laps", "/api/splits", "/api/ota", "/api/goggles", "/api/time") else None
             if of is not None and of != b.pair.use:
                 return self.other_timer("another timer is in use now")
+            if b.gate and path in ("/api/laps", "/api/ota") and b.lent():
+                return self.ok(False, mock_pair.GUEST_THERE)
             if path in ("/api/laps", "/api/ota") and b.theirs():
                 return self.ok(False, ONLY_OWNER)
             if path == "/api/laps" and b.laps.kind != "old":
@@ -1508,6 +1523,8 @@ class Handler(BaseHTTPRequestHandler):
                 id = f.pop("timer", use)
                 if not b.follows(id):
                     return self.other_timer("no such timer is followed now")
+                if b.lent(id):
+                    return self.ok(False, mock_pair.GUEST_THERE)
                 if f.get("cmd") in OWNERS and b.theirs(id):
                     return self.ok(False, ONLY_OWNER)
                 if id == use:
