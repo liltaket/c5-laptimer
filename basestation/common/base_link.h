@@ -400,7 +400,12 @@ public:
     // Somebody flies there or is about to, or did a moment ago.
     bool flown(uint32_t nowMs) const;
     // Whether it is time for the next poll, if the turn is its own.
-    bool due(uint32_t nowMs) const { return !awaiting_ && !paused_ && (!polls_ || nowMs - endMs_ >= gap(nowMs)); }
+    // It stays so until that poll: what makes the gap longer meanwhile is for
+    // the next one, or its turn would come and go while it waits.
+    bool due(uint32_t nowMs) const {
+        if (awaiting_ || paused_) return false;
+        return due_ = due_ || !polls_ || nowMs - endMs_ >= gap(nowMs);
+    }
     uint16_t boot() const { return boot_; }
     uint8_t race() const { return race_; }
     // Why a race keeps the timer from a firmware update now, or null: a
@@ -627,6 +632,7 @@ private:
     // the link
     bool seeking_ = false;
     bool awaiting_ = false, sentDone_ = false, sending_ = false;
+    mutable bool due_ = false;
     uint32_t sentMs_ = 0, sentDoneMs_ = 0, lastReplyMs_ = 0;
     uint32_t sentKhz_ = 0;   // where the last poll went
     struct Answered {

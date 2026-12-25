@@ -57,6 +57,29 @@ static void testSlotsReadAgain() {
     CHECK(has(s, "\"slots\":[{\"on\":true,\"mhz\":5658,\"t\":1000}") && has(s, "\"error\":null"));
 }
 
+// A poll that waits for its turn stays due when another set comes meanwhile, or
+// that one would put it off each time.
+static void testStaysDue() {
+    Timer t(4321);
+    Air a(&t);
+    a.run(base::kBusyAfterCmdMs + 10000);
+    base::Turns& ring = a.link.ring();
+    const auto others = [&] {
+        for (uint16_t net : {40, 50, 60, 40, 50, 60}) ring.heard(net, true, a.now);
+    };
+    for (int i = 0; i < 1000 && !a.link.awaiting(); ++i) a.run(1);
+    for (int i = 0; i < 1000 && a.link.awaiting(); ++i) a.run(1);
+    others();
+    CHECK(!a.link.due(a.now + base::kIdleGapMs));   // not due yet: it waits longer
+    a.run(30000 + 2000);
+    CHECK(!ring.others(a.now));
+    for (int i = 0; i < 1000 && !a.link.awaiting(); ++i) a.run(1);
+    for (int i = 0; i < 1000 && a.link.awaiting(); ++i) a.run(1);
+    CHECK(a.link.due(a.now + base::kIdleGapMs));
+    others();
+    CHECK(a.link.due(a.now + base::kIdleGapMs));
+}
+
 static void testPassesArriveOnceInOrder() {
     Timer t(7);
     Air a(&t);
@@ -2322,6 +2345,7 @@ int main() {
     testDetectOlderTimer();
     testConnectAndSlots();
     testSlotsReadAgain();
+    testStaysDue();
     testPassesArriveOnceInOrder();
     testCommandsOnceWithLoss();
     testCommandExpires();

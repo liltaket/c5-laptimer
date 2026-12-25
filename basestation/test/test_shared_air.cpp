@@ -222,6 +222,7 @@ struct Air {
     void round(uint32_t ms) {
         for (auto& p : pairs) p->timer->state.race = gate::kRaceRunning;
         run(6000);
+        for (auto& p : pairs) p->timer->asked = 0;   // from when its base station knows of the round
         laps.clear();
         for (const uint32_t end = now + ms; now < end;) {
             step();
@@ -373,7 +374,6 @@ static void testSaved(int bases, unsigned loss) {
         waits[saved] = squares / sum / 2;   // of a pass at any moment, for the next poll
         for (auto& p : a.pairs) {
             CHECK(p->link.linkUp(a.now) && (!saved || (p->copy.whole(p->timer->store.area()) && same(*p))));
-            p->timer->asked = 0;
             if (saved) mode(*p->timer, 5);
             for (uint32_t i = 1; saved && i <= 40; ++i) p->timer->store.write(laps::passRecord(7, (uint16_t)(600 + i), 1, i * 4000, 900, 5658));
         }
@@ -606,8 +606,48 @@ static void testOneSilent() {
     CHECK(t.places(now) == 1);
 }
 
-// Whose the packets are that somebody else's set hears: a search for timers
-// from before pairing speaks on their net, and is still no set.
+// Another set's timer that is off has no place, or its turns would go by unused;
+// but its base station is about.
+static void testGreeted() {
+    using base::Turns;
+    Turns t;
+    uint32_t now = 100000;
+    t.replyWait(200);
+    const auto ask = [&](bool answers, bool hello = false) {
+        now = turn(t, 20, now + 1, 3000);
+        CHECK(now);
+        t.sent(20, now, hello);
+        t.ended(20, answers, now += answers ? 250 : 400);
+        if (answers) t.told(20, 1);
+    };
+    ask(true);
+    CHECK(t.places(now) == 1);   // one that only its timer hears
+    for (int i = 0; i < 5; ++i) {
+        t.heard(40, true, now += 300, true);
+        CHECK(t.others(now) == 0 && !t.alone(now) && t.places(now) == 0);
+        ask(true);
+        CHECK(turn(t, 20, now + 1, 1000) == now + 1);
+    }
+    // It answers its greeting: from then on it has a turn.
+    t.heard(40, true, now += 300, true);
+    t.heard(40, false, now += 200);
+    CHECK(t.others(now) == 1);
+    ask(true);
+    CHECK(turn(t, 20, now + 1, 1000) >= now + Turns::kSlotMs);
+    // Nothing more of it: its place goes, but it is no unknown one out of range.
+    const uint32_t last = now;
+    while (now - last < Turns::kThereMs + 1000) ask(true);
+    CHECK(t.others(now) == 0 && t.places(now) == 0 && !t.alone(now));
+    while (now - last < Turns::kKnownMs) ask(true);
+    CHECK(t.places(now) == 1);
+    // One's own has none while it is greeted either, and has one again with its answer.
+    CHECK(t.ownBeside(99, now));
+    ask(false, true);
+    CHECK(!t.ownBeside(99, now));
+    ask(true);
+    CHECK(t.ownBeside(99, now));
+}
+
 // Two base stations that ask timers which are off, from the same moment on:
 // they do not go on in step, neither ever hearing the other.
 static void testInStep() {
@@ -643,6 +683,8 @@ static void testInStep() {
     CHECK(most < 20000);
 }
 
+// Whose the packets are that somebody else's set hears: a search for timers
+// from before pairing speaks on their net, and is still no set.
 static void testWhose() {
     uint8_t out[sx::kMaxPayload];
     gate::Poll q;
@@ -665,6 +707,7 @@ int main() {
     testBesideAPairing();
     testRing();
     testInStep();
+    testGreeted();
     testJoining();
     testSaved(1, 0);
     testSaved(2, 10);
