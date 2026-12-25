@@ -23,6 +23,32 @@ UsbRequest::UsbRequest(char* line) : method(line), path(nullptr), form("") {
     }
 }
 
+namespace {
+
+// The id in timer=, 0 when it is none. False: there is no such field.
+bool named(const char* form, uint32_t* id) {
+    char text[10];   // one more than an id: a longer one is not cut to one
+    if (strncmp(form, "timer=", 6) && !strstr(form, "&timer=")) return false;
+    *id = formText(form, "timer", text, sizeof text) && strlen(text) == 8 && strspn(text, "0123456789ABCDEFabcdef") == 8 ? (uint32_t)strtoul(text, nullptr, 16) : 0;
+    return true;
+}
+
+}  // namespace
+
+int Gate::refuse(const char* why, char* out, size_t cap, size_t* len) const {
+    char id[11] = "null";
+    if (link.timerId()) snprintf(id, sizeof id, "\"%08lX\"", (unsigned long)link.timerId());
+    *len = (size_t)snprintf(out, cap, "{\"ok\":false,\"error\":\"%s\",\"other_timer\":true,\"timer_id\":%s}", why, id);
+    return 400;
+}
+
+bool Gate::otherTimer(const char* form, char* out, size_t cap, size_t* len) const {
+    uint32_t id;
+    if (!named(form, &id) || (id && id == link.timerId())) return false;
+    refuse("another timer is in use now", out, cap, len);
+    return true;
+}
+
 int Gate::api(const char* method, const char* path, const char* form, bool trial, bool sim, uint32_t nowMs, char* out, size_t cap, size_t* len) {
     const auto is = [&](const char* p) { return !strcmp(path, p); };
     const bool post = !strcmp(method, "POST");
@@ -47,21 +73,37 @@ int Gate::api(const char* method, const char* path, const char* form, bool trial
         *len = (size_t)snprintf(out, cap, "{\"ok\":false,\"error\":\"a timer is being %s\"}", pairs.active() ? "paired" : "forgotten");
         return 400;
     }
-    if (is("/api/ota")) return updater.api(method, form, nowMs, out, cap, len);
-    char id[9] = "";
-    if ((is("/api/state") || is("/api/cmd")) && (!strncmp(form, "timer=", 6) || strstr(form, "&timer="))) {
-        Link* other = formText(form, "timer", id, sizeof id) && strlen(id) == 8 ? crew.of((uint32_t)strtoul(id, nullptr, 16)) : nullptr;
-        const char* why = !other ? "no such timer is followed now" : post && other != &link && updater.active() ? "an update is running" : nullptr;
-        if (!why) return other->api(method, path, form, nowMs, out, cap, len);
-        *len = (size_t)snprintf(out, cap, "{\"ok\":false,\"error\":\"%s\"}", why);
-        return 400;
+    uint32_t id;
+    const bool one = named(form, &id);
+    if (is("/api/state") || is("/api/cmd")) {
+        Link* const to = !one ? &link : id ? crew.of(id) : nullptr;
+        if (!to) return refuse("no such timer is followed now", out, cap, len);
+        if (post && to != &link && updater.active()) {
+            *len = (size_t)snprintf(out, cap, "{\"ok\":false,\"error\":\"an update is running\"}");
+            return 400;
+        }
+        return to->api(method, path, form, nowMs, out, cap, len);
     }
+    if (otherTimer(form, out, cap, len)) return 400;
+    // What cannot be taken back: a page that does not say for which timer it
+    // is may mean one that was in use a moment ago.
+    char action[12];
+    const bool starts = post && is("/api/ota") && formText(form, "action", action, sizeof action) && !strcmp(action, "start");
+    if (post && !one && link.timerId() && (is("/api/laps") || starts))
+        return refuse("need timer=<id>: the one meant", out, cap, len);
+    if (starts)
+        if (const char* race = crew.raceHold(nowMs)) {   // the pieces take the radio for minutes
+            *len = (size_t)snprintf(out, cap, "{\"ok\":false,\"error\":\"%s\"}", race);
+            return 400;
+        }
+    if (is("/api/ota")) return updater.api(method, form, nowMs, out, cap, len);
     return link.api(method, path, form, nowMs, out, cap, len);
 }
 
 const char* Gate::simAgainst(bool ownUpdate, uint32_t nowMs) const {
     if (const char* race = link.raceHold(nowMs)) return race;
     if (link.linkUp(nowMs) && link.roundOn()) return "a round is staged or runs: stop it first";
+    if (const char* race = crew.raceHold(nowMs)) return race;
     if (updater.active()) return "the timer's update is running";
     if (pairs.active()) return "a timer is being paired: finish or cancel that first";
     if (pairs.forgetting()) return "a timer is being forgotten: try again in a moment";

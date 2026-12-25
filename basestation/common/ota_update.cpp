@@ -541,7 +541,10 @@ void Updater::tick(uint32_t nowMs) {
         sendStep(nowMs);
         break;
     case Step::Verify:
-        if (!(modemHas_ == want_) || link_.paused()) break;   // back on the link's modulation first
+        if (!(modemHas_ == want_) || link_.paused()) {   // back on the link's modulation first
+            if (nowMs - stepMs_ > kVerifyMs) fail(nowMs, "the modem did not switch its modulation", true);
+            break;
+        }
         if (timerRestarted(nowMs)) return;
         if (askInfo(nowMs)) {
             if (i.state == ota::State::Failed) return fail(nowMs, errorText(i.error));
@@ -784,6 +787,8 @@ int Updater::api(const char* method, const char* form, uint32_t nowMs, char* out
     } else {
         j.add("null,");
     }
+    if (link_.timerId()) j.add("\"timer_id\":\"%08lX\",", (unsigned long)link_.timerId());
+    else j.add("\"timer_id\":null,");
     j.add("\"timer\":");
     if (link_.otaKnown()) {
         const ota::Info& i = link_.otaInfo();

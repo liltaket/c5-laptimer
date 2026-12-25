@@ -14,7 +14,7 @@
 //   POST /api/course n=0-5&id0=&name0=&m0=&id1=... all of it, n=0 for none.
 //        Metres 1 to 5000, one decimal at most.
 //   GET  /api/splits?since=N
-//        {"ok","run","boot","course","next","more","laps":[...],"best":[...]}
+//        {"ok","run","boot","timer_id","course","next","more","laps":[...],"best":[...]}
 //        The laps changed after N. {"n","seat","mhz","start","end","from","to",
 //        "legs":[one a stretch]}: known by seat and start, the same again
 //        replaces it; "gone":true instead of the rest: it was none. end and to
@@ -28,7 +28,7 @@
 //        that of a pass at that timer: it may still come). Not sure: not good enough to be told.
 //        best: a seat's shortest and fastest of the laps held, with the start
 //        of the lap it is from. Whose lap it was the page knows.
-//        run and boot as in /api/state, course: rev. Another one: ask from 0.
+//        run, boot and timer_id as in /api/state, course: rev. Another one: ask from 0.
 //        more: there are more, after next.
 //   POST /api/splits boot=&out=<seat>:<ms>,...: these passes of the lap
 //        timer are none, all of them each time.

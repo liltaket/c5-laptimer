@@ -108,6 +108,9 @@ public:
     // The radio is somewhere else: no answer is waited for.
     void radioLeaves(uint32_t nowMs);
     bool anyUp(uint32_t nowMs) const;
+    // Why the radio may not be taken from one besides the one in use now: a
+    // round there is staged, runs or is about to start. Or null.
+    const char* raceHold(uint32_t nowMs) const override;
 
     // The link's modulation now.
     const air::Modulation& modulation() const { return speed_ == Speed::Near || speed_ == Speed::Leaving ? air::kNear : air::kModulation; }

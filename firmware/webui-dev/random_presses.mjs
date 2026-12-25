@@ -106,7 +106,8 @@ const STORED = {
     JSON.stringify({pilots: ["Anna", "", "Bo"], minLap: "4000", maxLap: null, race: {format: "best", laps: "three"}, session: {boot: "x", from: -5, stops: [1, 2, 3]}}),
     JSON.stringify({profiles: Array.from({length: 60}, (_, i) => P(`p${i}`)), seated: ["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "p10"], heats: Array.from({length: 9}, (_, h) => ({0: `p${h}`, 1: `p${h + 10}`})), heatNext: 0, heatsSet: "hand"})],
   c5kept: ["{", "[]", "null", "5", ...[null, {at: "x"}, {at: 1, items: null, as: null, mine: null}, {at: 1, tag: "x", rev: 1, items: {}, as: {}, mine: {"p/a": "x", "heats": "["}}].map(x => JSON.stringify({STORE: x}))],
-  c5races: ["{", "null", "{}", "3", "[null]", "[{}]", JSON.stringify([{key: "1:1", boot: 1, rounds: [], pilots: [], passes: []}]), JSON.stringify([{key: "1:1", rounds: [{n: 1, start: 1000, end_ms: null, end_by: "laps", laps: 3}], pilots: [{seat: 0, name: "Old", mhz: 5658}], passes: [[0, 1000], [0, 9000]]}])],
+  c5races: ["{", "null", "{}", "3", "[null]", "[{}]", JSON.stringify([{key: "1:1", boot: 1, rounds: [], pilots: [], passes: []}]), JSON.stringify([{key: "1:1", rounds: [{n: 1, start: 1000, end_ms: null, end_by: "laps", laps: 3}], pilots: [{seat: 0, name: "Old", mhz: 5658}], passes: [[0, 1000], [0, 9000]]}]),
+    ...[{rounds: [null]}, {pilots: [null, 3]}, {passes: [null, [0], [0, 1000], [0, 9000]]}].map(x => JSON.stringify([{key: "1:1", rounds: [], pilots: [], passes: [], ...x}]))],
   c5passes: ["{", "null", "{}", "[]", '{"boot": BOOT, "list": null}', '{"boot": BOOT, "list": [[0, 1], null, "x", [9, 5], [0, "a"]]}'],
   c5lineups: ["{", "null", "[]", "4", ...[null, {at: 1}, {at: Date.now(), r: null, plan: null}, {at: 1, r: {1: null}}, "x"].map(x => JSON.stringify({KEY: x}))],
 };
