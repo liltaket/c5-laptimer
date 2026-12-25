@@ -520,9 +520,9 @@ const TESTS = {
   },
   async "a pass flown before the page was opened is not said"() {
     const t = await open("reload");
-    // The clock stands still at a page one second old: how long it took to load does not matter.
+    // The clock stands still one second after the page began to hear the other tabs: how long it took to load does not matter.
     const said = await t.js(`{ const tick = performance.now, say = age => { const p = {boot: boot(), seat: 0, ms: Math.round(timerNow() - age), n: 0, peak: 0}; passes.splice(0, passes.length, p); CALLED.length = 0; realAnnounce([p]); return CALLED.length > 0; };
-      performance.now = () => 1000; try { [say(1200), say(800)] } finally { performance.now = tick; } }`);
+      performance.now = () => hears + 1000; try { [say(1200), say(800)] } finally { performance.now = tick; } }`);
     same("before it was opened, and after", said, [false, true]);
   },
   async "a page opened or loaded again in Signal starts"() {
