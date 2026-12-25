@@ -220,13 +220,13 @@ Tested on a PC with the code of both ends, not on the hardware yet.
   program the next time it reads the seats. While the program runs a race,
   the timer stays awake and takes no update, and the page shows it and
   starts no round of its own. The live signal levels are not passed on yet.
-- **On a computer, over the USB serial port:** run
-  `python3 host/gate_bridge.py`, which serves the page at
-  <http://localhost:8080> over the USB serial port (needs pyserial; `--port`
+- **On a computer where <http://192.168.7.1> does not answer,** over the USB
+  serial port: run `python3 host/gate_bridge.py`, which serves the page at
+  <http://localhost:8080> (needs pyserial; `--port`
   if more than one USB serial port is present). It takes a POST from its own
   page only. To the base station all of it comes over
   USB: with `--listen 0.0.0.0:8080` everybody on the computer's network can
-  pair, lend out and forget timers.
+  pair and forget timers.
 
 On a charger or power bank it keeps the link to the timer and sends lap times
 to goggles, but nobody can open its page.
