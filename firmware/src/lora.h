@@ -19,6 +19,10 @@ void begin();
 // Instead of begin(), in update mode (ota_esp.h): the update's manifest kept
 // for it. False if it does not check: then start normally.
 bool beginUpdate(const uint8_t* manifest);
+// From here on a LoRa task that hangs restarts the timer (the task watchdog,
+// sdkconfig.defaults). Once the scan runs, which lends it the CPU;
+// beginUpdate() does it by itself.
+void watch();
 // A pass for the base station, from the scan task (laprf::Core::onPass):
 // never blocks.
 void pass(uint8_t slot0Based, uint64_t peakMonoUs, uint16_t peak, uint16_t mhz);
