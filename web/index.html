@@ -1253,7 +1253,7 @@ const motion = (el, frames, ms = 220) => calm.matches || !el?.animate ? null : e
 // Before the timer's channels arrive: say only what is known.
 const READING = "Reading the race from the timer…";
 const noChannelsYet = () => flying() ? "Shown when the simulator is off." : !reachable ? `${server()[0].toUpperCase()}${server().slice(1)} does not answer.` : unread() ? "The timer cannot be read." : reading ? READING : !st ? "Connecting…"
-  : safeMode() ? `The timer is in safe mode, so nothing is timed. <a href="#settings" data-sec="restart">Restart it</a>.` : direct() ? "Waiting for the timer's channels." : "Waiting for the timer's channels over the gate link.";
+  : safeMode() ? `The timer is in safe mode, so nothing is timed. <a href="#settings" data-sec="restart">Restart it</a>.` : "Waiting for the timer's channels.";
 const noChannels = () => `No channels are on. <a href="#settings" data-sec="channels">Turn some on</a>.`;
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
@@ -1599,13 +1599,15 @@ let wasOnline = null;
 const READ_MS = 4000;   // a read that takes longer counts as no answer, so a silent timer does not still look online
 const unheard = e => e.name === "TypeError" || e.message === "No answer";   // nothing came back: it can have been done even so
 const TO_TIMER = ["/api/cmd", "/api/laps", "/api/splits", "/api/ota", "/api/goggles", "/api/time"];   // for one timer: named, so that the dongle never gives it to another
+// The firmware says "base station" and "gate link" in what went wrong; the page has one word for each.
+const inOurWords = text => /base station|gate link/i.test(text) ? text.replace(/"(error|why|refused)":"[^"]*"/g, x => x.replace(/base station/g, "dongle").replace(/gate link/g, "link")) : text;
 async function api(path, body, signal) {
   const late = e => { throw /^(Timeout|Abort)Error$/.test(e.name) ? new Error("No answer") : e; };   // Safari calls its own time limit an abort
   if (typeof body === "string" && TO_TIMER.includes(path) && !/(^|&)timer=/.test(body) && timerId()) body += `${body && "&"}timer=${timerId()}`;
   const asked = Date.now(), r = await fetch(path, body === undefined ? {cache: "no-store", signal: AbortSignal.timeout(READ_MS)}
     : {method: "POST", body, signal, headers: {"Content-Type": "text/plain"}})
     .catch(late);
-  const j = await r.json().catch(late);
+  const j = JSON.parse(inOurWords(await r.text().catch(late)));
   if (path.startsWith("/api/state")) { news = r.headers.get("X-News") || ""; askNow = r.headers.get("X-Ask") === "0"; }
   if (path.startsWith("/api/state")) queueMicrotask(() => { syncKept(r.headers.get("X-Kept"), asked); syncSplits(r.headers.get("X-Splits")); });   // once st has it
   if (j.other_timer) pokeRefresh();   // it was meant for another timer than the one in use now: this page has not seen the change yet
@@ -1689,7 +1691,7 @@ async function refresh() {
   if (startWait && performance.now() - startWait.at > START_WAIT_MS) dropStart("The timer took too long. Press Start again.");
   if (st && !heard) checkSent();   // what was sent ends, also when nothing answers any more
   if (raceSent && performance.now() - raceSent.at > RACE_SENT_MS) {   // sent, but the timer's state never changed
-    raceSent.end.abort(); raceSent = null; toast(direct() ? "The timer did not act on it. Try again." : "The timer has not acted on it yet. Check the gate link.");
+    raceSent.end.abort(); raceSent = null; toast(direct() ? "The timer did not act on it. Try again." : "The timer has not acted on it yet. Check the link.");
     if (view === "timing" && mode === "race") renderTiming();
   }
   checkRestart(); renderRestart();
@@ -1781,11 +1783,11 @@ function noteLate() {
 // What the page says beside the settings: on their way, or why the last one did not arrive.
 function lostSay(about) {
   const n = notSaved[about], t = lostError(about) || (n && performance.now() - n.at < 60000 ? n.text : "");
-  return t && `${t}${/did not confirm/.test(t) ? ` ${direct() ? "Try" : "Check the gate link and try"} again.` : ""}`;
+  return t && `${t}${/did not confirm/.test(t) ? ` ${direct() ? "Try" : "Check the link and try"} again.` : ""}`;
 }
 function sayWay(id, about) {
   const el = $(id), lost = lostSay(about); if (!el) return;
-  el.textContent = onWay.some(w => w.about === about) ? waitSay(about) || (direct() ? "Saving on the timer…" : "Sending to the timer over the gate link…") : lost;
+  el.textContent = onWay.some(w => w.about === about) ? waitSay(about) || (direct() ? "Saving on the timer…" : "Sending to the timer…") : lost;
   el.classList.toggle("bad", !!lost && !onWay.some(w => w.about === about));
 }
 
@@ -2132,7 +2134,7 @@ function gogWhy(e, typed) {
   if (unheard(e)) return "The dongle did not answer. Try again.";
   if (/^no room/.test(e.message)) return "The dongle has no room for more pilots' phrases. Remove one you no longer need, under Pilots.";
   if (/^a UID is/.test(e.message) && UID_TYPED.test(typed.trim())) return "Each of the six numbers must be 0 to 255, and not all 0.";
-  return /^(a UID is|not a pilot id|give uid)/.test(e.message) ? "The page could not hand it to the dongle. Nothing is wrong with what you typed." : `${cap(e.message.replace(/base station/g, "dongle"))}.`;
+  return /^(a UID is|not a pilot id|give uid)/.test(e.message) ? "The page could not hand it to the dongle. Nothing is wrong with what you typed." : `${cap(e.message)}.`;
 }
 async function setGog(data, say, f, ms) {
   if (f) sayPhrase(f, "");
@@ -2406,7 +2408,7 @@ function heatRows(S, busy) {
     return `<section class="heat ${flies ? "now" : next ? "next" : ""}" data-heat="${h}" aria-label="${many ? `Heat ${heatName(h)}` : "Pilots"}"><div class="heat-l"><b>${many ? heatName(h) : k}</b><span class="vw">${say}</span></div>
       <ul>${seats.map(s => { const p = who[s], own = p?.id ? prefs.seated.indexOf(p.id) : -1;
         return `<li><button data-spot="${h}:${s}" aria-pressed="${!!p?.id && p.id === moving}" class="${p ? "" : "free"}" ${busy ? "disabled" : ""}>${chip(s, p?.mhz ?? f[s] ?? all[s])}<b><span>${!p ? "Move here" : p.id ? esc(p.name) : UNKNOWN}</span>${own >= 0 && own !== s ? `<em>${label(slotsNow()[own].mhz)} in Practice</em>` : ""}</b></button></li>`; }).join("")}
-        ${room ? `<li><button class="add" data-spotadd="${h}" aria-label="${many ? `Add a pilot to heat ${heatName(h)}` : "Add a pilot"}">${PLUS}<b>${Object.keys(who).length ? "" : "Add a pilot"}</b></button></li>` : ""}</ul>
+        ${room ? `<li><button class="add" data-spotadd="${h}" aria-label="${many ? `Add a pilot to heat ${heatName(h)}` : "Add a pilot"}">${PLUS}<b>Add pilot</b></button></li>` : ""}</ul>
       ${many ? `<button class="heat-go" data-heatgo="${next ? nextHeat(h) : h}" ${flies && next ? "disabled" : ""}>${flies && next ? "Flies again next" : next ? "Skip" : flies || flew ? "Fly again" : "Fly next"}</button>` : ""}</section>`; }).join("")}</div>`;
 }
 function tapSpot(spot) {
@@ -3215,7 +3217,7 @@ function renderPanel() {
     morph(P, `${ltLine}<div class="sbar">${left}<div class="sb-acts">${acts}</div></div>`);
     const main = P.querySelector(".main"), now = main && meaning(main); if (now && now !== mainIs) { if (mainIs) { mainAt = Infinity; setTimeout(() => { mainAt = performance.now(); }); } mainIs = now; }   // busy in between, and back to the same: no new button
   };
-  if (S.reading) { bar(clock("", flying() ? "Waiting" : linked && st.race_mode === false ? "Update the timer to race" : linked || !st && reachable ? READING : AWAY()), ""); return tickPanel(); }
+  if (S.reading) { bar(clock("", flying() ? "Waiting" : linked && st.race_mode === false ? "Update the timer to race" : linked || !st && reachable ? READING : noLink()), ""); return tickPanel(); }
   if (busyState(S.state)) {
     racePop = null;
     const staged = S.state === "staged";
@@ -3231,7 +3233,7 @@ function renderPanel() {
       <b class="w">${w?.n ? `<span>${esc(w.p.name)}</span> ${over ? "wins" : "led"}` : "No laps timed"}</b></div>
       ${w?.n ? stat("Laps", "", `${w.n}<small>in ${mmss(w.total)}</small>`) + stat("Fastest lap", "p-fast") : `<p class="sb-hint">Check the <a href="#settings" data-sec="channels">channels in Settings</a>.</p>`}`
     : waiting ? clock("wait", `Round ${nextN}${nextHeat ? `, ${nextHeat},` : ""} starts in`)
-    : clock("", flying() ? "Waiting" : tieStep() === "forgetting" ? "Forgetting a timer" : !linked ? AWAY() : safeMode() ? "The timer is in safe mode" : receiverDown() ? "The 5.8 GHz receiver has stopped" : ltRace ? "LiveTime is running a race" : !raceSeats().length ? "No channels on" : "Ready")
+    : clock("", flying() ? "Waiting" : tieStep() === "forgetting" ? "Forgetting a timer" : !linked ? noLink() : safeMode() ? "The timer is in safe mode" : receiverDown() ? "The 5.8 GHz receiver has stopped" : ltRace ? "LiveTime is running a race" : !raceSeats().length ? "No channels on" : "Ready")
       + stat("Pilots", "", heatsOn() ? `${placed().length}<small>in ${prefs.heats.length} heats</small>` : Object.keys(heatWho(0)).length) + stat("Start tone", "", `${f.delay_min === f.delay_max ? f.delay_min : `${f.delay_min}–${f.delay_max}`} s<small>after Start</small>`);
   const canStart = linked && !receiverDown() && raceNeeds().length && !ltRace && !busyAct && !startWait, starting = busyAct?.act === "start";
   const qualified = !waiting && S.rounds.some(r => !r.final && r.end_ms != null && !discarded(r));
@@ -3447,7 +3449,7 @@ function drawPractice() {
 // A channel somebody is heard on without a name has an unknown pilot: whoever flew there last is one tap away. A name opens the same choice, and the small arrow by either says so.
 // Whoever sits on another channel and went silent as this one came may have changed channel: asked first.
 const moved = seat => { const h = airOf(seat); return !h ? [] : prefs.seated.filter((id, i) => { const o = id && i !== seat && airOf(i); return o && o.ago >= 5 && timerNow() - o.ago * 1000 <= h.since + 3000; }); };
-const askNames = p => { const gone = moved(p.seat), all = peopleFor(p.seat).filter(x => gone.includes(x.id) || !prefs.seated.includes(x.id)).sort((a, b) => gone.includes(b.id) - gone.includes(a.id)).slice(0, 3); return all.map(x => `<button class="btn" data-pick="${esc(x.id)}" data-at="${p.seat}">${esc(x.name)}</button>`).join("") + `<button class="btn more" data-who="${p.seat}">${all.length ? "Other…" : "Add a name"}</button>`; };
+const askNames = p => { const gone = moved(p.seat), all = peopleFor(p.seat).filter(x => gone.includes(x.id) || !prefs.seated.includes(x.id)).sort((a, b) => gone.includes(b.id) - gone.includes(a.id)).slice(0, 3); return all.map(x => `<button class="btn" data-pick="${esc(x.id)}" data-at="${p.seat}" aria-label="This is ${esc(x.name)}">${PLUS}${esc(x.name)}</button>`).join("") + `<button class="btn more" data-who="${p.seat}">${all.length ? "Other…" : "Add a name"}</button>`; };
 const UNKNOWN = "Unknown pilot", UNKNOWN_CUT = `Unknown<span class="unk-p"> pilot</span>`;   // the channel stands beside it; UNKNOWN_CUT: in HTML, without its second word where a phone has no room
 const showName = p => p.id || p.name !== label(p.mhz) ? esc(p.name) : `<i>${UNKNOWN_CUT}</i>`;
 // One pilot as a tile, a small card or a board row, made again only when what is fixed in it changes.
@@ -3564,7 +3566,7 @@ function tickPractice(fresh) {
   setText($("p-time"), clockParts(v.time)[0]); setText($("p-laps"), v.total);
   morph($("p-fast"), v.fastest ? `<span class="fast">${sec(v.fastest)}</span><small>${esc(v.fast.name)}</small>` : "–");
   const dot = $("p-dot"); if (dot) { dot.hidden = !v.active; dot.classList.toggle("still", stopped || !online() || receiverDown()); }
-  morph($("p-say"), stopped ? "Practice stopped" : v.active && st && !online() && !flying() ? "No contact" : "Practice session");
+  morph($("p-say"), stopped ? "Practice stopped" : v.active && st && !online() && !flying() ? noLink() : "Practice session");
   const btn = $("p-sessbtn"), stop = $("p-stop"); stop.hidden = !v.active; stop.disabled = !online(); morph(stop, stopped ? "Resume" : "Stop");
   if (btn) {
     btn.disabled = !online() || receiverDown();
@@ -3789,7 +3791,7 @@ const sysRow = (id, cls, svg, name, value, vcls, tip, old = false) => `<div clas
 const TICK = `<span class="ok">${icon(`<path d="m5 12.5 4.5 4.5L19 7.5"/>`, 18)}</span>`;
 function linkRow(L, q) {   // up to 3 % lost is as good as none, as in dirQuality()
   const cls = q.cls === "good" ? "ok" : q.cls === "bad" ? "bad" : q.cls === "check" ? "warn" : "", ms = L.rtt_ms != null ? `${L.rtt_ms} ms` : "", lost = L.loss ? `${L.loss} % lost` : "";
-  return sysRow("link", cls, barsIcon(L.up ? Math.min(q.to, q.from) : 0), "Gate link", !L.up ? q.word : L.loss > 3 ? lost : (cls === "warn" ? q.word : ms || q.word), cls === "ok" ? "" : cls || "off",
+  return sysRow("link", cls, barsIcon(L.up ? Math.min(q.to, q.from) : 0), "Timer", !L.up ? q.word : L.loss > 3 ? lost : (cls === "warn" ? q.word : ms || q.word), cls === "ok" ? "" : cls || "off",
     `Gate link: ${q.word}${L.up ? `, ${lost || "no loss"}${ms && `, ${ms}`}` : q.cls === "bad" && L.age != null ? `, last heard ${heardAgo()}` : ""}`);
 }
 function rxRow() {
@@ -3862,7 +3864,7 @@ function renderLink() {
     linkFacts = way("To the timer", L.to_timer) + way("From the timer", L.from_timer);
 
     rows = [
-      ["Gate link", L.up ? `Up, last answer ${msOrS(L.age)} ago` : L.polls && !joining() ? "No answer" : "Connecting"],
+      ["Link", L.up ? `Up, last answer ${msOrS(L.age)} ago` : noLink()],
       ["Noise at the dongle", nz != null ? `${dbm(nz)}${L.from_timer.noise_peak != null ? `, at most ${dbm(L.from_timer.noise_peak)}` : ""}` : "–"],
       ["Round trip", L.rtt_ms != null ? `${L.rtt_ms} ms` : "–"],
       ["Answers missing", `${L.loss} % of the last polls`],
@@ -3946,7 +3948,7 @@ function alerts() {
     else if (!direct() && !st.link?.up && st.link?.polls && !updating() && !restarting && !simBack() && !joining() && !inUse()?.lent && !tieBusy() && !$("pair")) {
       if (modemDown()) add("modem", "bad", "The dongle's radio has stopped", "Unplug it and plug it in again.");
       else if (timerOff()) add("isoff", "warn", "The timer is turned off", "Plug in power to turn it on.");
-      else add("link", "bad", "The timer is not heard", "Check that it is on, or move closer.");
+      else add("link", "bad", "Timer not heard", "Check that it is on, or move closer.");
     }
     if (listFails > 2) add("list", "warn", "The pilots cannot be read from the dongle", "Names and channels wait for it. Unplug the dongle and plug it in again.", {float: true});
     const ago = performance.now() - restartAt;
@@ -3954,7 +3956,8 @@ function alerts() {
     if (ltGone()) add("lt", "bad", "LiveTime is gone", `Reconnect it within ${direct() ? "30 s" : "1 min"}.`);
     if (dropped.n && performance.now() - dropped.at < DROPPED_MS) add("dropped", "warn", `${dropped.n} ${dropped.n > 1 ? "passes were" : "pass was"} lost`, "", {float: performance.now() - dropped.at < 60000});
     if (online() && pw) {
-      if (pw.low && !pw.turning_off) add("low", "bad", "Timer battery low", "Plug in power, or timing stops.");
+      const low = crew()?.filter(t => { const x = tiePower(t); return x.low && !x.turning_off; }).map(tieName) ?? [];
+      if (low.length || pw.low && !pw.turning_off) add("low", "bad", low.length ? `${esc(andList(low))}: battery low` : "Timer battery low", "Plug in power, or timing stops.");
       if (pw.faults) { const [f, ...more] = chargerFaults(pw.faults); add("fault", "bad", "Charger fault", `${cap(f)}${more.length ? `, and ${more.length} more` : ""}.`); }
       if (tempHeld(pw) && pw.cold) add("cold", "warn", "Too cold to charge", "", {float: true, brief: true});
       if (tempHeld(pw) && pw.hot) add("hot", "warn", "Too hot to charge", "Move the timer out of the sun.", {float: true, brief: true});
@@ -3963,7 +3966,7 @@ function alerts() {
     if (no.length) add("under", "bad", `No laps for ${no.length > 1 ? `${no.length} pilots` : esc(no[0].name)}`, `The trigger is below the noise. <button class="lnk" data-act="setlevels">Set level${no.length > 1 ? "s" : ""}</button>`, {float: true});
     if (un.length) add("unsure", "warn", `Laps may be wrong for ${un.length > 1 ? `${un.length} pilots` : esc(un[0].name)}`, `See ${toSettings("detect", "Detection")}.`, {float: true, brief: true});
     if (online() && st.timer?.gps?.receiver === "silent") add("gps", "warn", "The GPS is silent", `${canRestart() ? toSettings("restart", "Restart the timer") : "Restart the timer"} after the session.`, {float: true, brief: true});
-    if (!direct() && st.link?.up && !updating() && linkQuality(st.link).cls === "check") add("weak", "warn", "The gate link is weak", "Raise the antennas.");
+    if (!direct() && st.link?.up && !updating() && linkQuality(st.link).cls === "check") add("weak", "warn", "The link is weak", "Raise the antennas.");
     if (!direct() && !updating()) {
       const mm = fwMismatch();
       if (mm) add("proto", "warn", "Firmware mismatch", `${toSettings("update", `Update the ${mm.who === "station" ? "dongle" : "timer"}`)}.`, {float: true});
@@ -4084,7 +4087,7 @@ function tickSignal() {
   // The canvas needs plain colours, not light-dark(): let the browser resolve them.
   const probe = $("probe") || document.body.appendChild(Object.assign(document.createElement("i"), {id: "probe", hidden: true})), had = {}, color = n => had[n] ||= (probe.style.color = `var(${n})`, getComputedStyle(probe).color);
   const tally = {good: 0, all: 0, worst: ""}; const auto = !byHand();
-  const out = flying() || resting() ? null : receiverDown() ? ["Stopped", "bad"] : online() ? null : [direct() ? "No answer" : linkQuality(st.link).word, "wait"];   // no channel is ready then
+  const out = flying() || resting() ? null : receiverDown() ? ["Stopped", "bad"] : online() ? null : [noLink(), "wait"];   // no channel is ready then
   for (const el of document.querySelectorAll("[data-sc]")) {
     const i = +el.dataset.sc, slot = st?.slots?.[i]; if (!slot) continue;
     if (sigEdit[i] === slot.t && sigDrag?.i !== i) delete sigEdit[i];   // the timer has it now
@@ -5004,7 +5007,7 @@ function battWords(p) {
   const m = powerMode(p), doing = m === "off" ? "Turned off. Plugging in power turns it on" : p.source === "battery" ? (p.low ? "Low: it turns itself off at 3.3 V" : m === "rest" ? "Resting, on battery" : m === "awake" ? "Awake, on battery" : "On battery")
     : p.cold ? `Too cold to charge. On ${src}` : p.hot ? `Too hot to charge. On ${src}`
     : charging(p) ? `Charging from ${src}${p.charge_ma ? ` at ${(p.charge_ma / 1000).toFixed(1)} A` : ""}${p.throttled ? ", slowed: the charger is warm" : ""}` : p.charge === "done" ? `Full, on ${src}` : `Not charging, on ${src}`;
-  const word = m === "off" ? "Off" : !(p.up ?? online()) ? "Not heard" : p.source === "battery" ? (p.turning_off ? "Turning off" : p.low ? "Low" : m === "rest" ? "Resting" : m === "awake" ? "Awake" : "On battery") : tempHeld(p) ? (p.cold ? "Cold" : "Hot") : charging(p) ? "Charging" : modeFull(p) ? "Full" : m === "cable" ? "On cable" : "Not known";
+  const word = m === "off" ? "Off" : !(p.up ?? online()) ? "Last known" : p.source === "battery" ? (p.turning_off ? "Turning off" : p.low ? "Low" : m === "rest" ? "Resting" : m === "awake" ? "Awake" : "On battery") : tempHeld(p) ? (p.cold ? "Cold" : "Hot") : charging(p) ? "Charging" : modeFull(p) ? "Full" : m === "cable" ? "On cable" : "Not known";
   return {head, doing, word, more: m === "rest" ? "A video transmitter, a command, a race or power wakes it." : m === "awake" ? "It measures at full speed." : ""};
 }
 function renderBattery() {
@@ -5018,7 +5021,7 @@ function renderBattery() {
   // The ring, what the charger is doing beside it, and a line only when there is something to do or to know.
   const off = !!p && timerOff(), note = !p ? "" : p.faults ? `Charger fault: ${chargerFaults(p.faults).join("; ")}.` : off ? "Plug in power to turn it on." : !live ? "" : p.battery == null ? "On outside power a full battery and none look the same, until the timer sees one charge or run." : p.low && p.source === "battery" ? "It turns itself off at 3.3 V." : tempHeld(p) ? `Too ${p.cold ? "cold" : "hot"} to charge.` : "";
   morph($("bstat"), !p ? `<p class="faint" style="margin:0;padding:16px 18px">${!st?.timer ? flying() ? noChannelsYet() : "Waiting for the timer…" : "The timer does not report its battery (older firmware)."}</p>`
-    : `${live || off ? "" : `<p class="stalenote">The timer is not heard now. These are its last values.</p>`}<div class="pmcard ${bare ? "bare" : ""}">${bare ? "" : `<div class="hero"><div class="pmbig pm ${modeCls(p)}">${modeRing(p)}<b>${battWords(p).word}</b></div></div>`}
+    : `${live || off ? "" : `<p class="stalenote">Values from ${heardAgo()}.</p>`}<div class="pmcard ${bare ? "bare" : ""}">${bare ? "" : `<div class="hero"><div class="pmbig pm ${modeCls(p)}">${modeRing(p)}<b>${battWords(p).word}</b></div></div>`}
       <div class="facts">${fact(bare ? "Runs on" : "Power", p.source ? SOURCE[p.source] || p.source : "Unknown", "")}
         ${p.bat_mv != null ? fact("Battery", volt2(p.bat_mv), "") : ""}
         ${bare ? "" : fact("Charger", CHARGE[p.charge] || "Unknown", p.faults ? "bad" : "", p.faults ? "fault" : p.charge_ma ? `${p.charge_ma} mA` : "")}
@@ -5034,6 +5037,7 @@ function renderBattery() {
   sayWay("pwsending", "power");
   const offBtn = document.querySelector("[data-act=poweroff]"), onBatt = live && p.source === "battery" && !p.turning_off;
   if (offBtn) offBtn.disabled = !onBatt;
+  setText($("s-off").querySelector("b"), crew() ? `Turn off ${tieName(inUse())}` : "Turn off the timer");
   $("offnote").textContent = p?.turning_off ? "Turning off: the timer goes dark in 10–15 s." : p?.source === "battery" ? "Plugging in power turns it on again." : "Only on battery: it stays on while power is plugged in.";
   if (!onBatt) $("offconfirm").hidden = true;
 }
@@ -5150,7 +5154,7 @@ function renderSaving() {
   if (!$("savrows")) return;
   const s = setNow("saving"), live = online();
   $("savwait").hidden = !!s; $("savrows").hidden = !s;
-  if (!s) { $("savwait").textContent = !direct() ? (st?.timer ? "The timer has not reported its power saving: its firmware may not have it." : flying() ? noChannelsYet() : "Waiting for the timer over the gate link…")
+  if (!s) { $("savwait").textContent = !direct() ? (st?.timer ? "The timer has not reported its power saving: its firmware may not have it." : flying() ? noChannelsYet() : "Waiting for the timer…")
     : hwErr ? `The timer does not answer: ${hwErr}.` : "Asking the timer…"; return; }
   for (const b of document.querySelectorAll("[data-sav]")) {
     b.setAttribute("aria-checked", !!s[b.dataset.sav]);
@@ -5381,7 +5385,7 @@ function drawSettings() {
   if (course === null) askCourse();
   if (gotoSec && isHidden(gotoSec)) lentExpert = true;
   if (!setPages().some(([p]) => p === setPage)) setPage = setPages()[0][0];
-  const c = prefs.callouts, via = direct() ? "on the timer" : "on the timer over the gate link";
+  const c = prefs.callouts;
   const nav = pages => pages.map(([id, t]) => `<button data-goto="${id}" aria-current="${id === setPage ? "page" : "false"}"><span class="ico" data-ico="${id}">${pageIcon(id)}</span><span class="nm"><b>${t}</b><small data-sum="${id}">${pageSum(id)}</small></span>${CHEV}</button>`).join("");
   const page = (id, html) => `<div class="spage" data-page="${id}" ${id === setPage ? "" : "hidden"}>${html}</div>`;
   const typed = $("npilot")?.value;   // a name half written, when the timer's settings arrive
@@ -5396,9 +5400,9 @@ function drawSettings() {
         <button class="btn">Add pilot</button></form></div>
       <div id="gogbox"></div>
     </section>`)}
-    ${page("channels", `<section class="sec" id="s-channels"><h2>Channels</h2><p>The frequency of each of the timer's eight channels. Practice turns them on by itself for whoever it hears. Saved ${via}.</p>
+    ${page("channels", `<section class="sec" id="s-channels"><h2>Channels</h2><p>The frequency of each of the timer's eight channels. Practice turns them on by itself for whoever it hears. Saved on the timer.</p>
       <div id="chbox"></div></section>`)}
-    ${page("detect", `<section class="sec" id="s-detect"><h2>Detection</h2><p>How the timer decides that a pilot passed the gate. Saved on the timer${direct() ? "" : ", over the gate link"}.</p>
+    ${page("detect", `<section class="sec" id="s-detect"><h2>Detection</h2><p>How the timer decides that a pilot passed the gate. Saved on the timer.</p>
       <div id="detbox"></div></section>`)}
     ${page("race", raceSection())}
     ${page("callouts", `<section class="sec" id="s-callouts"><h2>Callouts</h2><p>Spoken by this device. Keep the page open.</p>
@@ -5416,7 +5420,7 @@ function drawSettings() {
           ${srow("Outdoor mode", "Make speech clearer in noisy places.", sw(c.dsp, 'data-call="dsp"', "Outdoor mode"))}
         </div></div></details>
     </section>`)}
-    ${page("power", `<section class="sec" id="s-power"><h2>Power</h2><p>Saved ${via}.</p>
+    ${page("power", `<section class="sec" id="s-power"><h2>Power</h2><p>Saved on the timer.</p>
       <div class="card">${srow("Charging", "Off: the battery is left as it is on outside power.", sw(false, 'data-pwr="charge"', "Charging"))}
       ${srow("Charge current", "", `<div class="seg sm" id="maseg" role="group" aria-label="Charge current"><i></i>${CURRENTS.map(m => `<button data-ma="${m}">${m} mA</button>`).join("")}</div>`, "manote")}
       ${srow("Charge to", "", `<div class="seg sm" id="fullseg" role="group" aria-label="Charge to"><i></i>${FULLS.map(([v, t]) => `<button data-full="${v}">${t}</button>`).join("")}</div>`, "fullnote")}</div>
@@ -5541,7 +5545,7 @@ function renderDetect() {
         ${own ? `<div class="detown"><span>Weakest pass ${stepper(`data-dstep="sens" data-dseat="${i}"`, dB(detVal("sens", i)), "weakest pass")}</span>
           <button class="btn" data-calseat="${i}" ${noCal}>New fly-through</button></div>` : ""}`; }).join("")}</div>`;
   const rules = !D ? `<p class="note">Newer timer firmware can also find the passes by itself.</p>` : M === "manual" ? "" : `<p class="note">Trigger levels, also LiveTime's, are not used.${tuned ? " A channel moved to another frequency needs a new fly-through." : ""}</p>`;
-  const way = onWay.some(w => w.about === "detect") && !direct() ? `<p class="note">${esc(waitSay("detect") || "Sending to the timer over the gate link…")}</p>` : lostLine("detect") || lostLine("seat");
+  const way = onWay.some(w => w.about === "detect") && !direct() ? `<p class="note">${esc(waitSay("detect") || "Sending to the timer…")}</p>` : lostLine("detect") || lostLine("seat");
   morph(box, `${modes}${way}${calRow}${list}${rules}${fine}`);
 }
 // What a round or a countdown locks in Settings: the race fields, and an update of the timer.
@@ -5656,7 +5660,7 @@ function otherTimer() {
 // after 1.5 to 7 s, and one of four within 10 s 19 times in 20. While the dongle still reads what it needs of it, the time starts over.
 const JOIN_MS = 10000; let joinAt = -Infinity;
 const joining = () => performance.now() - joinAt < JOIN_MS && !!inUse();
-const AWAY = () => unread() ? "The timer cannot be read" : joining() ? "Connecting to the timer" : "The timer cannot be reached";
+const noLink = () => !reachable ? "Offline" : stale || !st || st.link?.up ? "Connecting" : linkQuality(st.link).word;   // the word for a timer that cannot be reached now, the same everywhere
 // As it is, not as a form: neither end unescapes it. True when it was taken; else the page has said why not.
 async function tieDo(what) {
   let good = true;
@@ -5695,14 +5699,15 @@ const tieRow = (pic, name, sub, right = "") => `<div class="tm">${pic}<span><b>$
 const tieAsk = (title, text, word) => `<div class="sure" role="alert"><p><b>${title}</b>${text}</p><div>${tieBtn("No", "unsure")}${tieBtn(word, "yes", "", {dark: true, off: !direct() && tieHeld()})}</div></div>`;
 const tieForm = (id, value, what) => `<form class="renam" id="tieform" data-id="${id}"><span class="inp"><input maxlength="24" value="${esc(value)}" aria-label="${what}" placeholder="${what}" autocomplete="off" spellcheck="false" enterkeyhint="done"></span><button class="btn">Save</button></form>`;
 // What is asked first. alone: the timer did not answer, and only this end can be told.
+const CABLE_PAGE = "the timer's page (192.168.4.1 by network cable)";   // eth.cpp gives this address on a cable straight to a computer
 const TIE_ASK = {
   forget: t => t.borrowed ? [`Give it back to ${esc(t.owner || "its owner")}?`, "To borrow it again you need its cable.", "Give back"] : ["Remove yourself as owner?", "Anyone can then make it theirs.", "Remove owner"],
   take: t => t.lent?.round && [`${esc(cap(lentTo(t)))} is in a round`, "Take the timer back anyway?", "Take back"],
   alone: t => t.borrowed ? ["The timer did not answer", "Forget it here anyway? The timer keeps this dongle until its owner takes it back or it is lent again.", "Forget"]
-    : ["The timer did not answer", "Forget it here anyway? Its owner must then be removed on the timer's own page, over its cable.", "Forget"],
+    : ["The timer did not answer", "Forget it here anyway? Its owner must then be removed on " + CABLE_PAGE + ".", "Forget"],
   giveup: () => ["Give it up?", "If the timer did add this dongle, remove the owner on the timer's own page before the next try.", "Give up"],
-  anew: t => ["Pair with it again?", `Its old key${t.name ? " and name" : ""} here ${t.name ? "are" : "is"} gone after that. If the timer still has its owner, it can then only be freed on its own page, over its cable.`, "Pair again"],
-  damaged: () => ["Forget what cannot be read?", "The timer keeps this dongle as its owner: remove it on the timer's own page, over its cable, then add it again.", "Forget"]};
+  anew: t => ["Pair with it again?", `Its old key${t.name ? " and name" : ""} here ${t.name ? "are" : "is"} gone after that. If the timer still has its owner, it can then only be freed on ${CABLE_PAGE}.`, "Pair again"],
+  damaged: () => ["Forget what cannot be read?", "The timer keeps this dongle as its owner: remove it on " + CABLE_PAGE + ", then add it again.", "Forget"]};
 const TIE_SEND = {forget: id => `do=forget&id=${id}`, alone: id => `do=forget&alone=1&id=${id}`, take: id => `do=take&id=${id}`, use: id => `do=use&id=${id}`, giveup: () => "do=cancel&alone=1", damaged: () => "do=forget&damaged=1"};
 async function tieGo(act, id) {
   const t = tieOf(id), q = TIE_ASK[act]?.(t);
@@ -5741,7 +5746,7 @@ async function ownDrop() {
 }
 const tieSaid = id => tieWhy && !tieSure && tieWhyAt === id ? `<p class="note bad" role="alert" style="margin:0;padding:0 18px 14px">${esc(tieWhy)}</p>` : "";
 let linkFacts = "";   // of the link, as renderLink() has it
-const keptLater = () => (keepRead("keepLater", true) || "").split(","), tieKeeper = t => t.kept === false && !keptLater().includes(t.id) ? `<div class="keeper"><p>To make it final, press <b>Keep this owner</b> on the timer's page, over its cable.</p>${tieBtn("Later", "later", t.id)}</div>` : "";
+const keptLater = () => (keepRead("keepLater", true) || "").split(","), tieKeeper = t => t.kept === false && !keptLater().includes(t.id) ? `<div class="keeper"><p>To make it final, press <b>Keep this owner</b> on ${CABLE_PAGE}.</p>${tieBtn("Later", "later", t.id)}</div>` : "";
 // Whose it is, and the way out of that.
 function tieWhose(t, off) {
   const forget = word => tieBtn(tieStep() === "forgetting" ? "Asking…" : word, "forget", t.id, {off, busy: tieStep() === "forgetting"});
@@ -5793,7 +5798,7 @@ function tieSearch() {
       : tieRow(tieMark(), esc(tieName(t)), "In your list already", q + (ties.pending ? "" : tieBtn("Pair again", "anew", f.id, {off}))) + tieAsked(f.id);
     if (f.state !== "locked") return tieRow(tieMark(), name, f.no ? esc(cap(f.no)) : f.state === "free" ? "Free" : "Ready to borrow", q + (ties.pending ? "" : tieBtn("Blink", "blink", f.id, {dark: true, off})));
     const open = tieHow === f.id;
-    return `<button type="button" class="tm" data-tie="how" data-id="${f.id}" aria-expanded="${open}">${tieMark(true)}<span><b>${name}</b></span><span class="r">${q}</span></button>${open ? `<p class="how">${t ? "Its owner may have taken it back. To borrow it again" : "To borrow it"}, plug a cable into the timer and press Pair with a dongle on its page.</p>` : ""}`;
+    return `<button type="button" class="tm" data-tie="how" data-id="${f.id}" aria-expanded="${open}">${tieMark(true)}<span><b>${name}</b></span><span class="r">${q}</span></button>${open ? `<p class="how">${t ? "Its owner may have taken it back. To borrow it again" : "To borrow it"}, press Pair with a dongle on ${CABLE_PAGE}.</p>` : ""}`;
   }).join("");
   return `<h2>Add timer${on ? SEEK : ""}</h2>${tiePending(off)}<div class="card">${rows || `<p class="empty" style="padding:16px 18px" role="status">${on ? "Searching…" : !ties.timers.length && tieOld() || "No timer found. Turn it on and bring it closer."}</p>`}</div>
 ${!on && ties.aside !== undefined && inUse() && !ties.pending && (ties.older || !tieFound().some(f => /free|borrow/.test(f.state) && !tieOf(f.id))) ? `<div class="card"><div class="sure" role="status"><p><b>${ties.older ? "There may be an older timer near" : "Is it an older timer?"}</b>Firmware from before pairing does not answer a search. ${esc(tieName(inUse()))} can wait while you update it.</p><div>${tieBtn("Find older timer", "aside", "", {off})}</div></div></div>` : ""}
@@ -6141,7 +6146,7 @@ function tvLetters() {
 }
 function drawTv() {
   if (tv === null) return;
-  const v = tvView(), [word, cls] = flying() ? ["Simulator is on", "warn"] : !reachable ? ["Offline", "bad"] : !online() ? joining() ? ["Connecting", ""] : ["Waiting for the timer", "warn"] : ["Live", "go"], one = v.rows.find(r => r.p.key === tvOne), race = v.race;
+  const v = tvView(), [word, cls] = flying() ? ["Simulator is on", "warn"] : !online() ? [noLink(), !reachable ? "bad" : joining() ? "" : "warn"] : ["Live", "go"], one = v.rows.find(r => r.p.key === tvOne), race = v.race;
   const box = $("tv"); box.style.setProperty("--k", tvNarrow ||= tvLetters()); box.classList.toggle("race", !!race); box.classList.toggle("long", (one ? [one] : v.rows).some(tvLong));
   if (box.dataset.is !== `${!!one}` || !box.firstChild) { box.dataset.is = `${!!one}`; box.innerHTML = `<div class="tvtop"></div><div class="tvtopv"></div><div class="tvtools"><button data-tv="light" aria-label="Light or dark">${icon('<circle cx="12" cy="12" r="8.5"/><path fill="currentColor" d="M12 3.5a8.5 8.5 0 0 1 0 17z"/>')}</button><button data-tv="leave" aria-label="Leave the TV view">${icon('<path d="M6 6l12 12M18 6 6 18"/>')}</button></div><p class="tvwarn" role="alert"></p>${one ? `<div class="tvone"></div>` : `<div class="tvcols"></div><div class="tvrows"></div>`}`; tvEls.clear(); }
   const q = s => box.querySelector(s);
@@ -6203,10 +6208,10 @@ async function askFollowed() {
 // Why a place on the course has no times now: [in a word, in a sentence, what to do], in HTML, or null.
 function placeWhy(i) {
   const t = course.timers[i], name = esc(placeName(t, i)); if (!i) return null;   // the timer in use, or the course says that it is not
-  if (!followed) return t.heard == null ? ["Not heard", `${name} is not heard`] : null;
+  if (!followed) return t.heard == null ? ["No link", `${name}: no link`] : null;
   const f = followed.timers.find(x => x.id === t.id); if (!f) return tieOf(t.id) ? null : ["Not added", `${name} is not added`, `Add it above, or take it out here.`];
   return f.why === "channel" ? ["Other channel", `${name} is on another channel`]   // what to do is said with the timers
-    : f.why === "room" ? ["No room", `No room for ${name}`, `${cap(server())} hears ${followed.max} timers at once. Turn off one that is not on the course.`] : !f.up ? joining() ? ["Connecting", `Connecting to ${name}`] : ["Not heard", `Waiting for ${name}`] : null;
+    : f.why === "room" ? ["No room", `No room for ${name}`, `${cap(server())} hears ${followed.max} timers at once. Turn off one that is not on the course.`] : !f.up ? joining() ? ["Connecting", `Connecting to ${name}`] : ["No link", `Waiting for ${name}`] : null;
 }
 // An answer from before a change, or between two, would put back what was just written over.
 async function readCourse() {
@@ -6433,7 +6438,7 @@ async function simOn(sure, told) {
   if (simAsk) return document.querySelector(simAsk === "phrase" ? "#simform input" : "[data-sim=sure]")?.focus();
   await simSend({on: 1, pilot: simPilot()}).catch(simFail);
 }
-const simWhy = said => `${cap(said.replace(/base station/g, "dongle"))}.`;
+const simWhy = said => `${cap(said)}.`;
 const simFail = e => { simSaid = simWhy(e.message); drawSim(); };
 const SIM = {
   turn: el => { if (flying()) return simWait || simSend({on: 0}).catch(simFail); const here = !!el.closest("#s-sim"); if (simAsk && here === simHere) return SIM.no(); simHere = here; simOn(); },
@@ -6712,7 +6717,7 @@ function updateSection() {
         <label class="upfile"><span>Timer, <b>update.c5u</b></span><input type="file" id="upfile" accept=".c5u,application/octet-stream"></label></details>
       <details class="deep"><summary>How it works</summary>
         <ol class="steps"><li>When both have an update, the timer goes first. The dongle restarts into its own once the new timer firmware has answered it.</li>
-          <li>The timer's firmware goes over a faster gate link. The page reloads when the dongle has restarted.</li>
+          <li>The timer's firmware goes over a faster link. The page reloads when the dongle has restarted.</li>
           <li>Each device keeps the new firmware only after it starts and answers; otherwise the old one comes back by itself.</li></ol></details></section>`;
 }
 // Where the timer update is: the phase, how far into it (0–1), and how far overall (0–1).
@@ -6767,12 +6772,12 @@ function upHero() {
   if (stBusy) {
     const sp = stProgress(), left = pair && !tmFirst ? sp.left + tmS : sp.left;
     const word = stBusy.what === "download" ? "Downloading" : stBusy.what === "upload" ? `Sending ${stBusy.pct || 0} %` : "Restarting";
-    const line = pair && !tmFirst ? "Step 1: updating the dongle, then the timer. Don't unplug either."
+    const line = pair && !tmFirst ? "The timer is next. Don't unplug either."
       : stBusy.what === "restart" ? "The page reloads by itself once the dongle is back." : "Keep the dongle plugged in.";
     return hero(pair ? `Dongle · ${tmFirst ? 2 : 1} of 2` : "Dongle", word, "", line, part(sp.all, tmFirst), `${upAbout(left)} left`);
   }
   // 2. Both: waiting for the timer to be there, after the base station's restart or before it began
-  const tmLabel = pair ? `Timer · ${tmFirst ? 1 : 2} of 2` : "Timer", tmLine = tmFirst ? "Step 1: updating the timer, then the dongle. Don't unplug either." : "Don't unplug the timer or the dongle.";
+  const tmLabel = pair ? `Timer · ${tmFirst ? 1 : 2} of 2` : "Timer", tmLine = tmFirst ? "The dongle is next. Don't unplug either." : "Don't unplug the timer or the dongle.";
   if (fwChain?.step === "wait") {
     return hero(tmLabel, "Waiting for timer", "",
       `${tmFirst ? "" : `Dongle updated to ${esc(fwChain.stationVersion)}. `}${chainLack()?.[0] || "Trying again in a moment."}`, part(0, !tmFirst),
@@ -6899,7 +6904,7 @@ function upFacts() {
   return `${stFact("Dongle", stDot, stVal, stSub)}
     ${stFact("Timer", tmDot, tmVal, tmSub)}
     ${avail}
-    ${fact("Gate link", `${barsIcon(q.q >= 3 ? 3 : q.q || 0)}${q.word}`, {good: "", check: "warn", wait: ""}[q.cls] ?? "bad", q.q >= 2 ? "close enough" : q.q ? "move closer first" : flying() ? "simulator is on" : q.cls === "bad" ? "no link" : "&nbsp;")}`;
+    ${fact("Link", `${barsIcon(q.q >= 3 ? 3 : q.q || 0)}${q.word}`, {good: "", check: "warn", wait: ""}[q.cls] ?? "bad", q.q >= 2 ? "close enough" : q.q ? "move closer first" : flying() ? "simulator is on" : "&nbsp;")}`;
 }
 // Unified release notes across base station and timer, grouped by version (newest first).
 const UP_NOTES_MAX = 5;
@@ -7116,7 +7121,7 @@ function tickChain() {
 function chainLack() {
   if (!st || !stn || !ota || otaFailed) return ["Waiting for it to answer.", "It does not answer now."];
   if (!ota.modem_ok) return ["Waiting for its radio modem.", "Its radio modem did not answer."];
-  if (!ota.link) return ["Waiting for the gate link to update the timer.", "The timer did not answer: turn it on and bring it closer."];
+  if (!ota.link) return ["Waiting for the link to update the timer.", "The timer did not answer: turn it on and bring it closer."];
   if (!ota.timer || ota.timer.on_trial) return ["Asking the timer what it runs.", "The timer did not say which firmware it keeps."];
   if (reading) return ["Reading the race from the timer.", "The race could not be read from the timer."];
   if (pub?.id !== fwChain.timerId) return ["Trying to reach GitHub.", pub ? "GitHub has another version now." : `${pubWhy}.`];
@@ -7573,7 +7578,7 @@ function checkRestart() {
     restarting = null; restartSay = {text: refused, cls: "bad"};
   } else if (performance.now() - restarting.at > RESTART_MS()) {   // a restart it did not confirm may still have happened: waited for until now
     restarting = null;
-    restartSay = {text: direct() ? "The timer has not come back. Check its power and its cable." : refused ? `${refused} Check the gate link and try again.`
+    restartSay = {text: direct() ? "The timer has not come back. Check its power and its cable." : refused ? `${refused} Check the link and try again.`
       : "The timer has not come back. If its start failed, LoRa stays off and it tries again after 10 minutes. With a network cable it can be reached before that.", cls: "bad"};
   } else return;
   renderRestart();
