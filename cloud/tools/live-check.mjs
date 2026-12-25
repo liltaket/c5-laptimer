@@ -1,8 +1,10 @@
 // Checks a running server from outside, with invented laps that are deleted afterwards. Leaves nothing behind but one of today's links and histories.
-//   node tools/live-check.mjs https://laps.example [--no-limits]
+//   node tools/live-check.mjs https://laps.example --code-file <where deploy.mjs wrote the code that opens a link> [--no-limits]
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
-const base = new URL(process.argv[2] ?? "").origin, limits = !process.argv.includes("--no-limits");
+const base = new URL(process.argv[2] ?? "").origin, limits = !process.argv.includes("--no-limits"), at = process.argv.indexOf("--code-file");
+const code = at < 0 ? "" : readFileSync(process.argv[at + 1], "utf8").trim().split("#").pop(); assert.ok(code, "Which code opens a link? --code-file <file>");   // never written out
 const post = async (path, body) => { const r = await fetch(base + path, {method: "POST", body: typeof body === "string" ? body : JSON.stringify(body), signal: AbortSignal.timeout(15000)}); return {status: r.status, body: await r.json(), headers: r.headers}; };
 const ok = what => console.log("ok  ", what);
 /** A friend: every message, and why it was closed. */
@@ -19,7 +21,9 @@ for (const [path, type] of [["/", "text/html"], ["/l", "text/html"], ["/r", "tex
 }
 assert.equal((await fetch(`${base}/nothing-here`)).status, 404); ok("the pages, with their headers");
 
-const opened = await post("/api/links", {v: 1}); assert.equal(opened.status, 201, JSON.stringify(opened.body));
+assert.match((await fetch(`${base}/`)).headers.get("x-robots-tag") ?? "", /noindex/); const front = (await (await fetch(`${base}/`)).text()).replace(/<(style|script|title|svg)[^]*?<\/\1>|<[^>]*>/g, "").trim(); assert.equal(front, "Lap timer"); ok("nothing on the front page but the name");
+for (const wrong of [undefined, "2345-6789-abcd-efgh"]) { const r = await post("/api/links", {v: 1, code: wrong}); assert.deepEqual([r.status, r.body], [403, {error: "code"}]); } ok("no link without the code");
+const opened = await post("/api/links", {v: 1, code}); assert.equal(opened.status, 201, opened.body.error === "too many links" ? "As many links are live as there may be: end one, or try again later" : opened.body.error === "code" ? "The server has another code than the one in the file. Delete the file and deploy again: it makes a new one" : JSON.stringify(opened.body));
 const {id, key, url} = opened.body; let there = true;
 try {
   assert.equal(url, `${base}/l#${id}`); assert.equal(opened.headers.get("access-control-allow-origin"), "*"); ok("a link");
