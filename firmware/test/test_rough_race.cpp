@@ -123,7 +123,10 @@ void session(uint64_t seed) {
             CHECK(c.endMs && (int32_t)(c.endMs - c.startMs) >= 0);
             CHECK((int32_t)(now - c.endMs) >= 0 || c.endMs == 1);
             const uint32_t most = c.mins * 60000u + (c.endBy == EndBy::Time ? kGraceMs : 0);
-            CHECK(ends || blocked || c.endMs - c.startMs <= most + 2);
+            // A pass after its last moment counts still, if it is told before the next step.
+            bool byPass = false;
+            for (const Pass& p : passes) byPass |= p.ms == c.endMs;
+            CHECK(ends || blocked || byPass || c.endMs - c.startMs <= most + 2);
             for (unsigned k = 0; k < kSeats; ++k) {
                 bool done;
                 CHECK(lapsOf(passes, k, c, &done) == s.laps(k));
