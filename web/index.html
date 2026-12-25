@@ -1210,8 +1210,12 @@ const $ = id => document.getElementById(id);
     img.onload = () => { const c = Object.assign(document.createElement("canvas"), {width: 180, height: 180}); c.getContext("2d").drawImage(img, 0, 0, 180, 180); link("apple-touch-icon", c.toDataURL("image/png")); };
     img.src = "data:image/svg+xml," + encodeURIComponent(mark(150, 0));
   } }
-const setIcon = d => `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
-const soundIcon = (on, here = true) => setIcon(`<path d="M11 5 6.5 9H3v6h3.5L11 19z"/>${!on ? `<path d="m15.5 9.5 5 5M20.5 9.5l-5 5"/>` : here ? `<path d="M15 9.2a4 4 0 0 1 0 5.6M17.8 6.5a8 8 0 0 1 0 11"/>` : ""}`);
+const cap = s => s && s[0].toUpperCase() + s.slice(1);
+const icon = (d, n = 20, line = 1.7, cls = "") => `<svg ${cls && `class="${cls}" `}width="${n}" height="${n}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${line}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+// Buttons side by side, one of them chosen (placeKnob). list: [value, text].
+const seg = (id, what, key, list, attrs = "") => `<div class="seg sm" id="${id}" role="group" aria-label="${what}"><i></i>${list.map(([v, t]) => `<button data-${key}="${v}"${attrs}>${t}</button>`).join("")}</div>`;
+const replay = (el, cls) => { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); };   // a style's animation, from its start
+const soundIcon = (on, here = true) => icon(`<path d="M11 5 6.5 9H3v6h3.5L11 19z"/>${!on ? `<path d="m15.5 9.5 5 5M20.5 9.5l-5 5"/>` : here ? `<path d="M15 9.2a4 4 0 0 1 0 5.6M17.8 6.5a8 8 0 0 1 0 11"/>` : ""}`);
 let soundBlocked = false;   // the browser plays nothing before a tap
 const TAB = Math.random().toString(36).slice(2);
 let speaker = null;         // the tab that speaks: {id, at: when it took over}, as far as this tab knows
@@ -1253,7 +1257,7 @@ const motion = (el, frames, ms = 220) => calm.matches || !el?.animate ? null : e
 // Where there is nothing to show because no channel is on: a way straight to the channels.
 // Before the timer's channels arrive: say only what is known.
 const READING = "Reading the race from the timer…";
-const noChannelsYet = () => flying() ? "Shown when the simulator is off." : !reachable ? `${server()[0].toUpperCase()}${server().slice(1)} does not answer.` : unread() ? "The timer cannot be read." : reading ? READING : !st ? "Connecting…"
+const noChannelsYet = () => flying() ? "Shown when the simulator is off." : !reachable ? `${cap(server())} does not answer.` : unread() ? "The timer cannot be read." : reading ? READING : !st ? "Connecting…"
   : safeMode() ? `The timer is in safe mode, so nothing is timed. <a href="#settings" data-sec="restart">Restart it</a>.` : "Waiting for the timer's channels.";
 const noChannels = () => `No channels are on. <a href="#settings" data-sec="channels">Turn some on</a>.`;
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -2107,7 +2111,7 @@ async function syncGog() {   // on every answer; sends only what differs
 // A binding phrase opens the pilot's radio as well: hidden while it is typed, and it never leaves the page. What goes to
 // the dongle is the UID that ExpressLRS makes of it: the first six bytes of its MD5.
 let phraseSeen = false;
-const phraseBox = (cls, what, icon = "") => `<span class="${cls} secret ${phraseSeen ? "" : "hid"}">${icon}<input required maxlength="64" aria-label="${what}" placeholder="${what}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done"><button type="button" data-eye aria-label="Show it" aria-pressed="${phraseSeen}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/><path class="cross" d="M4 20 20 4"/></svg></button></span>`;
+const phraseBox = (cls, what, lead = "") => `<span class="${cls} secret ${phraseSeen ? "" : "hid"}">${lead}<input required maxlength="64" aria-label="${what}" placeholder="${what}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done"><button type="button" data-eye aria-label="Show it" aria-pressed="${phraseSeen}">${icon(`<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/><path class="cross" d="M4 20 20 4"/>`, 20, 1.6)}</button></span>`;
 const UID_TYPED = /^\d+([\s,.]+\d+){5}$/;
 function uidOf(text) {   // "1,2,3,4,5,6"; six numbers are a UID already
   text = text.trim(); if (!text) return "";
@@ -3173,7 +3177,6 @@ const RANK_SAY = {laps: "Placed by each pilot's best round: most laps, then the 
   best: "Placed by the fastest lap of the finished rounds.",
   best3c: "Placed by the fastest three laps in a row in one round.",
   best3: "Placed by the three fastest laps of all finished rounds."};
-const cap = s => s && s[0].toUpperCase() + s.slice(1);
 const roundName = r => r?.final ? "Final" : r?.n ? `Round ${r.n}` : "Race";
 const heatSay = rd => { const l = lineupOf(rd)?.l; return l ? `heat ${l}, ` : ""; };
 const roundSay = r => { const l = lineupOf(r)?.l; return `${roundName(r)}${l ? `, heat ${l}` : ""}`; };
@@ -3189,7 +3192,7 @@ function roundTabs(S) {
 function renderSessionHead() { keepFocus(drawSessionHead); }
 function drawSessionHead() {
   const S = session(), clearing = raceSent?.act === "session";
-  $("sesshead").innerHTML = `<div class="sess-acts"><div class="seg sm" id="rankseg2" role="group" aria-label="Rank the session by"><i></i>${RANKS.map(([k, t]) => `<button data-srank="${k}" ${busyState(S.state) ? "disabled" : ""}>${t}</button>`).join("")}</div></div>`;
+  $("sesshead").innerHTML = `<div class="sess-acts">${seg("rankseg2", "Rank the session by", "srank", RANKS, busyState(S.state) ? " disabled" : "")}</div>`;
   placeKnob("rankseg2", `[data-srank="${fmtNow().rank}"]`);
   $("sessfoot").innerHTML = `<div class="sess-acts"><button class="btn" data-act="csv" ${S.rounds.some(r => r.end_ms != null) ? "" : "disabled"}>Export CSV</button>${clearing
     ? `<button class="btn busy" disabled>Starting new session…</button>`
@@ -3248,11 +3251,11 @@ function renderPanel() {
   const limitField = mins => `<div class="field"><span>Time limit</span>${stepper("data-lstep", `${mins} min`, "time")}</div>`;
   const auto = f.auto ? `, auto ${(AUTOS.find(([s]) => s === f.auto) || [0, `${f.auto} s`])[1]}` : "";
   bar(left, `${pop("format", `${cap(fmtSay(f))}${auto}`, `
-      <div class="field"><span>Ends after</span><div class="seg sm" id="fmtseg" role="group" aria-label="A round ends after"><i></i><button data-fmt="laps">Laps</button><button data-fmt="mins">Time</button></div></div>
+      <div class="field"><span>Ends after</span>${seg("fmtseg", "A round ends after", "fmt", [["laps", "Laps"], ["mins", "Time"]])}</div>
       <div class="field"><span>${f.end_by === "laps" ? "Laps" : "Minutes"}</span>${stepper("data-rstep", f.end_by === "laps" ? f.laps : f.mins, f.end_by === "laps" ? "laps" : "minutes")}</div>
       ${f.end_by === "laps" ? limitField(f.mins) : ""}
       <div class="field"><span>Holeshot<small>The first pass starts the clock</small></span>${sw(f.holeshot, 'data-act="holeshot"', "Holeshot: the first pass starts the pilot's clock")}</div>
-      <div class="field"><span>Auto-start</span><div class="seg sm" id="autoseg" role="group" aria-label="Start the next round by itself after"><i></i>${AUTOS.map(([s, t]) => `<button data-auto="${s}">${t}</button>`).join("")}</div></div>`)}
+      <div class="field"><span>Auto-start</span>${seg("autoseg", "Start the next round by itself after", "auto", AUTOS)}</div>`)}
     ${qualified ? pop("final", "Final", `<div class="field"><span>First to</span>${stepper("data-fstep", `${finalLaps} lap${finalLaps > 1 ? "s" : ""}`, "laps in the final")}</div>${limitField(f.end_by === "laps" ? f.mins : limitMins())}${heatsOn() && racePop === "final" ? `
       <p class="fin-k">The best ${Object.keys(finalWho()).length} of the session</p><ul class="fin">${whoList(finalWho()).map(p => `<li>${chip(p.seat, p.mhz)}<span>${esc(p.name)}</span>${p.moved ? `<small>new channel</small>` : ""}</li>`).join("")}</ul>` : ""}${lostRounds(S) ? `<p class="fin-k">${lostSayRounds(S)}</p>` : ""}
       <button class="cta go" data-act="final" ${canStart ? "" : "disabled"}>Start the final</button>`) : ""}
@@ -3367,7 +3370,7 @@ function fillBoard(v, rd, sess, box) {
         : `<span class="ldots" role="img" aria-label="${r.n} of ${rd.laps} laps">${Array.from({length: rd.laps}, (_, i) => `<i class="${i < r.n ? "on" : ""}"></i>`).join("")}</span>`;
     }
     const was = rowLaps.get(r.p.key); rowLaps.set(r.p.key, r.n);
-    if (was != null && r.n > was) { el.classList.remove("hit"); void el.offsetWidth; el.classList.add("hit"); }   // a lap: the row lights in its colour
+    if (was != null && r.n > was) replay(el, "hit");   // a lap: the row lights in its colour
     set("cur", r.done ? "Done" : live && r.in ? sec1(Math.max(0, timerNow() - r.at)) : "–");
     set("last", sec(r.last)); set("best", sec(r.best)); set("avg", sec(r.avg));
     el.querySelector("[data-k=best]").classList.toggle("fast", !!r.isFast);
@@ -3443,7 +3446,7 @@ function drawPractice() {
       </div>
     </div>
     <div class="rankrow"><div><h1>Leaderboard</h1><p id="p-off" role="status"></p></div>
-      <div class="rk"><div class="seg sm" id="rankseg" role="group" aria-label="Rank by"><i></i><button data-rank="best">Best lap</button><button data-rank="best3">3 in a row</button><button data-rank="laps">Laps</button></div>${tvButton()}</div></div>
+      <div class="rk">${seg("rankseg", "Rank by", "rank", [["best", "Best lap"], ["best3", "3 in a row"], ["laps", "Laps"]])}${tvButton()}</div></div>
     ${wide ? "" : `<div class="spot" id="spot"><span class="k" data-f="k"></span><span class="tag" data-f="tag"></span>
       <span class="nm"><small class="chip t" data-f="ch"></small><b data-f="nm"></b></span><b class="spot-tm t" data-f="tm"></b><span class="spot-prev" data-f="prev"></span></div>`}
     <div id="pbody"></div><div class="p-wait" id="p-wait"></div><div id="splits"></div><div id="past"></div></div><div id="psheet"></div>`;
@@ -3530,7 +3533,7 @@ function fillPilot(el, r, hit) {
       if (back) { el.style.transition = "none"; el.style.transform = tf; el.offsetWidth; el.style.transition = ""; } else el.style.transform = tf;
     });
   }
-  if (hit) { el.classList.remove("hit"); void el.offsetWidth; el.classList.add("hit"); }
+  if (hit) replay(el, "hit");
 }
 // The latest pass, on a phone: the same lines always, so the board under it stays put.
 function fillSpot(v) {
@@ -3548,7 +3551,7 @@ function fillSpot(v) {
     : r.fastLast ? ["Fastest lap", "fast"] : r.pb ? ["Personal best", "pb"] : [`+${((h.lap - r.best) / 1000).toFixed(2)} to best`, ""];
   f("tag").textContent = tag; f("tag").className = `tag t ${cls}`;
   f("prev").innerHTML = recent.slice(1).map(x => `<span>${chip(x.seat, slotsNow()[x.seat].mhz)}${x.r.p.id ? esc(x.r.p.name) : ""}<b class="t">${x.lap ? sec(x.lap) : "start"}</b></span>`).join("");
-  if (hit) { box.classList.remove("hit"); void box.offsetWidth; box.classList.add("hit"); }
+  if (hit) replay(box, "hit");
 }
 const andList = a => a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", ")} and ${a.at(-1)}`;
 // What the timer's channels lack for Practice, and what does something about it.
@@ -3727,7 +3730,7 @@ function tiePower(t) {
   const f = !t.lent && nowOf(t.id); return f?.up ? {battery: f.battery, bat_pct: f.bat_pct, source: f.source, low: f.low, turning_off: f.turning_off, charge: f.charge, resting: f.resting, up: true} : {battery: null, source: null, up: false};
 }
 const tieRole = t => t.lent ? `Lent to ${lentTo(t)}` : t.use ? "Counts laps" : onTrack(t.id) ? "Split times" : "Not used yet";
-const DOWN = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>`;
+const DOWN = icon(`<path d="m6 9 6 6 6-6"/>`, 12, 2.6);
 // Its line: what it runs on, its name, what it does, and its link. set: in Settings, where a press opens it; on: it is open.
 function tieLine(t, set, on) {
   const l = tieLink(t), p = tiePower(t), was = t.use && !online() && !timerOff();
@@ -3743,7 +3746,6 @@ function crewButton(q) {
     q.cls === "check" ? "warn" : q.cls === "bad" ? "bad" : "", L.map(l => `${tieName(l.t)}: ${l.word}`).join(", "));
 }
 const barsIcon = q => `<span class="bars q${q}" aria-hidden="true"><i></i><i></i><i></i></span>`;
-const icon = (d, n = 20) => `<svg width="${n}" height="${n}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const SYS = {
   power: `<path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/>`,
   lt: `<circle cx="12" cy="12" r="2.2" fill="currentColor"/><path class="ring" d="M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4"/><path class="ring b" d="M4.9 19.1a10 10 0 0 1 0-14.2M19.1 4.9a10 10 0 0 1 0 14.2"/>`,
@@ -3855,7 +3857,7 @@ function renderLink() {
   if (reachable && !st && flying()) statusButton(simIcon(), "Simulator", "");   // a page opened meanwhile: it is answered, and its row says the rest
   else if ((!reachable || !st) && !simWait) {
     statusButton(`<b class="${reachable ? "wait" : "down"}"></b>`, reachable ? "Connecting" : "Offline", reachable ? "" : "bad");
-    pop += `<section><h4>${server()[0].toUpperCase()}${server().slice(1)}<span class="pill ${reachable ? "wait" : "bad"}">${reachable ? "Connecting" : "Offline"}</span></h4>
+    pop += `<section><h4>${cap(server())}<span class="pill ${reachable ? "wait" : "bad"}">${reachable ? "Connecting" : "Offline"}</span></h4>
       ${!reachable ? "" : `<p class="tip">Waiting for its first answer.</p>`}</section>`;
   } else if (direct()) {
     statusButton(`<b></b>`, "Online", "");
@@ -3939,7 +3941,7 @@ const toSettings = (sec, text) => `<a href="#settings" data-sec="${sec}">${text}
 // What is wrong is the title; the text is what to do now, in a few words, or left out. Why it happened belongs in Settings.
 function alerts() {
   const out = [], add = (id, lvl, title, text, o = {}) => out.push({id, lvl, title, text, float: lvl === "bad", ...o});
-  const pw = power(), name = server()[0].toUpperCase() + server().slice(1);
+  const pw = power(), name = cap(server());
   if (keepBad) add("keep", "warn", keepBad === "full" ? "This browser's storage is full" : "This browser saves nothing", `${keepBad === "full" ? "Free some space" : "Allow site data"}, or new results are lost.`, {float: true, now: true});
   if (!reachable && (restarting || simWait) || reachable && flying()) return out;   // away on purpose
   if (cutAt && cutAt === boot()) add("cut", "warn", "The first laps are no longer counted", "There are too many of them. Start a new session.", {float: true});
@@ -4102,7 +4104,7 @@ function tickSignal() {
     tally.all++; if (v.cls === "good") tally.good++; if (v.cls === "bad" || (v.cls === "check" && tally.worst !== "bad")) tally.worst = v.cls;
     k("pill").className = `vw ${v.cls}`; k("pill").textContent = sigEdit[i] != null && sigDrag?.i !== i ? "Sending…" : v.word; el.dataset.v = v.cls;
     const last = passes.findLast(x => x.boot === boot() && x.seat === i)?.ms ?? null;   // a pass: the card lights in its colour
-    if (sigSeen.has(i) && last !== sigSeen.get(i)) { el.classList.remove("hit"); void el.offsetWidth; el.classList.add("hit"); }
+    if (sigSeen.has(i) && last !== sigSeen.get(i)) replay(el, "hit");
     sigSeen.set(i, last);
     setText(k("say"), v.say); setText(el.querySelector(".step span"), lvl);
     k("hand").hidden = auto; setText(k("peak"), pk != null ? overDb(pk, room) : "–");
@@ -5341,19 +5343,19 @@ function pageIcon(id) {
   const p = power(), L = st?.link;
   switch (id) {
     case "pilots": return st?.slots ? seatDots(upNow(), inAir()) : seatDots({});
-    case "detect": return setIcon(`<path d="M3 18h4c3 0 3-12 5-12s2 12 5 12h4"/><path d="M3 11h4M17 11h4"/>`);
-    case "race": return setIcon(`<path d="M5 21V4M5 4c4-2 7 2 14 0v9c-7 2-10-2-14 0"/>`);
+    case "detect": return icon(`<path d="M3 18h4c3 0 3-12 5-12s2 12 5 12h4"/><path d="M3 11h4M17 11h4"/>`);
+    case "race": return icon(`<path d="M5 21V4M5 4c4-2 7 2 14 0v9c-7 2-10-2-14 0"/>`);
     case "callouts": return soundIcon(prefs.callouts.on);
-    case "channels": return setIcon(`<path d="M12 21v-9M8.500 8.500a5 5 0 0 1 7 0M5.500 5.500a9.200 9.200 0 0 1 13 0"/>`);
-    case "power": return setIcon(`<path d="M13 3 5.500 13.500H12L11 21l7.500-10.500H12z"/>`);
-    case "link": case "timer": return noBatt(p) && direct() ? setIcon(SYS.power) : p && !noBatt(p) ? `<span class="pm pmset ${modeCls(p)} ${online() || timerOff() ? "" : "si stale"}">${modeRing(p)}</span>` : barsIcon(L?.up ? Math.min(linkQuality(L).to, linkQuality(L).from) : 0);
+    case "channels": return icon(`<path d="M12 21v-9M8.500 8.500a5 5 0 0 1 7 0M5.500 5.500a9.200 9.200 0 0 1 13 0"/>`);
+    case "power": return icon(`<path d="M13 3 5.500 13.500H12L11 21l7.500-10.500H12z"/>`);
+    case "link": case "timer": return noBatt(p) && direct() ? icon(SYS.power) : p && !noBatt(p) ? `<span class="pm pmset ${modeCls(p)} ${online() || timerOff() ? "" : "si stale"}">${modeRing(p)}</span>` : barsIcon(L?.up ? Math.min(linkQuality(L).to, linkQuality(L).from) : 0);
     case "sim": return simIcon();
-    case "dongle": return setIcon(`<rect x="8" y="9" width="8" height="12" rx="2"/><path d="M10 9V4h4v5"/>`);
-    case "update": return setIcon(`<path d="M12 3.5v11M7.5 10.5l4.5 4.5 4.5-4.5M4.5 20h15"/>`);
-    default: return setIcon(`<rect x="6.5" y="6.5" width="11" height="11" rx="2"/><path d="M10 6.5V3M14 6.5V3M10 21v-3.5M14 21v-3.5M6.5 10H3M6.5 14H3M21 10h-3.5M21 14h-3.5"/>`);
+    case "dongle": return icon(`<rect x="8" y="9" width="8" height="12" rx="2"/><path d="M10 9V4h4v5"/>`);
+    case "update": return icon(`<path d="M12 3.5v11M7.5 10.5l4.5 4.5 4.5-4.5M4.5 20h15"/>`);
+    default: return icon(`<rect x="6.5" y="6.5" width="11" height="11" rx="2"/><path d="M10 6.5V3M14 6.5V3M10 21v-3.5M14 21v-3.5M6.5 10H3M6.5 14H3M21 10h-3.5M21 14h-3.5"/>`);
   }
 }
-const CHEV = `<svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>`;
+const CHEV = icon(`<path d="m9 6 6 6-6 6"/>`, 16, 2, "chev");
 // What a page is set to now, in a few words under its name in the list.
 function pageSum(id) {
   const on = (st?.slots || []).filter(x => x.on), D = st?.detect, c = prefs.callouts, p = power(), f = fmtNow();
@@ -5415,7 +5417,7 @@ function drawSettings() {
     <nav class="snav" aria-label="Settings"><h1>Settings</h1><div class="snavl">${nav(dayPages())}</div>
       <div class="xprow"><span><b>Expert</b><small>Every setting</small></span>${sw(expert(), 'data-act="expert"', "Expert: every setting")}</div>
       <div class="snavl xp">${nav(expertPages())}</div><div class="xsay" id="xsay">${hiddenSays()}</div></nav>
-    <div class="scontent"><button class="sback" data-act="setback"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>Settings</button>
+    <div class="scontent"><button class="sback" data-act="setback">${icon(`<path d="m15 6-6 6 6 6"/>`, 18, 2)}Settings</button>
     ${page("pilots", `<section class="sec" id="s-pilots"><h2>Pilots</h2><p>Everyone who flies here. Practice asks who it is when a drone is heard, and a race picks from the same list.</p>
       <div class="card" id="pcard"><div id="profiles"></div>
       <form class="who-add" id="newPilot"><span class="inp"><input id="npilot" required maxlength="20" placeholder="Name" aria-label="New pilot name" autocomplete="off"></span>
@@ -5444,8 +5446,8 @@ function drawSettings() {
     </section>`)}
     ${page("power", `<section class="sec" id="s-power"><h2>Power</h2><p>Saved on the timer.</p>
       <div class="card">${srow("Charging", "Off: the battery is left as it is on outside power.", sw(false, 'data-pwr="charge"', "Charging"))}
-      ${srow("Charge current", "", `<div class="seg sm" id="maseg" role="group" aria-label="Charge current"><i></i>${CURRENTS.map(m => `<button data-ma="${m}">${m} mA</button>`).join("")}</div>`, "manote")}
-      ${srow("Charge to", "", `<div class="seg sm" id="fullseg" role="group" aria-label="Charge to"><i></i>${FULLS.map(([v, t]) => `<button data-full="${v}">${t}</button>`).join("")}</div>`, "fullnote")}</div>
+      ${srow("Charge current", "", seg("maseg", "Charge current", "ma", CURRENTS.map(m => [m, `${m} mA`])), "manote")}
+      ${srow("Charge to", "", seg("fullseg", "Charge to", "full", FULLS), "fullnote")}</div>
       <p class="note hold" id="pwsending" role="status"></p></section>
     ${savingSection()}
     ${direct() ? "" : restartSection()}`)}
@@ -5471,8 +5473,8 @@ function savingSection() {
       <p class="empty" id="savwait">Asking the timer…</p>
       <div id="savrows" hidden><div class="card">
       ${srow("Rest when idle", null, sw(false, 'data-sav="rest"', "Rest when idle"))}
-      ${srow("Rest after", "", `<div class="seg sm" id="restseg" role="group" aria-label="Rest after"><i></i>${REST_MINS.map(m => `<button data-restmin="${m}">${m} min</button>`).join("")}</div>`, "restnote")}
-      <div id="savrare" hidden>${srow("Checks while resting", "", `<div class="seg sm" id="lookseg" role="group" aria-label="Checks per second while resting"><i></i>${LOOKS.map(n => `<button data-looks="${n}">${n}/s</button>`).join("")}</div>`, "looksnote")}
+      ${srow("Rest after", "", seg("restseg", "Rest after", "restmin", REST_MINS.map(m => [m, `${m} min`])), "restnote")}
+      <div id="savrare" hidden>${srow("Checks while resting", "", seg("lookseg", "Checks per second while resting", "looks", LOOKS.map(n => [n, `${n}/s`])), "looksnote")}
       ${srow("GPS sleeps on battery", "It wakes every 15 minutes to set the time, and not at all while the timer rests.", sw(false, 'data-sav="gps_sleep"', "GPS sleeps on battery"))}
       ${srow("Network port off on battery", "Powers the Ethernet port down while no cable is in.", sw(false, 'data-sav="eth_off"', "Network port off on battery"))}</div></div>
       <p class="note hold" id="savsending" role="status"></p></div></section>`;
@@ -5714,7 +5716,7 @@ const CASE = "M-45 -47H45A7 7 0 0 1 52 -40V40A7 7 0 0 1 45 47H-12.93A17 17 0 0 1
 const LID = "M-34 -36H34A7 7 0 0 1 41 -29V29A7 7 0 0 1 34 36H-8A10 10 0 0 1 -15 33L-38 10A10 10 0 0 1 -41 3V-29A7 7 0 0 1 -34 -36Z";
 const tieMark = lock => `<svg width="32" height="32" viewBox="-54 -54 108 108" fill="currentColor" aria-hidden="true"><g transform="rotate(-90)"><path fill-rule="evenodd" d="${CASE}${LID}"/><path opacity=".16" d="${LID}"/></g>${lock ? `<g transform="translate(-4 -5) scale(2.1)"><path d="M-4 0V-4.4a4 4 0 0 1 8 0V0" fill="none" stroke="currentColor" stroke-width="2.6"/><rect x="-7" y="-1.4" width="14" height="11" rx="2.4"/></g>` : ""}</svg>`;
 const SHUT = `<svg class="lock" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path class="sh" d="M8 11.5V7.5a4 4 0 0 1 8 0v4"/><rect x="5" y="10.5" width="14" height="10" rx="2.6" fill="currentColor" stroke="none"/></svg>`;
-const PEN = setIcon(`<path d="M4 20h4L19 9l-4-4L4 16z"/>`), SWAP = setIcon(`<path d="M4 8.5h14M14 4.500l4 4-4 4M20 15.500H6M10 11.500l-4 4 4 4"/>`);
+const PEN = icon(`<path d="M4 20h4L19 9l-4-4L4 16z"/>`), SWAP = icon(`<path d="M4 8.5h14M14 4.500l4 4-4 4M20 15.500H6M10 11.500l-4 4 4 4"/>`);
 const SEEK = `<span class="seek" aria-hidden="true"><i></i><i></i><i></i></span>`;
 const tieBtn = (text, act, id = "", o = {}) => `<button type="button" class="btn ${o.dark ? "dark" : ""} ${o.busy ? "busy" : ""}" data-tie="${act}" data-id="${id}" ${o.off || o.busy ? "disabled" : ""}>${text}</button>`;
 const tieRow = (pic, name, sub, right = "") => `<div class="tm">${pic}<span><b>${name}</b>${sub ? `<small>${sub}</small>` : ""}</span><span class="r">${right}</span></div>`;
@@ -5781,7 +5783,7 @@ function tieHero(t) {   // the only timer, or the one that anybody can use
   const head = `<div class="hero"><div class="pb-top"><span class="pown">${tieMark()}<span>${t ? esc(tieName(t)) : "Timer"}</span>${t ? tiePen(t) : ""}</span>${t?.lent ? "" : `<b class="${q.cls}">${barsIcon(L?.up ? Math.min(q.to, q.from) : 0)}${q.word}</b>`}</div></div>${t ? tieNamed(t) : ""}`;
   const why = tieSaid(t?.id);
   if (t?.lent) return `<div class="card">${head}${tieRow(SWAP, esc(cap(lentTo(t))), t.lent.round ? "Has borrowed it, and is in a round" : "Has borrowed it", tieStep() === "taking" ? `<small>Asking the timer${SEEK}</small>${tieBtn("Cancel", "stop")}` : tieBtn("Take back", "take", t.id, {off}))}${why}${tieAsked(t.id)}</div>`;
-  const whose = !t ? tieRow(setIcon(`<path d="M8 11V7.500a4 4 0 0 1 7.700-1.500"/><rect x="5" y="10.500" width="14" height="10" rx="2.600"/>`), "No owner", "Anybody's dongle can use it", ties.pending ? "" : tieBtn("Make it yours", "first", "", {dark: true, off}))
+  const whose = !t ? tieRow(icon(`<path d="M8 11V7.500a4 4 0 0 1 7.700-1.500"/><rect x="5" y="10.500" width="14" height="10" rx="2.600"/>`), "No owner", "Anybody's dongle can use it", ties.pending ? "" : tieBtn("Make it yours", "first", "", {dark: true, off}))
     : tieWhose(t, off) + tieKeeper(t);
   return `<div class="card">${head}${tieFacts()}${t && tieSure?.act !== "extra" && tieAsked(t.id) || whose}${why}</div>`;
 }
@@ -5902,8 +5904,8 @@ let looks = null, looksAsked = null;   // looksAsked: false when it did not come
 const askLooks = () => looksAsked ||= import("/timer/e48baaa3/timer.js").then(m => m.picture({calm: () => calm.matches, mark: "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 800 800">${document.querySelector(".brand .gig").innerHTML}</svg>`)}))
   .then(p => { looks = p; }).catch(e => { console.warn(e); looksAsked = false; });
 const timerPic = () => $("pair").looks?.html || DRAWN;
-const SOUND = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6.500 9H3v6h3.500L11 19z"/><path class="w" d="M15 9.200a4 4 0 0 1 0 5.600M17.800 6.500a8 8 0 0 1 0 11"/></svg><u></u>`;
-const RADIO = setIcon(`<path d="M17.500 7 20 2.500M6.500 7h11a4 4 0 0 1 4 3.700l.6 6.200a2.600 2.600 0 0 1-4.800 1.600L15.800 16H8.200l-1.500 2.500a2.600 2.600 0 0 1-4.800-1.600l.6-6.200A4 4 0 0 1 6.500 7z"/><path d="M8 13V10.500M16 13l1.500-2"/>`);
+const SOUND = `${icon(`<path d="M11 5 6.500 9H3v6h3.500L11 19z"/><path class="w" d="M15 9.200a4 4 0 0 1 0 5.600M17.800 6.500a8 8 0 0 1 0 11"/>`, 24)}<u></u>`;
+const RADIO = icon(`<path d="M17.500 7 20 2.500M6.500 7h11a4 4 0 0 1 4 3.700l.6 6.200a2.600 2.600 0 0 1-4.800 1.600L15.800 16H8.200l-1.500 2.500a2.600 2.600 0 0 1-4.800-1.600l.6-6.200A4 4 0 0 1 6.500 7z"/><path d="M8 13V10.500M16 13l1.500-2"/>`);
 const stage = () => document.querySelector("#pair .stage");
 // id: the timer, or none: the nearest one is looked for. from: whose it is, when it is to be borrowed.
 async function openPair(id, from) {
@@ -6193,7 +6195,7 @@ function drawTv() {
 // A new lap: the row lights up in the pilot's colour.
 function tvHit(el, r) {
   const was = tvSeen.get(r.p.key); tvSeen.set(r.p.key, r.n); if (was === undefined || r.n <= was) return;
-  el.classList.remove("tvhit"); void el.offsetWidth; el.classList.add("tvhit");
+  replay(el, "tvhit");
 }
 function drawTvOne(box, r, race) {
   let n = 0; const laps = race ? r.laps : r.at.slice(1).map(x => x.lap || 0), fact = (k, x, c = "") => `<div><small>${k}</small><b class="${c}">${x}</b></div>`;
@@ -6344,7 +6346,7 @@ function drawTvTop(el) {
   morph(el, `<div><h2>${esc(nameOf(id) || label(l.mhz))}</h2><p>Top speed, ${esc(stretchName(i))}</p></div><b class="t">${speedBig(top)}</b>`);
 }
 // The course itself, under the timers in Settings, for whoever has more than one.
-const UPARR = setIcon(`<path d="M12 19V5M6 11l6-6 6 6"/>`);
+const UPARR = icon(`<path d="M12 19V5M6 11l6-6 6 6"/>`);
 function drawCourse() {
   const el = $("s-course"); if (!el) return;
   const T = course?.timers || [], off = inRound() || updating() || flying() ? "disabled" : "", use = inUse(), auto = st?.detect?.mode === "auto";
@@ -6415,7 +6417,7 @@ const simOld = () => !!sim?.receiver?.firmware && !sim.receiver.can_follow;
 // What is wrong, as an icon in the handset's place: it is off, lost, has another phrase or another rate, or it is the dongle.
 const SIM_MARK = {link: `<path d="M9 17H7A5 5 0 0 1 6 7.100M15 7h2a5 5 0 0 1 3.500 8.500M9 12h3M3.500 3.500l17 17"/>`, key: `<circle cx="8" cy="15.500" r="4.700"/><path d="M11.500 12 20 3.500M16 7.500l3.500 3.500"/>`,
   rate: `<path d="M4.500 19a9.500 9.500 0 1 1 15 0M12 14l4.500-5"/>`, plug: `<path d="M8.500 3v5M15.500 3v5M5.500 8h13v3.500a6.500 6.500 0 0 1-13 0zM12 18v4"/>`};
-const simIcon = (st = "", mark = "") => `<span class="simi ${st}">${mark ? `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.900" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SIM_MARK[mark]}</svg>`
+const simIcon = (st = "", mark = "") => `<span class="simi ${st}">${mark ? icon(SIM_MARK[mark], 22, 1.9)
   : `<svg width="22" height="15.200" viewBox="0 0 26 18" fill="none" stroke="currentColor" stroke-width="1.700" stroke-linejoin="round" aria-hidden="true"><path class="hs" d="M6.200 2H19.800C22.800 2 24.300 4.400 24.800 8C25.300 11.800 24.900 15.900 22.700 16C20.700 16 20.300 12.200 17 12.200H9C5.700 12.200 5.300 16 3.300 16C1.100 15.900.7 11.800 1.200 8C1.700 4.400 3.200 2 6.200 2Z"/><circle cx="8.200" cy="7.200" r="1.700" fill="currentColor" stroke="none"/><circle cx="17.800" cy="7.200" r="1.700" fill="currentColor" stroke="none"/></svg>`}</span>`;
 const simNow = () => { const [, , st, , mark] = simSays(); return simIcon(st, mark); };
 // The sticks: throttle, yaw, pitch and roll.
@@ -7263,7 +7265,7 @@ async function upStart() {
   upBusy = {what: "start"}; upMsg = null; renderUpdate();
   try { await api("/api/ota", `action=start${ota.timer_id ? `&timer=${ota.timer_id}` : ""}`); } catch (e) {
     upBusy = null;
-    const why = `${e.message.replace(/^./, c => c.toUpperCase())}.`;
+    const why = `${cap(e.message)}.`;
     if (fwChain) chainAgain(why); else upMsg = {text: why, cls: "bad"};
   }
   otaPoll();
@@ -7766,7 +7768,7 @@ document.addEventListener("click", e => {
       const wasActive = practiceView().active, b = boot(), {from, stops: were} = practiceIs();
       const lastBootMs = passes.reduce((m, p) => p.boot === boot() && p.ms > m ? p.ms : m, 0);
       setPractice({from: Math.max(1, Math.round(timerNow()), lastBootMs + 1), stops: []}); gogDo.add("fresh"); renderTiming();
-      const sb = $("psbar"); if (sb) { sb.classList.remove("fresh"); void sb.offsetWidth; sb.classList.add("fresh"); }
+      const sb = $("psbar"); if (sb) replay(sb, "fresh");
       if (wasActive) toast("New practice session", {act: "Undo", ms: 10000, run: () => { if (b !== boot()) return; setPractice({from, stops: were || []}); gogDo.add("best"); if (view === "timing") renderTiming(); }});
       else toast("Practice session started");
       playPracticeTone();
@@ -8214,8 +8216,8 @@ function shareAlone(f) {   // a fault here ends neither the page's polling nor t
 function tendShare() {
   if (share) shareAlone(() => { if (["opening", "live"].includes(shared.step)) { const v = shareView(); if (v) share.sync(v); } if (!$("shcard").hidden) drawShare(); });
 }
-const SHARE_ICON = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3.500M8 7.500l4-4 4 4M7 11H6a1.500 1.500 0 0 0-1.500 1.500v6.500A1.500 1.500 0 0 0 6 20.500h12a1.500 1.500 0 0 0 1.500-1.500v-6.500A1.500 1.500 0 0 0 18 11h-1"/></svg>`;
-const BIN = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.500 7h15M9.500 7V4.500h5V7M6.500 7l.8 12.500h9.400L17.500 7M10.200 10.500v5.500M13.800 10.500v5.500"/></svg>`;
+const SHARE_ICON = icon(`<path d="M12 15V3.500M8 7.500l4-4 4 4M7 11H6a1.500 1.500 0 0 0-1.500 1.500v6.500A1.500 1.500 0 0 0 6 20.500h12a1.500 1.500 0 0 0 1.500-1.500v-6.500A1.500 1.500 0 0 0 18 11h-1"/>`);
+const BIN = icon(`<path d="M4.500 7h15M9.500 7V4.500h5V7M6.500 7l.8 12.500h9.400L17.500 7M10.200 10.500v5.500M13.800 10.500v5.500"/>`, 20, 1.6);
 const lapsSay = n => `${n} lap${n === 1 ? "" : "s"}`;
 function shareSays() {   // in a word, and a line about it
   const s = shared, n = s.left;
