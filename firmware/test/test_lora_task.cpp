@@ -511,6 +511,10 @@ static void near() {
         gate::nearArgs(from, hold, a);
         return std::vector<uint8_t>(a, a + sizeof a);
     };
+    // Not offered for now (gateState), and still taken.
+    gate::Reply r = ask();
+    for (int i = 0; i < 20 && r.type != lorapkt::kTypeGateStatus; ++i) r = ask();
+    CHECK(r.type == lorapkt::kTypeGateStatus && r.givesOlder && !r.goesNear);
     CHECK(refusal(gate::kCmdNear, go(ms() + 1000, 6000)) == gate::Refusal::BadArgs);
     CHECK(refusal(gate::kCmdNear, go(ms() + 20000, 2000)) == gate::Refusal::BadArgs);
     CHECK(refusal(gate::kCmdNear, go(ms() - 3000, 2000)) == gate::Refusal::BadArgs);

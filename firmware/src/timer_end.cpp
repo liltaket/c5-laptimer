@@ -218,7 +218,7 @@ size_t TimerEnd::poll(const gate::Poll& q, uint8_t (&reply)[sx::kMaxPayload], ui
         if (const laps::Place newest = rest_.newestSaved()) s.savedAt = (uint8_t)newest;
     }
     s.givesModes = !keeper_.lent() && rest_.savesModes();
-    s.goesNear = mayBeNear();
+    s.goesNear = s.goesNear && mayBeNear();
     if (havePage_) s.saved = &page_;
     rest_.guard(true);
     // A seat request waits until the scan has applied the changes queued

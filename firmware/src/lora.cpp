@@ -305,6 +305,8 @@ const sx::Packet* heard;   // the packet being answered
 // Once for each poll answered.
 gate::State gateState() {
     if (!shown.gatePolls++) ESP_LOGW(kTag, "gate: base station heard at %.0f dBm", heard->rssiDbm);
+    // s.goesNear stays false: a radio that had been at the faster speed heard
+    // nothing more until it was reset. true once resetSilent() is proven.
     gate::State s;
     int64_t nowUs = esp_timer_get_time(), utcUs;
     s.nowMs = (uint32_t)(nowUs / 1000);
