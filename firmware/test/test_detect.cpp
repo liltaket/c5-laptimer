@@ -985,26 +985,32 @@ void thresholdMoved() {
     CHECK(t.passes.empty());
 }
 
+// A seat in Manual with a signal that goes straight from one level to another.
+struct Ramp {
+    detect::Detector d;
+    std::vector<laprf::PassFinder::Pass> got;
+    uint64_t us = 0;
+    Ramp() { d.begin(); }
+    void operator()(double from, double to, double ms) {
+        laprf::PassFinder::Pass p;
+        for (double t = 0; t < ms; ++t, us += 1000)
+            if (d.sample(0, (uint16_t)(from + (to - from) * t / ms), us, 2300, &p)) got.push_back(p);
+    }
+};
+
 // A pass in which the signal rose too little for a hump has its own time: not
 // 0 when there was no hump yet, nor that of the last hump on another channel.
 void noOldTop() {
-    detect::Detector d;
-    d.begin();
-    laprf::PassFinder::Pass p;
-    std::vector<laprf::PassFinder::Pass> got;
-    uint64_t us = 0;
-    auto run = [&](double from, double to, double ms) {
-        for (double t = 0; t < ms; ++t, us += 1000)
-            if (d.sample(0, (uint16_t)(from + (to - from) * t / ms), us, 2300, &p)) got.push_back(p);
-    };
+    Ramp run;
+    auto& got = run.got;
     // On from the start, near: over the noise by less than a hump.
     run(2000, 2000, 1000), run(2000, 2500, 100), run(2500, 2000, 100), run(2000, 2000, 3000);
     CHECK(got.size() == 1 && got[0].peakUs > 1050000 && got[0].peakUs < 1150000);
     // A real one, then another channel where one stands, and a small one there 1.6 s after its top.
     run(2000, 1000, 500), run(1000, 3400, 150), run(3400, 2000, 200), run(2000, 2000, 500);
-    d.retuned(0);
+    run.d.retuned(0);
     run(2000, 2000, 800), run(2000, 2500, 100);
-    const uint64_t small = us;
+    const uint64_t small = run.us;
     run(2500, 2000, 100), run(2000, 2000, 3000);
     CHECK(got.size() == 3);
     if (got.size() == 3) CHECK(llabs((long long)(got[2].peakUs - small)) < 30000);
@@ -1343,19 +1349,12 @@ void calibrationOnlyTuned() {
 // falls and rises over the threshold is that pass still.
 void hardlyFalls() {
     for (double top : {2650.0, 2400.0}) {
-        detect::Detector d;
-        d.begin();
-        laprf::PassFinder::Pass p;
-        std::vector<laprf::PassFinder::Pass> got;
-        uint64_t us = 0;
-        auto run = [&](double from, double to, double ms) {
-            for (double t = 0; t < ms; ++t, us += 1000)
-                if (d.sample(0, (uint16_t)(from + (to - from) * t / ms), us, 2300, &p)) got.push_back(p);
-        };
+        Ramp run;
+        auto& got = run.got;
         run(1000, 1000, 1000), run(1000, 2800, 300);
-        const uint64_t first = us;
+        const uint64_t first = run.us;
         run(2800, 2100, 300), run(2100, 2100, 1200), run(2100, top, 300);
-        const uint64_t second = us;
+        const uint64_t second = run.us;
         run(top, 2100, 300), run(2100, 2100, 3000);
         CHECK(got.size() == 2);
         if (got.size() != 2) continue;
