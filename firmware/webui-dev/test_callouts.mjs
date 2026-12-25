@@ -47,14 +47,15 @@ const profile = mkdtempSync(join(tmpdir(), "callouts-")), end = (sig, p = browse
 mkdirSync(process.env.TMPDIR = join(profile, "tmp"));   // what the browsers put beside their profile goes with it
 // A mock of its own for each test that races, with the page under test before it. Its ETag changes with the firmware, as on the real servers.
 // lost: what becomes of a device's answers: "refused" (nobody there), "silent" (no word), "deaf" (done, but no word of it) or a number: so many ms there and as many back, or a function (request, answer, ask) that sees to it all.
-const mocks = [], servers = [], tags = [], lost = [];
+// holds: a function that is told of a question for the page itself, which then waits for its promise.
+const mocks = [], servers = [], tags = [], lost = [], holds = [];
 function serve(...args) {
   const i = mocks.length; if (i === ROOM) throw Error("No ports left: raise ROOM"); tags.push("one");
   mocks.push(spawn("python3", ["-I", join(DIR, "mock_server.py"), "--port", String(MOCK + i), ...args], {stdio: "ignore"}));
   servers.push(http.createServer((req, res) => {
     if (req.url.startsWith("/cloud/")) return clouds.get(i).answer(req, res);
     if (clouds.has(i) && /^\/($|\?)/.test(req.url)) return res.writeHead(200, {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache"}).end(clouds.page ??= shortPage(p => p.replace(`const CLOUD = "";`, `const CLOUD = "/cloud";`)));
-    if (req.url === "/" || req.url.startsWith("/?")) return res.writeHead(200, {"Content-Type": "text/html; charset=utf-8", ETag: `"${tags[i]}"`, "Cache-Control": "no-cache"}).end(/[?&]published/.test(req.url) ? UPDATES : PAGE);
+    if (req.url === "/" || req.url.startsWith("/?")) return void (holds[i]?.(req) ?? Promise.resolve()).then(() => res.writeHead(200, {"Content-Type": "text/html; charset=utf-8", ETag: `"${tags[i]}"`, "Cache-Control": "no-cache"}).end(/[?&]published/.test(req.url) ? UPDATES : PAGE));
     const how = lost[i], ask = (then, ms = 0) => setTimeout(() => req.pipe(http.request({port: MOCK + i, host: "127.0.0.1", path: req.url, method: req.method, headers: req.headers}, then).on("error", () => res.destroy())), ms); if (typeof how === "function") return how(req, res, ask); if (how === "refused") return req.socket.destroy(); if (how === "silent") return;
     ask(r => { if (how === "deaf") return r.resume(); setTimeout(() => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }, +how || 0); }, +how || 0);
   }).listen(PORT + i, "127.0.0.1"));
@@ -140,6 +141,8 @@ const LISTEN = `{
   tone = (hz, ms, ...rest) => { if (hz === 880 && ms === 650) TIMES.push(["tone", performance.now()]); return sound(hz, ms, ...rest); };   // the start tone
   callout = (job, age) => { if (!job.text) CALLED.push(job.name + " " + job.ms); return call(job, age); };
 }`;
+// Which callouts a tab takes, by key.
+const KEEP = "{ window.TOOK = []; const turn = myTurn; myTurn = async key => { const mine = await turn(key); if (mine) TOOK.push(key); return mine; }; } 0";
 const opened = new AsyncLocalStorage();   // the pages of the test that runs
 const TEST_MS = (+process.env.MINUTES || 5) * 60000;   // a test that has not ended by then has lost an answer: it is named, and the others go on
 // Chrome keeps a finger's events from a tab behind others, for over a minute if need be. A test with a finger has a window for each page.
@@ -453,12 +456,23 @@ const TESTS = {
     same("faults", t.errors, []); same("heats", await t.js("Array.isArray(prefs.heats)"), true);
   },
   async "a pass said while another tab was loading is not said there, also when the first one does not answer"() {
-    let hold = 0; const path = "?mode=practice", i = serve("--gate"), a = await open("loading", {mock: i, path}), KEEP = "{ window.TOOK = []; const turn = myTurn; myTurn = async key => { const mine = await turn(key); if (mine) TOOK.push(key); return mine; }; } 0", fly = () => fetch(`http://127.0.0.1:${MOCK + i}/mock/flood?seat=0,1,3`, {method: "POST"});
-    lost[i] = (req, res, ask) => ask(r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }, req.url.includes("/?") ? hold : 0);
-    await a.tap(); await a.js(KEEP); hold = 1500; const opening = open("loading", {mock: i, path, ready: false, first: `addEventListener("DOMContentLoaded", () => window.X(${JSON.stringify(KEEP)}));`});
-    await sleep(700); await fly(); const early = await until("said by the first", async () => { const took = await a.js("TOOK"); return took.length && took; }); await a.js("chan.onmessage = null");
+    let asked = false, give; const path = "?mode=practice", i = serve("--gate"), a = await open("loading", {mock: i, path}), fly = () => fetch(`http://127.0.0.1:${MOCK + i}/mock/flood?seat=0,1,3`, {method: "POST"});
+    const given = new Promise(resolve => { give = resolve; }); holds[i] = () => { asked = true; return given; };
+    await a.tap(); await a.js(KEEP); const opening = open("loading", {mock: i, path, ready: false, first: `addEventListener("DOMContentLoaded", () => window.X(${JSON.stringify(KEEP)}));`});
+    await until("the second asks for the page", () => asked); await sleep(300); const was = await a.js("TOOK.length"); await fly(); const early = await until("said by the first", async () => { const took = (await a.js("TOOK")).slice(was); return took.length && took; }); await a.js("chan.onmessage = null"); give();
     const b = await opening; await until("the page", () => b.js("!!st?.slots")); await b.tap(); await until("the same passes there", () => b.js(`${JSON.stringify(early)}.every(k => passes.some(p => k === p.boot + ":" + p.seat + ":" + p.ms))`)); await sleep(600);
-    await fly(); await until("said by the second", () => b.js("TOOK.length")); same("said again", (await b.js("TOOK")).filter(k => early.includes(k)), []);
+    await fly(); await until("said by the second", async () => (await b.js("TOOK")).some(k => !early.includes(k))); same("said again", (await b.js("TOOK")).filter(k => early.includes(k)), []);
+  },
+  async "one tab alone says every pass from when it has loaded, also one that was hidden, stood still or was loaded again"() {
+    const i = serve("--gate"), t = await open("alone", {mock: i, path: "?mode=practice"}), fly = () => fetch(`http://127.0.0.1:${MOCK + i}/mock/flood?seat=0,1,3`, {method: "POST"});
+    const missed = () => t.js(`passes.filter(p => p.boot === boot() && p.ms > FROM && timerNow() - p.ms > 5000 && passAt(p)[1]).map(p => p.boot + ":" + p.seat + ":" + p.ms).filter(k => !TOOK.includes(k))`);
+    const hide = on => t.js(`Object.defineProperty(document, "hidden", {value: ${on}, configurable: true}); document.dispatchEvent(new Event("visibilitychange")); 0`);
+    const all = async what => { await sleep(5600); same(what, await missed(), []); };
+    await t.tap(); await t.js(KEEP); await t.js("window.FROM = timerNow(); 0"); await fly(); await all("in view");
+    await hide(true); await sleep(300); await fly(); await sleep(1500); await hide(false); await all("flown while it was hidden");
+    const still = t.js("{ const at = Date.now(); while (Date.now() - at < 1500); 0 }"); await sleep(400); await fly(); await still; await all("flown while it stood still");
+    if ((await t.js("TOOK.length")) < 5) throw Error("Too few passes to tell");
+    await t.js("setTimeout(() => location.reload()); 0"); await sleep(400); await until("loaded again", () => t.js("!!st?.slots && !window.TOOK")); await t.js(KEEP); await t.js("window.FROM = timerNow(); 0"); await fly(); await all("loaded again"); if (!await t.js("TOOK.length")) throw Error("Nothing said after it was loaded again");
   },
   async "a pass said just as another tab is tapped is said once"() {   // between two tabs of a busy computer a message takes a while
     const [a, b] = [await open("both"), await open("both")]; for (const t of [a, b]) await t.js("{ const post = chan.postMessage; chan.postMessage = m => setTimeout(() => post.call(chan, m), 40); }");
