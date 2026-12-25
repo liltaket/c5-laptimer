@@ -107,15 +107,17 @@ static void testRoundTrip() {
     CHECK(r.power.batPct.value == state.power.batPct.value);   // the timer's own estimate
     // Newer timers may append fields after kStatusBody: older base stations keep decoding what they know.
     lorapkt::Packet longer = pkt;
-    longer.body[longer.len++] = 0xAA;
+    longer.body[longer.len++] = 0xAB;
     longer.body[longer.len++] = 0x55;
     longer.body[longer.len++] = 0x07;
     CHECK(decodeReply(longer, r) && r.havePower && r.haveSaving && r.haveRace &&
           r.power.batPct.value == state.power.batPct.value);
     CHECK(r.givesOlder);
-    pkt.len -= 1;   // before what else it can, as up to alpha.25: what that says of kCmdNear does not count
-    pkt.body[pkt.len - 2] |= 0x08;
-    CHECK(decodeReply(pkt, r) && r.givesOlder && !r.goesNear);
+    // What firmware up to alpha.25 says of kCmdNear does not count.
+    CHECK(!r.goesNear);
+    lorapkt::Packet before = pkt;
+    before.body[before.len - 2] |= 0x08;
+    CHECK(decodeReply(before, r) && r.givesOlder && !r.goesNear);
     pkt.len -= 1;   // before the newest saved lap
     CHECK(decodeReply(pkt, r) && r.givesOlder && !r.givesSaved && r.power.batPct.value == state.power.batPct.value);
     pkt.len -= 1;   // before what the timer can
