@@ -1090,6 +1090,26 @@ const TESTS = {
     await t.js(`document.querySelector("[data-act=pastask]").click()`); same("nothing kept here", await t.js(`document.querySelector(".pt-ask p").textContent`), "Clear the laps saved on the timer?They cannot be brought back."); await t.js(`document.querySelector("[data-act=pastclear]").click()`);
     await until("done", () => t.js(`!past.saved?.clearing && /are cleared/.test($("toast").textContent) && !$("archbox")`)); same("no fault on the way", t.errors, []);
   },
+  async "earlier sessions: a clear that gets no answer ends, and the timer is asked again"() {
+    const i = serve(); await until("the mock", () => fetch(`http://127.0.0.1:${MOCK + i}/mock/laps?kind=days`, {method: "POST"}).catch(() => null)); const t = await open("savedstall", {mock: i, path: "?mode=practice&quiet"});
+    await until("folded", () => t.js(`!!$("archbox") && ties !== null`)); await t.js(`document.querySelector("#archbox summary").click()`); await until("read", () => t.js(`document.querySelectorAll(".pt-open").length === 6 && !pastBusy`));
+    await t.js(`{ const real = fetch, limit = AbortSignal.timeout.bind(AbortSignal); AbortSignal.timeout = ms => limit(Math.min(ms, 700)); window.GETS = 0; window.fetch = (u, o) => { if (!/^.api.laps/.test(u)) return real(u, o); if (o?.method !== "POST") { GETS++; return real(u, o); } return new Promise((_, no) => o.signal?.addEventListener("abort", () => no(o.signal.reason))); }; }`);
+    await t.js(`document.querySelector("[data-act=pastask]").click(); document.querySelector("[data-act=pastclear]").click()`); same("under way", await t.js("past.saved.clearing"), true);
+    await until("said", () => t.js(`/may still be there/.test($("toast").textContent)`)); same("not clearing any more", await t.js("!!past.saved.clearing"), false); await t.js("pastAt = -Infinity; GETS = 0"); await until("asked again", () => t.js(`GETS > 0 && !pastBusy && document.querySelectorAll(".pt-open").length === 6`));
+  },
+  async "the timer's own settings: an older reading never replaces a newer one"() {
+    const i = serve(), t = await open("hworder", {mock: i, path: "?mode=practice&quiet"});
+    await t.js(`{ const real = fetch; window.HELD = []; window.fetch = (u, o) => /^.api.hw/.test(u) ? new Promise(go => HELD.push(n => go(new Response(JSON.stringify({...HW, uptime_s: n}))))) : real(u, o); }`);
+    await t.js(`(async () => { const go = window.fetch; window.HW = await (await new Promise(r => { const x = new XMLHttpRequest(); x.open("GET", "/api/hw"); x.onload = () => r({json: () => JSON.parse(x.responseText)}); x.send(); })).json(); })()`);
+    await t.js(`location.hash = "settings"`); await until("asked", () => t.js("HELD.length === 1")); await t.js(`document.dispatchEvent(new Event("visibilitychange"))`); await until("asked twice", () => t.js("HELD.length === 2"));
+    await t.js("HELD[1](200)"); await until("the newer", () => t.js("hw?.uptime_s === 200")); await t.js("window.WAS = hwAt; HELD[0](100)"); await sleep(200); same("the older says nothing", await t.js("[hw.uptime_s, hwAt === WAS]"), [200, true]);
+  },
+  async "the timer's own settings: a pilot's name half written stays when the rest arrives"() {
+    const i = serve(), t = await open("half", {mock: i, path: "?mode=practice&quiet"});
+    await t.js(`{ const real = fetch; window.TIMER = []; window.fetch = (u, o) => /^.api.timer$/.test(u) && !o?.method ? new Promise(go => TIMER.push(() => go(real(u, o)))) : real(u, o); } location.hash = "settings"`); await until("asked", () => t.js("TIMER.length === 1"));
+    await t.js(`{ const e = document.querySelector("#newPilot input"); e.focus(); e.value = "Kim"; } TIMER[0]()`); await until("the timer's settings", () => t.js("!!tmr")); await sleep(100);
+    same("still there", await t.js(`[document.querySelector("#newPilot input").value, document.activeElement === document.querySelector("#newPilot input")]`), ["Kim", true]);
+  },
   async "earlier sessions: not read during a round, and the one that goes on is not among them"() {
     const i = serve("--gate"); await until("the mock", () => fetch(`http://127.0.0.1:${MOCK + i}/mock/laps?kind=days`, {method: "POST"}).catch(() => null)); const t = await open("savedrace", {mock: i, path: "?mode=race&quiet"});
     await until("the race", () => t.js("!!st?.race && online()")); await t.js(`{ const real = fetch; window.ASKED = 0; window.fetch = (u, ...a) => { if (/api.laps/.test(u)) ASKED++; return real(u, ...a); }; command("cmd=start&delay=0"); }`); await until("a round", () => t.js("inRound()"));
@@ -2417,6 +2437,7 @@ try {
   // Firefox plays nothing at all without a sound card, so what is to be heard is left to the two others.
   const [part, parts] = (process.env.PART || "1/1").split("/").map(Number);
   const left = Object.entries(TESTS).filter(([name, test]) => name.includes(wanted || "") && !(FIREFOX && /heard|HEARD|TIMES|inTime|lapSaid|racer\(/.test(test) && !console.log(`skip  ${name}`)) && !((SAFARI || FIREFOX) && /^the screen|^a phone|^a finger(?!: a double tap)/.test(name) && !console.log(`skip  ${name}`))).filter((x, i) => i % parts === part - 1);
+  if (!Object.keys(TESTS).some(name => name.includes(wanted || "")) || !(part >= 1 && part <= parts)) { failed++; console.log(`FAIL  nothing to run: ${wanted || ""} ${process.env.PART || ""}`); }
   // Those with a film, a finger or a movement that is waited for go before them, one by one: Chrome loads no film in a tab behind the others, and draws it
   // seldom, so that a finger is heard late, and gives its page one timer a second. A window of its own is no help while other tests open tabs in it.
   const alone = left.filter(([name, test]) => /^the screen|^pairing: without|^pairing: the page's colours|^a dongle that keeps/.test(name) || /\.phone\(|stickAt|press\("add"\)|added\(\)/.test(test)), rest = left.filter(x => !alone.includes(x));

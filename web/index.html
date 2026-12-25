@@ -2930,7 +2930,7 @@ function drawPast() {
 async function clearPast() {
   pastAsk = false; const newest = past.saved?.newest; if (newest == null) return drawPast();
   const of = direct() ? "" : pastFor.split(":")[1], cut = pastCut = {area: past.saved.area, at: newest, sent: false}; past = {...past, saved: {...past.saved, clearing: true}}; drawPast();
-  try { await api("/api/laps", `clear=${newest}&area=${past.saved.area}${of && `&timer=${of}`}`); cut.sent = true; past.recs = []; past.more = false; pastSel = ""; } catch (e) { pastCut = null; past.saved.clearing = false; toast(unheard(e) ? "No answer: the laps may still be there" : e.message); }
+  try { await api("/api/laps", `clear=${newest}&area=${past.saved.area}${of && `&timer=${of}`}`, AbortSignal.timeout(LOST_MS)); cut.sent = true; past.recs = []; past.more = false; pastSel = ""; } catch (e) { pastCut = null; past.saved.clearing = false; toast(unheard(e) ? "No answer: the laps may still be there" : e.message); }
   pastAt = performance.now(); drawPast();
 }
 function newSession() {
@@ -5378,6 +5378,7 @@ function drawSettings() {
   const c = prefs.callouts, via = direct() ? "on the timer" : "on the timer over the gate link";
   const nav = pages => pages.map(([id, t]) => `<button data-goto="${id}" aria-current="${id === setPage ? "page" : "false"}"><span class="ico" data-ico="${id}">${pageIcon(id)}</span><span class="nm"><b>${t}</b><small data-sum="${id}">${pageSum(id)}</small></span>${CHEV}</button>`).join("");
   const page = (id, html) => `<div class="spage" data-page="${id}" ${id === setPage ? "" : "hidden"}>${html}</div>`;
+  const typed = $("npilot")?.value;   // a name half written, when the timer's settings arrive
   $("main").innerHTML = `<div class="settings ${setList && setNarrow.matches ? "list" : ""} ${expert() ? "expert" : ""}" id="setwrap">
     <nav class="snav" aria-label="Settings"><h1>Settings</h1><div class="snavl">${nav(dayPages())}</div>
       <div class="xprow"><span><b>Expert</b><small>Every setting</small></span>${sw(expert(), 'data-act="expert"', "Expert: every setting")}</div>
@@ -5385,7 +5386,7 @@ function drawSettings() {
     <div class="scontent"><button class="sback" data-act="setback"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>Settings</button>
     ${page("pilots", `<section class="sec" id="s-pilots"><h2>Pilots</h2><p>Everyone who flies here. Practice asks who it is when a drone is heard, and a race picks from the same list.</p>
       <div class="card" id="pcard"><div id="profiles"></div>
-      <form class="who-add" id="newPilot"><span class="inp"><input required maxlength="20" placeholder="Name" aria-label="New pilot name" autocomplete="off"></span>
+      <form class="who-add" id="newPilot"><span class="inp"><input id="npilot" required maxlength="20" placeholder="Name" aria-label="New pilot name" autocomplete="off"></span>
         <button class="btn">Add pilot</button></form></div>
       <div id="gogbox"></div>
     </section>`)}
@@ -5420,6 +5421,7 @@ function drawSettings() {
     ${batterySections("Battery")}
     <section class="sec xp" id="s-link"><h2>Link</h2><div class="card"><dl class="kvl" id="linkrows"></dl></div><p class="note" data-clock>${clockText()}</p></section>`) + page("sim", `<section class="sec" id="s-sim"></section>`) + page("update", updateSection())}
   </div></div>`;
+  if (typed) $("npilot").value = typed;
   renderLink(); renderPilots(); renderPack(); renderHw(); renderSaving(); renderBattery(); renderUpdate(); renderRaceLocks(); renderDetect(); renderRestart(); drawTies(); drawCourse(); drawSimSet();
   if (gotoSec) { showSec(gotoSec); gotoSec = null; }
 }
@@ -7435,7 +7437,7 @@ function showLeds() {   // in place: a colour picker stays open, and a name bein
 }
 
 // ---------- system (the timer's own page) ----------
-let hw = null, hwAt = 0, hwErr = "", hwT = 0, uploading = false, awaitingRestart = false;
+let hw = null, hwAt = 0, hwErr = "", hwT = 0, hwAsked = 0, uploading = false, awaitingRestart = false;
 const volts = mv => (mv / 1000).toFixed(mv >= 10000 ? 1 : 2) + " V";
 const msAgo = ms => ms < 1000 ? ms + " ms ago" : (ms / 1000).toFixed(1) + " s ago";
 const kb = b => (b / 1024).toFixed(1) + " KB";
@@ -7493,10 +7495,13 @@ async function pollHw() {
   clearTimeout(hwT);
   if (view !== "settings" || !direct()) return;
   if (!uploading && !document.hidden) {
-    try { hw = await api("/api/hw"); hwAt = performance.now(); hwErr = ""; } catch (e) { hwErr = e.message; }
+    const asked = ++hwAsked; let got = null, err = "";
+    try { got = await api("/api/hw"); } catch (e) { err = e.message; }
+    if (asked !== hwAsked) return;   // asked again since: that answer is the newer one, and goes on from here
+    if (got) { hw = got; hwAt = performance.now(); } hwErr = err;
     renderHw(); renderSaving();
   }
-  hwT = setTimeout(pollHw, 2000);
+  clearTimeout(hwT); hwT = setTimeout(pollHw, 2000);
 }
 async function hwTest(what) {
   const msg = $("testmsg"), name = {buzzer: "Buzzer test", leds: "LED test", lora_tx: "LoRa transmit test"}[what];
