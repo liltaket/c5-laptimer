@@ -27,6 +27,7 @@ inline bool clientsPass(uint32_t localMs, uint32_t connectedAtMs) { return (int3
 // The last pass looked at for a client, kept over a restart of the base
 // station; client: one has been connected.
 struct Mark {
+    uint32_t timer;      // whose passes, 0: nobody's yet. Two timers can have the same boot
     uint16_t boot, id;   // of the pass; boot 0: none yet of this timer
     bool client;
 };
@@ -62,9 +63,9 @@ public:
     template <class Take>
     void feed(const base::Link& link, uint32_t nowMs, bool clockSet, Take take) {
         if (!connected_ || !link.boot()) return;
-        if (net_ != link.net()) {   // another timer: its passes are the client's from now on
-            if (net_) connectedAtMs_ = nowMs, back_ = false, mark_.boot = mark_.id = 0;
-            net_ = link.net();
+        if (mark_.timer != timerOf(link)) {   // another timer: its passes are the client's from now on
+            if (mark_.timer) connectedAtMs_ = nowMs, back_ = false, mark_.boot = mark_.id = 0;
+            mark_.timer = timerOf(link);
         }
         if (run_ != link.passRun()) {   // the link gets the timer's passes from the start again
             run_ = link.passRun();
@@ -85,6 +86,8 @@ public:
 
 private:
     static constexpr unsigned kQueue = 8;   // laprftcp::Outbox::kPassings
+    // The timer's id; one without goes by where it is on the air.
+    static uint32_t timerOf(const base::Link& link) { return link.timerId() ? link.timerId() : link.net(); }
     bool had(const base::Link& link, const base::StoredPass& p) const {
         // The numbers go round: only so far back can the link still have one.
         if (p.boot == mark_.boot) return (uint16_t)(mark_.id - p.id) < base::kPasses;
@@ -129,7 +132,6 @@ private:
     }
     uint32_t next_ = 1;   // the link's number of the next pass to look at
     uint32_t run_ = 0;    // of these numbers (Link::passRun)
-    uint16_t net_ = 0;    // whose they are, 0: nobody's yet
     uint32_t connectedAtMs_ = 0;
     uint32_t skipped_ = 0, lost_ = 0;
     Mark mark_{};

@@ -136,9 +136,9 @@ void serverTask(void*) {
                 connections = connections + 1;
                 ESP_LOGW(kTag, "connected: %s", clientName);
             }
-            continue;   // the other sets refer to the old client
-        }
-        if (client >= 0 && ready > 0 && FD_ISSET(client, &readable)) {
+            // The other sets refer to the old client. The passings that waited
+            // for this one go now: with eight there is no room for the next.
+        } else if (client >= 0 && ready > 0 && FD_ISSET(client, &readable)) {
             uint8_t buf[128];
             size_t space = xStreamBufferSpacesAvailable(rx);
             int n = recv(client, buf, space < sizeof buf ? space : sizeof buf, 0);

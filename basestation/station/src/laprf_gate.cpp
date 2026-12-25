@@ -44,7 +44,7 @@ struct Kept {
     bridge::Mark mark;
 };
 RTC_NOINIT_ATTR Kept kept;
-constexpr uint32_t kMagic = 0x4C415053;
+constexpr uint32_t kMagic = 0x4C415054;   // another one when Mark changes: an update restarts too
 
 void feed(uint8_t byte) { core.feed(byte, nowUs()); }
 

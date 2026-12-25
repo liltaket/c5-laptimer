@@ -20,6 +20,7 @@ it on every push.
 | `test_detect_json.cpp` | the `detect` JSON and its commands from a form (`detect_json.cpp`) |
 | `test_laprf_usb.cpp` | the LapRF endpoint (`laprf_usb.cpp`), finding passes with a plain threshold (`threshold_finder.h`) |
 | `test_laprf_outbox.cpp` | LapRF output queue and passing resend (`laprf_outbox.cpp`) |
+| `test_laprf_tcp.cpp` | the LapRF server itself (`laprf_tcp.cpp`) with real connections: clients that come and go, send nonsense, never read or are replaced |
 | `test_boot_policy.cpp` | keeping a new image, safe mode, restarts (`boot_policy.cpp`) |
 | `test_direct_dhcp.cpp` | direct-cable DHCP mode (`direct_dhcp.cpp`) |
 | `test_mdns.cpp` | mDNS queries and answers for the timer's name (`mdns.cpp`) |
@@ -45,9 +46,11 @@ it on every push.
 | `test_mode_saver.cpp` | the power modes on flash (`mode_saver.cpp`): changes, starts that ended without a word, a flat battery, wear; and `/api/modes` (`mode_json.cpp`) |
 | `test_lend.cpp` | the scan stepping aside for the tasks below it (`lend.cpp`), with a task above it coming in at every microsecond |
 | `test_race.cpp` | the timer's own race: laps, the end of a round, auto-start (`race_logic.h`) |
+| `test_race_tasks.cpp` | the race (`race.cpp`) with another task in it at every place where the lock is free |
 | `test_rough_signal.cpp` | the whole pass detection on bad signals: Wi-Fi, readings that jump, stick or are missing, neighbours, slow and very fast passes, seats changed in the middle; missed, false and double passes |
 | `test_rough_client.cpp` | LapRF clients that send rubbish, read nothing and vanish, against the core and its queue: each pass comes once or is counted |
 | `test_rough_race.cpp` | the race session with everything in any order, against a second count of the laps (`race_logic.h`) |
+| `test_rough_air.cpp` | the channel search and who flies on an air of anything, with starts and stops in the middle |
 | `test_rough_clock.cpp` | the time of day over weeks, with sources that come, go and lie (`wall_time.cpp`, `ntp_logic.cpp`) |
 | `test_rssi_record.py` | recording a timer's signal and replaying it (`tools/rssi_record.py`, `pass_replay.cpp`) |
 

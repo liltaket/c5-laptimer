@@ -85,16 +85,6 @@ struct LegacyPort : laprf::Port {
     void frequencies(const uint16_t*) override {}
 };
 
-uint16_t testCrc(const uint8_t* data, size_t size) {
-    uint16_t crc = 0;
-    for (size_t i = 0; i < size; ++i) {
-        crc ^= data[i];
-        for (unsigned bit = 0; bit < 8; ++bit)
-            crc = (crc & 1) ? (uint16_t)((crc >> 1) ^ 0xA001) : (uint16_t)(crc >> 1);
-    }
-    return crc;
-}
-
 void put16(std::vector<uint8_t>& out, uint16_t value) {
     out.push_back((uint8_t)value);
     out.push_back((uint8_t)(value >> 8));
@@ -146,7 +136,7 @@ std::vector<uint8_t> frame(uint16_t type, const std::vector<uint8_t>& payload,
     put16(raw, type);
     raw.insert(raw.end(), payload.begin(), payload.end());
     raw.push_back(0x5B);
-    uint16_t crc = testCrc(raw.data(), raw.size());
+    uint16_t crc = laprf::crc16Arc(raw.data(), raw.size());
     raw[3] = (uint8_t)crc;
     raw[4] = (uint8_t)(crc >> 8);
     std::vector<uint8_t> wire{raw[0]};
@@ -206,7 +196,7 @@ Decoded decode(const std::vector<uint8_t>& wire, bool liveTimeEscaping = false) 
     if (length != raw.size()) return result;
     uint16_t supplied = (uint16_t)(raw[3] | ((uint16_t)raw[4] << 8));
     raw[3] = raw[4] = 0;
-    if (supplied != testCrc(raw.data(), raw.size())) return result;
+    if (supplied != laprf::crc16Arc(raw.data(), raw.size())) return result;
     result.type = (uint16_t)(raw[5] | ((uint16_t)raw[6] << 8));
     result.rawSize = raw.size();
     result.payload.assign(raw.begin() + 7, raw.end() - 1);
@@ -242,7 +232,7 @@ uint16_t value16(const std::vector<uint8_t>& value) {
 void resealConfiguration(std::vector<uint8_t>* blob) {
     if (blob->size() != laprf::kStoredConfigurationSize) return;
     const size_t crcOffset = blob->size() - 2;
-    const uint16_t crc = testCrc(blob->data(), crcOffset);
+    const uint16_t crc = laprf::crc16Arc(blob->data(), crcOffset);
     (*blob)[crcOffset] = (uint8_t)crc;
     (*blob)[crcOffset + 1] = (uint8_t)(crc >> 8);
 }
@@ -689,7 +679,7 @@ std::vector<uint8_t> badCrcFrame(uint16_t type, const std::vector<uint8_t>& payl
     put16(raw, type);
     raw.insert(raw.end(), payload.begin(), payload.end());
     raw.push_back(0x5B);
-    const uint16_t badCrc = (uint16_t)(testCrc(raw.data(), raw.size()) ^ 1);
+    const uint16_t badCrc = (uint16_t)(laprf::crc16Arc(raw.data(), raw.size()) ^ 1);
     raw[3] = (uint8_t)badCrc;
     raw[4] = (uint8_t)(badCrc >> 8);
     std::vector<uint8_t> wire{raw[0]};

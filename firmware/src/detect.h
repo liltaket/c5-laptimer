@@ -57,6 +57,10 @@ constexpr uint64_t kSaveRetryUs = 5000000;
 // Unsure: this many laps in a row found otherwise than by the Auto finder.
 constexpr uint8_t kUnsureLaps = 2;
 constexpr uint64_t kSamePassUs = 1000000;
+// Manual: two crossings of one hump, farther apart than that, are two passes
+// when the later one's top is at most this much lower, wire units (3 dB). One
+// over the slope of the hump is lower.
+constexpr int kAlikeTop = 3 * 64;
 // A pass held back from this long before a LiveTime race is not one of it.
 // The race state can reach the timer late, over the radio link.
 constexpr uint64_t kBeforeRaceUs = 2000000;
@@ -202,6 +206,7 @@ private:
         uint64_t topFirstUs = 0, topLastUs = 0;
         uint64_t foundUs = 0;
         uint64_t waitUs = 0;   // Manual's pass that waits for its time: its highest reading
+        uint64_t timedUs = 0;  // the top of the hump that gave a pass its time last
         uint64_t calStartUs = 0, calAtUs = 0;
         float threshold = 0;   // the LapRF threshold last seen
         float floor = 0;       // the noise, while hasFloor
