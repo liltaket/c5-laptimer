@@ -59,9 +59,13 @@ jobs:
           npm install --no-save --prefix "$RUNNER_TEMP/webkit" playwright@1.66.1
           "$RUNNER_TEMP/webkit/node_modules/.bin/playwright" install --with-deps webkit
           echo "NODE_PATH=$RUNNER_TEMP/webkit/node_modules" >> "$GITHUB_ENV"
+      - name: Install a sound server, for an output that goes nowhere
+        if: matrix.browser == 'firefox'
+        run: command -v pulseaudio || { sudo apt-get update && sudo apt-get install -y --no-install-recommends pulseaudio; }
       - name: Web page tests
         env:
           BROWSER: ${{ matrix.browser }}
+          LANES: ${{ matrix.browser == 'firefox' && 2 || 12 }}
           PART: ${{ matrix.part }}
         run: node firmware/webui-dev/test_callouts.mjs
 

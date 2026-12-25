@@ -4,13 +4,13 @@
 //
 //     node firmware/webui-dev/test_callouts.mjs [another index.html [part of a name]]     (Node 22 or later, Google Chrome)
 //     BROWSER=webkit node …                                                                (playwright 1.66 and its WebKit)
-//     BROWSER=firefox node …                                                               (FIREFOX= for another with its engine)
+//     BROWSER=firefox node …                                                               (FIREFOX= for another with its engine, and PulseAudio, or it leaves out what listens)
 //     PART=2/3 node …                                                                      (the second third of them, beside the others)
 //
 // LANES=4 before it runs at most four tests at a time.
 // The page is served as http://<name>.test, not localhost: like on the timer, without what browsers keep for https.
 import {AsyncLocalStorage} from "node:async_hooks";
-import {execFileSync, spawn} from "node:child_process";
+import {execFileSync, spawn, spawnSync} from "node:child_process";
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import {createHash} from "node:crypto";
 import {createRequire} from "node:module";
@@ -78,7 +78,10 @@ async function stopMocks(which) {
 execFileSync("python3", ["-I", join(DIR, "mock_host.py")], {stdio: "inherit"});   // once, before several mock servers want it
 serve();   // 0: for the tests that do not race
 // The browsers find no sound server, sound card or system voice, so no test is heard: --mute-audio does not cover Chrome's speech, and WebKit has no such switch.
-const NOWHERE = join(profile, "none"), SILENT = {...process.env, PULSE_SERVER: `unix:${NOWHERE}`, PIPEWIRE_REMOTE: NOWHERE, SPEECHD_ADDRESS: `unix_socket:${NOWHERE}`, ALSA_CONFIG_PATH: NOWHERE};
+// Firefox plays nothing at all without a sound server. It gets one of its own, whose only output goes nowhere; without PulseAudio on the computer the tests that listen are left out there.
+const NOWHERE = join(profile, "none"), PULSE = process.env.PULSEAUDIO || "pulseaudio", SOUND = FIREFOX && !spawnSync(PULSE, ["--version"]).error && join(profile, "sound");
+const sound = SOUND && spawn(PULSE, ["-n", "--daemonize=no", "--use-pid-file=no", "--exit-idle-time=-1", "-L", "module-null-sink", "-L", `module-native-protocol-unix socket=${SOUND} auth-anonymous=1`], {stdio: "ignore", detached: true, env: {...process.env, HOME: profile, XDG_RUNTIME_DIR: profile, DBUS_SESSION_BUS_ADDRESS: `unix:path=${NOWHERE}`}});
+const SILENT = {...process.env, PULSE_SERVER: `unix:${SOUND || NOWHERE}`, PIPEWIRE_REMOTE: NOWHERE, SPEECHD_ADDRESS: `unix_socket:${NOWHERE}`, ALSA_CONFIG_PATH: NOWHERE};
 // Without a graphics card Chrome gives WebGL only when it is asked to draw it itself: --enable-unsafe-swiftshader (Chromium's docs/gpu/swiftshader.md).
 const browser = SAFARI ? null : FIREFOX ? firefox() : spawn(process.env.CHROME || "google-chrome", ["--headless=new", "--no-sandbox", "--mute-audio", "--no-first-run", "--enable-unsafe-swiftshader", `--remote-debugging-port=${DEBUG}`,
   `--user-data-dir=${profile}`, "--host-resolver-rules=MAP *.test 127.0.0.1", "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
@@ -94,10 +97,10 @@ function firefox() {
 const proxy = (SAFARI || FIREFOX) && http.createServer((req, res) => { const {port, pathname, search} = new URL(req.url); req.pipe(http.request({port, host: "127.0.0.1", path: pathname + search, method: req.method, headers: req.headers}, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }).on("error", () => res.destroy())); }).listen(DEBUG, "127.0.0.1");
 const webkit = SAFARI && await createRequire(import.meta.url)("playwright").webkit.launch({env: SILENT, proxy: {server: `http://127.0.0.1:${DEBUG}`}});
 async function tidy() {   // every process of a browser writes to its profile, Chrome up to 170 MB, until it has ended
-  mocks.forEach(m => end("SIGTERM", m)); if (proxy) { proxy.close(); proxy.closeAllConnections(); } if (SAFARI) await webkit.close(); else { end("SIGTERM"); for (let i = 0; end(0); i++) { if (i === 50) end("SIGKILL"); await sleep(100); } }
+  mocks.forEach(m => end("SIGTERM", m)); if (sound) end("SIGTERM", sound); if (proxy) { proxy.close(); proxy.closeAllConnections(); } if (SAFARI) await webkit.close(); else { end("SIGTERM"); for (let i = 0; end(0); i++) { if (i === 50) end("SIGKILL"); await sleep(100); } }
   rmSync(profile, {recursive: true, force: true}); if (existsSync(profile)) throw new Error(`Left behind: ${profile}`);
 }
-process.on("exit", () => { if (browser) end("SIGKILL"); mocks.forEach(m => end("SIGKILL", m)); });   // also after a crash
+process.on("exit", () => { if (browser) end("SIGKILL"); if (sound) end("SIGKILL", sound); mocks.forEach(m => end("SIGKILL", m)); });   // also after a crash
 for (const [sig, n] of [["SIGINT", 2], ["SIGTERM", 15]]) process.on(sig, () => tidy().finally(() => process.exit(128 + n)));   // stopped halfway, as by timeout
 process.on("uncaughtException", e => { console.error(e); tidy().finally(() => process.exit(1)); });
 // Update packages as firmware/tools/ota_package.py makes them, but not signed: the mock does not look.
@@ -2959,7 +2962,7 @@ try {
   // Playwright's WebKit has no finger that is held or lands late, no notch, and on Linux no film. Those tests are Chrome's alone.
   // Firefox plays nothing at all without a sound card, so what is to be heard is left to the two others.
   const [part, parts] = (process.env.PART || "1/1").split("/").map(Number);
-  const left = Object.entries(TESTS).filter(([name, test]) => name.includes(wanted || "") && !(FIREFOX && /heard|HEARD|TIMES|inTime|lapSaid|racer\(/.test(test) && !console.log(`skip  ${name}`)) && !((SAFARI || FIREFOX) && /^the screen|^a phone|^a finger(?!: a double tap)/.test(name) && !console.log(`skip  ${name}`))).filter((x, i) => i % parts === part - 1);
+  const left = Object.entries(TESTS).filter(([name, test]) => name.includes(wanted || "") && !(FIREFOX && !SOUND && /heard|HEARD|TIMES|inTime|lapSaid|racer\(/.test(test) && !console.log(`skip  ${name}`)) && !((SAFARI || FIREFOX) && /^the screen|^a phone|^a finger(?!: a double tap)/.test(name) && !console.log(`skip  ${name}`))).filter((x, i) => i % parts === part - 1);
   if (!Object.keys(TESTS).some(name => name.includes(wanted || "")) || !(part >= 1 && part <= parts)) { failed++; console.log(`FAIL  nothing to run: ${wanted || ""} ${process.env.PART || ""}`); }
   // Those with a film, a finger or a movement that is waited for go before them, one by one: Chrome loads no film in a tab behind the others, and draws it
   // seldom, so that a finger is heard late, and gives its page one timer a second. A window of its own is no help while other tests open tabs in it.
