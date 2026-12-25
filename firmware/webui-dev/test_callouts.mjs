@@ -211,9 +211,12 @@ async function firefoxTab(first) {
     type: text => fox.send("input.performActions", {context, actions: [{type: "key", id: "keys", actions: [...text].flatMap(value => [{type: "keyDown", value}, {type: "keyUp", value}])}]}),
     close: () => { fox.errors.delete(context); return fox.send("browsingContext.close", {context}); }};
 }
+// Linux's WebKit plays with GStreamer, which can take the page down with it. Whether it has a decoder for the film differs from computer to
+// computer: here it is given none to play, and says so as one without does. No test in WebKit is about the film.
+const NO_FILM = process.platform === "linux" ? `Object.defineProperty(HTMLMediaElement.prototype, "src", {set() {}}); Object.assign(HTMLMediaElement.prototype, {load() {}, play: () => Promise.reject(new DOMException("No film here", "NotSupportedError"))});` : "";
 // The pages of one test share what the browser keeps, as tabs do.
 async function webkitTab(first, finger) {
-  const context = await (opened.getStore().context ??= webkit.newContext({viewport: {width: 1300, height: 900}, hasTouch: finger})), tab = await context.newPage(), errors = []; tab.on("pageerror", e => errors.push(e.stack || e.message)); await tab.addInitScript(first);
+  const context = await (opened.getStore().context ??= webkit.newContext({viewport: {width: 1300, height: 900}, hasTouch: finger})), tab = await context.newPage(), errors = []; tab.on("pageerror", e => errors.push(e.stack || e.message)); await tab.addInitScript(NO_FILM + first);
   return {errors, go: url => tab.goto(url, {waitUntil: "commit"}), js: code => tab.evaluate(c => window.X(c), code), raw: code => tab.evaluate(code), tap: () => tab.mouse.click(700, 2),
     size: (width, height) => tab.setViewportSize({width, height}), finger: at => tab.touchscreen.tap(at.x, at.y), close: () => tab.close()};
 }
@@ -1706,7 +1709,7 @@ const TESTS = {
   async "pairing: a timer on another channel than the one in use says what helps, until it has moved"() {
     const {t, set, press, follow, again, rows, help} = await apart("full"), id = "00000002", other = async () => (await rows()).filter(x => /channel/.test(x)).length;
     await until("said, without a course", async () => (await help()).length > 0); same("the rest are with the one in use: it is this one that moves", await help(), ["Not heard beside Start gate. Press Count laps here, and it changes channel after 5 minutes without laps. If not, update it."]); same("only of that one", await other(), 1);
-    await press("use", id); await until("in use", () => t.js(`inUse()?.id === "${id}"`)); same("nothing said by what was read of the one before", [await other(), await help()], [0, []]);
+    await t.stop(); await press("use", id); await until("in use", () => t.js(`inUse()?.id === "${id}"`)); same("nothing said by what was read of the one before", [await other(), await help()], [0, []]); await t.go();   // before the page has asked again
     await again(); await until("it is alone now", async () => await other() === 7); same("said once", await help(), ["Not heard beside Gate 2. They get the same channel after 5 minutes without laps. If not, update the timers."]);
     // While another one is asked the dongle is on that one's channel, and calls the rest apart.
     await set("key_s=2"); await press("row", id); await press("forget", id); await press("yes"); await until("asked", () => t.js(`tieStep() === "forgetting"`)); await again(); await t.js("askFollowed()"); same("no word meanwhile", [await other(), await help()], [0, []]); await until("over", () => t.js("!tieBusy()"));
