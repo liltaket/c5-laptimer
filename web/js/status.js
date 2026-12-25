@@ -12,7 +12,7 @@ function linkQuality(L) {
   const wait = word => ({q: 0, word, cls: "wait"});
   if (flying()) return wait("Paused");
   if (unread()) return {...wait("Cannot be read"), cls: "bad"};
-  if (!L?.up) return simBack() ? wait("Connecting") : restarting ? wait("Restarting") : /joining|stopping/.test(tieStep()) ? wait("Connecting") : inUse()?.guest ? wait(inUse().guest.round ? "In a round" : "In use") : tieBusy() || $("pair") ? wait("Pairing") : timerOff() ? wait("No link")
+  if (!L?.up) return simBack() ? wait("Connecting") : restarting ? wait("Restarting") : /joining|stopping/.test(tieStep()) ? wait("Connecting") : awayNow() ? wait("In use") : tieBusy() || $("pair") ? wait("Pairing") : timerOff() ? wait("No link")
     : updating() ? wait("Updating") : ties?.aside ? wait("Looking") : L?.polls && !joining() ? {...wait("No link"), cls: "bad"} : wait("Connecting");
   const to = dirQuality(L.to_timer, L.snr_floor), from = dirQuality(L.from_timer, L.snr_floor), q = Math.min(to || from, from || to);
   return {q, to, from, word: ["Weak", "Weak", "Good", "Strong"][q], cls: q < 2 ? "check" : "good"};

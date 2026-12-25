@@ -196,10 +196,10 @@ function zoomPilot(key) {
 function tickPractice(fresh) {
   const box = $("pbody"); if (view !== "timing" || mode !== "practice" || !box) return;
   const v = practiceStats(), stopped = stoppedAt() != null;
-  setText($("p-time"), clockParts(v.time)[0]); setText($("p-laps"), v.total);
+  const away = awayNow(); setText($("p-time"), away ? "–" : clockParts(v.time)[0]); setText($("p-laps"), v.total);
   morph($("p-fast"), v.fastest ? `<span class="fast">${sec(v.fastest)}</span><small>${esc(v.fast.name)}</small>` : "–");
-  const dot = $("p-dot"); if (dot) { dot.hidden = !v.active; dot.classList.toggle("still", stopped || !online() || receiverDown()); }
-  morph($("p-say"), stopped ? "Practice stopped" : v.active && st && !online() && !flying() ? noLink() : "Practice session");
+  const dot = $("p-dot"); if (dot) { dot.hidden = !v.active || away; dot.classList.toggle("still", stopped || !online() || receiverDown()); }
+  morph($("p-say"), away ? "Not counting" : stopped ? "Practice stopped" : v.active && st && !online() && !flying() ? noLink() : "Practice session");
   const btn = $("p-sessbtn"), stop = $("p-stop"); stop.hidden = !v.active; stop.disabled = !online(); morph(stop, stopped ? "Resume" : "Stop");
   if (btn) {
     btn.disabled = !online() || receiverDown();

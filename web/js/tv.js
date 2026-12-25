@@ -30,7 +30,7 @@ document.addEventListener("fullscreenchange", () => { if (!document.fullscreenEl
 function tvView() {
   const S = session(), now = timerNow();
   if (mode !== "race" && !busyState(S.state) && S.state !== "waiting") {
-    const v = practiceStats(); return {title: stoppedAt() == null ? "Practice" : "Practice stopped", sub: "", clock: v.time, rows: v.rows};
+    const v = practiceStats(); return {title: stoppedAt() == null ? "Practice" : "Practice stopped", sub: "", clock: awayNow() ? null : v.time, rows: v.rows};
   }
   const rd = roundSel === "session" ? S.rounds.at(-1) : shownRound(S), v = rd ? roundView(rd) : raceView(), last = rd === S.rounds.at(-1), live = !!rd && rd.start <= now && rd.end_ms == null;
   for (const r of v.rows) { lastSays(r, v.rows.find(x => x.isFast)?.best); r.cur = live && r.in && !r.done ? now - r.at : null; }
@@ -52,7 +52,7 @@ function drawTv() {
   const box = $("tv"); box.style.setProperty("--k", tvNarrow ||= tvLetters()); box.classList.toggle("race", !!race); box.classList.toggle("long", (one ? [one] : v.rows).some(tvLong));
   if (box.dataset.is !== `${!!one}` || !box.firstChild) { box.dataset.is = `${!!one}`; box.innerHTML = `<div class="tvtop"></div><div class="tvtopv"></div><div class="tvtools"><button data-tv="light" aria-label="Light or dark">${icon('<circle cx="12" cy="12" r="8.5"/><path fill="currentColor" d="M12 3.5a8.5 8.5 0 0 1 0 17z"/>')}</button><button data-tv="leave" aria-label="Leave the TV view">${icon('<path d="M6 6l12 12M18 6 6 18"/>')}</button></div><p class="tvwarn" role="alert"></p>${one ? `<div class="tvone"></div>` : `<div class="tvcols"></div><div class="tvrows"></div>`}`; tvEls.clear(); }
   const q = s => box.querySelector(s);
-  morph(q(".tvtop"), `${document.querySelector(".brand .gig").outerHTML}<div>${one ? `<h1>${chip(one.p.seat, one.p.mhz)}${given(one.p) || UNKNOWN_CUT}</h1>` : `<h1>${v.title}</h1><p>${v.sub ? esc(v.sub) : ""}</p>`}</div><div class="tvtime"><b class="t">${clockParts(v.clock)[0]}</b><span class="${cls}"><i></i>${word}</span></div>`);
+  morph(q(".tvtop"), `${document.querySelector(".brand .gig").outerHTML}<div>${one ? `<h1>${chip(one.p.seat, one.p.mhz)}${given(one.p) || UNKNOWN_CUT}</h1>` : `<h1>${v.title}</h1><p>${v.sub ? esc(v.sub) : ""}</p>`}</div><div class="tvtime"><b class="t">${v.clock == null ? "–" : clockParts(v.clock)[0]}</b><span class="${cls}"><i></i>${word}</span></div>`);
   morph(q(".tvwarn"), tvWarn ? `<b>${tvWarn.title}</b> ${String(tvWarn.text || "").replace(/<[^>]+>/g, "")}` : flying() ? "New laps show here when the simulator is off." : "");
   drawTvTop(q(".tvtopv"));
   if (one) return drawTvOne(q(".tvone"), one, race);

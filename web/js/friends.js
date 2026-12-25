@@ -2,6 +2,7 @@
 // A timer goes to whoever pressed last, also with its owner there, but never in a round. The dongle tells which there are near
 // (/api/timers: others), and why one that was used is gone (back). Its name, update, power and detection stay its owner's.
 const theirs = () => inUse()?.mine === false;   // the one in use is a friend's
+const awayNow = () => !!inUse()?.guest;   // one's own, and a friend uses it: nothing here is counted
 const friends = () => followed && reachable && performance.now() - followedGot < FOLLOWED_MS ? followed.others.filter(o => !tieOf(o.id)).sort((a, b) => b.alone - a.alone || b.rssi - a.rssi) : [];
 const ownersTimer = owner => owner ? `${owner}'s timer` : "Somebody's timer";
 const friendName = o => `${ownersTimer(o.owner)}${friends().some(x => x.id !== o.id && x.owner === o.owner) ? ` ${o.id.slice(-4)}` : ""}`;
@@ -17,7 +18,7 @@ function guestText({guest: g}) {
 }
 function guestBtns(t, off, small) {
   const asks = tieStep() === "stopping" && ties.step_id === t.id, btn = (text, act) => small ? `<button class="lnk" data-tie="${act}" data-id="${t.id}">${text}</button>` : tieBtn(text, act, t.id, {off});
-  return asks ? small ? "" : tieBtn("Taking it back…", "take", t.id, {busy: true}) : [t.guest.back ? "" : btn("Take it back", "take"), t.guest.round ? btn("Stop it", "stop") : ""].join(small ? "&ensp;" : "");
+  return asks ? small ? "" : tieBtn("Taking it back…", "take", t.id, {busy: true}) : [t.guest.back ? "" : btn(t.guest.round ? "Take it after the round" : "Take it back", "take"), t.guest.round ? btn("Stop the round", "stop") : ""].join(small ? "&ensp;" : "");
 }
 // Why Start cannot be pressed on the timer in use, or "". That a round runs, or that the link is down, the page knows sooner by itself.
 function startNot() {
