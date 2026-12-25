@@ -157,6 +157,7 @@ extern "C" void app_main(void) {
     heap("start");
     pairesp::seedRandom();   // while nothing uses the ADC: power::begin() does
     storage::begin();   // before the modules below read their settings
+    leds::load();
     // The cells have no protection board: the charge limits and the
     // low-battery cut-off run in every mode, safe mode included.
     power::begin();

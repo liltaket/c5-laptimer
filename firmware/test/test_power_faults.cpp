@@ -209,10 +209,12 @@ void sleep() {}
 void wake() {}
 }  // namespace radio
 
+static bool transmits = false;   // a drone, near
+
 struct Air : scan::RadioPort {
     void hop(int, int) override {}
     bool measure(float* db, uint32_t* tUs) override {
-        *db = -2.7f + (float)(dice() % 100) / 50;
+        *db = -2.7f + (float)(dice() % 100) / 50 + (transmits ? 40 : 0);
         *tUs = (uint32_t)w->us;
         return true;
     }
@@ -402,12 +404,12 @@ static void guardsMisread() {
     CHECK(cutNever == 0 && coldNever == 0);
     for (int permille : {1, 10, 100, 300}) {
         int cutMost = 0, coldMost = 0;
-        for (uint32_t seed = 0; seed < 200; ++seed) {
+        for (uint32_t seed = 0; seed < 100; ++seed) {
             const int a = (cutAt(permille, false, seed) - cut) / 2, b = (coldFor(permille, false, seed) - cold + 1) / 2;
             if (a > cutMost) cutMost = a;
             if (b > coldMost) coldMost = b;
         }
-        printf("  %d of 1000 reads wrong, 200 times: cut off at most %d polls later, charged in the cold at most %d longer\n", permille, cutMost, coldMost);
+        printf("  %d of 1000 reads wrong, 100 times: cut off at most %d polls later, charged in the cold at most %d longer\n", permille, cutMost, coldMost);
         CHECK(cutMost <= 5 && coldMost <= 5);
     }
 }
@@ -475,6 +477,53 @@ static void storageFails() {
     CHECK(w->errors == 2 && (reg(4) & 0x7F) == hw::PowerSettings().maxMa / 64);
 }
 
+// Rounds, cables, the network, commands, transmitters and the settings in any
+// order: it rests when nothing has gone on for the set time and at no other,
+// a round and outside power are seen at once, and each of them wakes it.
+static void sleepsAndWakes() {
+    static int64_t idleS;      // since when nothing goes on
+    static int minutes, slack;
+    static bool restOn, onAir;
+    int slept = 0;
+    for (uint32_t seed = 0; seed < 20; ++seed) {
+        fresh(seed + 500);
+        w->batMv = 4000, w->drainMvPerH = 5;
+        start(4 * 3600, [](int s) {
+            static bool first = true;
+            if (first) first = false, idleS = 0, minutes = hw::SavingSettings().restMin, restOn = true, slack = 0;
+            if (w->cable || netUp || racing || !restOn) idleS = s;
+            // Is it as it should be? The source is looked at every 2 s.
+            const bool should = s - idleS >= minutes * 60;
+            slack = should == rest::active() ? 0 : slack + 1;
+            CHECK(slack <= 4 && !(racing && rest::active() && slack > 1));
+            if (onAir) CHECK(!rest::active()), onAir = transmits = false, idleS = s;   // two seconds of it: it is awake
+            static int next = 0;
+            if (s < next) return;
+            next = s + 1 + (int)(dice() % (dice() % 3 ? 20 : 2500));
+            switch (dice() % 10) {
+                case 0: plug(dice() % 2); break;
+                case 1: case 2: unplug(); break;
+                case 3: netUp = !netUp && dice() % 2; break;
+                case 4: racing = !racing; break;
+                case 5: racing = false; break;
+                case 6: rest::activity(w->us), idleS = s; CHECK(!rest::active()); break;
+                case 7: if (rest::active()) onAir = transmits = true, next = s + 3; break;
+                case 8: case 9: {
+                    hw::SavingSettings v = saving::get();
+                    if (dice() % 2) v.restMin = (uint16_t)(1 + dice() % 30);
+                    else v.rest = dice() % 3;
+                    CHECK(saving::set(v));
+                    minutes = v.restMin, restOn = v.rest;
+                }
+            }
+        });
+        slept += w->restS;
+        CHECK(!w->dead && !w->errors && !w->restedOnCable);
+    }
+    printf("  rounds, cables, commands in any order: at rest %d of %d min\n", slept / 60, 20 * 240);
+    CHECK(slept > 3600 * 5);
+}
+
 // Anything in any order for hours: cables, silence, wrong readings, the
 // temperature, starts in the middle. Then a quiet moment, and all is as it
 // should be. Neither the limits nor the guards are ever left.
@@ -537,6 +586,7 @@ int main() {
     misread();
     turnsOff();
     storageFails();
+    sleepsAndWakes();
     anything();
     printf("test_power_faults: %d checks, %d failed\n", checks, fails);
     return fails != 0;

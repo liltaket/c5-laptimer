@@ -2,20 +2,18 @@
 
 #include <string.h>
 
+#include "bytes.h"
 #include "channels.h"
 
 namespace laps {
 namespace {
 
+using namespace bytes;
+
 constexpr uint8_t kMagic[4] = {'C', '5', 'L', 'P'};
 constexpr unsigned kTries = 3;   // places a record is written to before it fails
 constexpr unsigned kMhzOver = 4096;
 static_assert(channels::kMinMhz > kMhzOver && channels::kMaxMhz < 2 * kMhzOver, "a channel is this and 12 bits");
-
-void put16(uint8_t* p, uint32_t v) { p[0] = (uint8_t)v, p[1] = (uint8_t)(v >> 8); }
-void put32(uint8_t* p, uint32_t v) { put16(p, v), put16(p + 2, v >> 16); }
-uint16_t get16(const uint8_t* p) { return (uint16_t)(p[0] | p[1] << 8); }
-uint32_t get32(const uint8_t* p) { return get16(p) | (uint32_t)get16(p + 2) << 16; }
 
 uint32_t crc32(const uint8_t* p, size_t n, uint32_t number) {
     uint32_t c = ~number;

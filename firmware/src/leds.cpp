@@ -29,10 +29,9 @@
 #include "hwapi.h"
 #include "led_wire.h"
 #include "lora.h"
-#include "nvs.h"
-#include "nvs_flash.h"
 #include "power.h"
 #include "signals.h"
+#include "storage.h"
 
 namespace leds {
 namespace {
@@ -413,20 +412,6 @@ void post(uint8_t e) {
     if (events) xQueueSend(events, &e, 0);
 }
 
-void defaults(Settings& s) {
-    // By channel, 1 to 8: red, orange, yellow, green, teal, blue, violet, pink.
-    // The web page's LAMPS has the same list.
-    static const uint8_t kChannelColours[kPilots][3] = {
-        {255, 0, 0}, {255, 80, 0}, {255, 176, 0}, {0, 255, 0},
-        {0, 255, 160}, {0, 80, 255}, {110, 0, 255}, {255, 0, 120}};
-    s = Settings();
-    s.brightness = 100;
-    s.idle[0] = 0, s.idle[1] = 0, s.idle[2] = 255;
-    memcpy(s.pilot, kChannelColours, sizeof s.pilot);
-    s.flashMs = 400;
-    s.beep = false;
-}
-
 struct Stored {
     uint8_t version;
     Settings settings;
@@ -438,6 +423,14 @@ void dark() {
     if (lineUp()) sendDark();
 }
 
+void load() {
+    Stored stored;
+    const esp_err_t e = storage::load("c5ui", "leds", &stored, sizeof stored);
+    if (e == ESP_OK && stored.version == kVersion) current = stored.settings;
+    else if (e != ESP_ERR_NVS_NOT_FOUND) ESP_LOGE(kTag, "stored LED settings unreadable: the defaults apply");
+    if (current.brightness > 100) current.brightness = 100;
+}
+
 void begin() {
     void* mem = heap_caps_calloc_prefer(1, sizeof(State), 2, MALLOC_CAP_RTCRAM, MALLOC_CAP_8BIT);
     if (!mem) {
@@ -445,17 +438,6 @@ void begin() {
         return;
     }
     st = new (mem) State();
-    defaults(current);
-    nvs_handle_t h;
-    if (nvs_flash_init() == ESP_OK && nvs_open("c5ui", NVS_READONLY, &h) == ESP_OK) {
-        Stored stored;
-        size_t size = sizeof stored;
-        if (nvs_get_blob(h, "leds", &stored, &size) == ESP_OK && size == sizeof stored && stored.version == kVersion)
-            current = stored.settings;
-        nvs_close(h);
-    }
-    if (current.brightness > 100) current.brightness = 100;
-
     if (!lineUp()) return;
 
     ledc_timer_config_t timer = {};
@@ -575,12 +557,8 @@ bool set(const Settings& s, bool persist) {
     current = v;
     portEXIT_CRITICAL(&lock);
     if (!persist) return true;
-    nvs_handle_t h;
-    if (nvs_open("c5ui", NVS_READWRITE, &h) != ESP_OK) return false;
-    Stored stored = {kVersion, v};
-    bool ok = nvs_set_blob(h, "leds", &stored, sizeof stored) == ESP_OK && nvs_commit(h) == ESP_OK;
-    nvs_close(h);
-    return ok;
+    const Stored stored = {kVersion, v};
+    return storage::save("c5ui", "leds", &stored, sizeof stored);
 }
 
 }  // namespace leds

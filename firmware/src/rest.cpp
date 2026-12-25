@@ -10,6 +10,7 @@
 #include "leds.h"
 #include "mode_log.h"
 #include "power.h"
+#include "power_logic.h"
 #include "radio.h"
 #include "rest_logic.h"
 #include "saving.h"
@@ -36,7 +37,7 @@ void readSource(int64_t nowUs) {
     sourceReadUs = nowUs;
     hw::Power p;
     power::snapshot(p);
-    batteryOnly = power::batteryOnly();
+    batteryOnly = powerlogic::batteryOnly(p);
     cable = eth::online();
     settings = saving::get();
     if (p.low != low) {

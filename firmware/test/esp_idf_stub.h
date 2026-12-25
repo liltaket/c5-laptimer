@@ -44,7 +44,10 @@ inline void vTaskPrioritySet(TaskHandle_t, UBaseType_t) {}
 #ifdef TEST_HAS_TASKS   // the test runs them itself (test_no_ethernet.cpp)
 int xTaskCreate(void (*)(void*), const char*, int, void*, int, TaskHandle_t*);
 #else
-inline int xTaskCreate(void (*)(void*), const char*, int, void*, int, TaskHandle_t*) { return pdPASS; }
+inline const char* noTask = nullptr;   // this one does not start
+inline int xTaskCreate(void (*)(void*), const char* name, int, void*, int, TaskHandle_t*) {
+    return noTask && !strcmp(noTask, name) ? pdFALSE : pdPASS;
+}
 #endif
 void vTaskDelay(TickType_t ms);
 

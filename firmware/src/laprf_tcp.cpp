@@ -73,18 +73,29 @@ void closeClient(const char* why) {
     client = -1;
 }
 
-void serverTask(void*) {
-    int listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    int on = 1;
-    setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
+// -1: not now.
+int listenOnPort() {
+    const int s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s < 0) return -1;
+    const int on = 1;
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
     sockaddr_in addr = {};
     addr.sin_family = AF_INET;
     addr.sin_port = htons(kPort);
     addr.sin_addr.s_addr = htonl(INADDR_ANY);
-    if (bind(listener, (sockaddr*)&addr, sizeof addr) != 0 || listen(listener, 1) != 0) {
-        ESP_LOGE(kTag, "cannot listen on TCP %d", kPort);
-        vTaskDelete(nullptr);
-        return;
+    if (bind(s, (sockaddr*)&addr, sizeof addr) == 0 && listen(s, 1) == 0) return s;
+    close(s);
+    return -1;
+}
+
+void serverTask(void*) {
+    const int on = 1;
+    int listener = listenOnPort();
+    if (listener < 0) {
+        // Not given up: a task that deletes itself keeps its stack while the timer scans.
+        ESP_LOGE(kTag, "cannot listen on TCP %d (errno %d), tried again every 10 s", kPort, errno);
+        while (listener < 0) vTaskDelay(pdMS_TO_TICKS(10000)), listener = listenOnPort();
+        ESP_LOGW(kTag, "listening on TCP %d after all", kPort);
     }
     Socket out = {-1, 0};
     bool waitWritable = false;
