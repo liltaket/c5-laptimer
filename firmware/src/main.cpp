@@ -28,7 +28,6 @@
 #include "radio.h"
 #include "saving.h"
 #include "scan_core.h"
-#include "scan_lend.h"
 #include "storage.h"
 #include "sdkconfig.h"
 #include "timing.h"
@@ -123,6 +122,27 @@ bool bringUp() {
     return dump::seed(kCheckSamples) && meters && wifi && live;
 }
 
+// ---- sharing the CPU (c5lt.h, task priorities) ---------------------------
+
+TaskHandle_t scanTask;
+esp_timer_handle_t lendTimer;
+
+void endLend(void*) { vTaskPrioritySet(scanTask, c5lt::kScanPriority); }
+
+// Between two scan cycles, once per kScanSliceUs: the tasks below the scan
+// that are ready run now, for kLendUs at most. With none ready this returns
+// at once.
+void lendIfDue(int64_t& sliceStartUs) {
+    if (esp_timer_get_time() - sliceStartUs < c5lt::kScanSliceUs) return;
+    ESP_ERROR_CHECK(esp_timer_start_once(lendTimer, c5lt::kLendUs));
+    vTaskPrioritySet(nullptr, c5lt::kLendPriority);   // the ready tasks above it run now
+    // Back here once none of them is ready, or endLend has run.
+    esp_timer_stop(lendTimer);   // fails harmlessly if it has fired
+    vTaskPrioritySet(nullptr, c5lt::kScanPriority);
+    esp_task_wdt_reset();   // the loop is alive and the tasks below it have had their turn
+    sliceStartUs = esp_timer_get_time();
+}
+
 }  // namespace
 
 uint16_t c5lt::bootId() {
@@ -193,14 +213,18 @@ extern "C" void app_main(void) {
                   "the scan loop needs an 8 KB main task stack: delete the stale sdkconfig.<env> so "
                   "sdkconfig.defaults applies");
     vTaskPrioritySet(nullptr, c5lt::kScanPriority);
-    lend::begin();
+    scanTask = xTaskGetCurrentTaskHandle();
+    esp_timer_create_args_t lend = {};
+    lend.callback = endLend;
+    lend.name = "scan_lend";
+    ESP_ERROR_CHECK(esp_timer_create(&lend, &lendTimer));
     const bool radioOk = bringUp();
     timing::begin(scanRadio, radioOk);
     heap("radio");
-    ESP_ERROR_CHECK(esp_task_wdt_add(nullptr));   // fed in lend::ifDue (sdkconfig.defaults)
+    ESP_ERROR_CHECK(esp_task_wdt_add(nullptr));   // fed in lendIfDue (sdkconfig.defaults)
     int64_t sliceStartUs = esp_timer_get_time();
     for (;;) {
         timing::step();
-        lend::ifDue(sliceStartUs);
+        lendIfDue(sliceStartUs);
     }
 }

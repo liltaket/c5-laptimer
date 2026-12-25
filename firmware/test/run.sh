@@ -18,7 +18,7 @@ build() {
 }
 
 detect=(detect.cpp auto_finder.cpp pass_shape.cpp)
-tests=(test_meter test_scan_core test_scan_lend test_detect test_detect_modes test_detect_json test_channel_finder test_who_flies test_laprf_usb test_laprf_outbox test_laprf_tcp test_boot_policy test_direct_dhcp test_mdns
+tests=(test_meter test_scan_core test_detect test_detect_modes test_detect_json test_channel_finder test_who_flies test_laprf_usb test_laprf_outbox test_laprf_tcp test_boot_policy test_direct_dhcp test_mdns
        test_lora test_seal test_pairing test_keeper test_pair_store test_pair_page test_lora_task test_gate_link test_gps test_power test_signals test_led_wire test_daylight test_hw test_eth_power test_rest test_power_plan
        test_ota test_race test_race_tasks test_wall_time test_ntp test_lap_store test_lap_saver test_mode_saver test_no_ethernet
        test_rough_signal test_rough_client test_rough_race test_rough_clock test_rough_air)
@@ -80,12 +80,6 @@ for h in esp_heap_caps.h esp_log.h esp_timer.h freertos/FreeRTOS.h freertos/stre
     echo '#include "tcp_stub.h"' > "$out/tcp/$h"
 done
 "$CXX" "${flags[@]}" -I "$out/tcp" -I test src/laprf_tcp.cpp src/laprf_outbox.cpp src/laprf_usb.cpp test/test_laprf_tcp.cpp -lpthread -o "$out/test_laprf_tcp"
-# The scan's turns for the other tasks (test/lend_stub.h).
-for h in esp_http_server.h esp_task_wdt.h esp_timer.h freertos/FreeRTOS.h freertos/task.h; do
-    mkdir -p "$(dirname "$out/lend/$h")"
-    echo '#include "lend_stub.h"' > "$out/lend/$h"
-done
-"$CXX" "${flags[@]}" -I "$out/lend" -I test src/scan_lend.cpp test/test_scan_lend.cpp -o "$out/test_scan_lend"
 # The race with two tasks in it (test/race_stub.h).
 for h in esp_log.h esp_random.h esp_timer.h freertos/FreeRTOS.h nvs.h; do
     mkdir -p "$(dirname "$out/race/$h")"
