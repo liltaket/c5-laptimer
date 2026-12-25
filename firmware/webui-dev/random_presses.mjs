@@ -67,7 +67,7 @@ const TOOLS = `{
     const bad = [], add = (what, x) => bad.push(what + ": " + String(x).replace(/\\s+/g, " ").slice(0, 300)), text = document.body.innerText;
     for (const f of FAULTS.splice(0)) add("fault", f);
     if (PWNED) add("a name was run as code", PWNED);
-    const odd = text.match(/.{0,40}(\\bundefined\\b|\\bNaN\\b|\\[object|\\bInfinity\\b|\\bnull\\b|-\\d+:\\d\\d\\b).{0,40}/); if (odd) add("odd words", odd[0]);
+    const odd = text.match(/.{0,40}(\\bundefined\\b|\\bNaN\\b|\\[object|\\bInfinity\\b|\\bnull\\b|-\\d+:\\d\\d\\b).{0,40}/); if (odd) add("odd words", location.hash + " " + mode + " " + odd[0] + " in " + [...document.querySelectorAll("body *")].filter(e => e.innerText?.includes(odd[1])).slice(-3).map(e => e.outerHTML.slice(0, 160)).join(" < "));
     for (const e of document.querySelectorAll("[title],[aria-label]")) for (const k of ["title", "aria-label"]) if (/\\bundefined\\b|\\bNaN\\b|\\[object|\\bInfinity\\b/.test(e.getAttribute(k))) add("odd words in " + k, e.getAttribute(k));
     if (tv === null && ($("main").innerText.trim().length < 4 || !$("main").checkVisibility())) add("empty view", location.hash + " " + view + " " + mode);
     const ids = {}; for (const e of document.querySelectorAll("[id]")) ids[e.id] = (ids[e.id] || 0) + 1; for (const k in ids) if (ids[k] > 1) add("the same id twice", k);
@@ -77,14 +77,14 @@ const TOOLS = `{
   };
   // What still waits, once everything answers again.
   window.waits = () => {
-    const w = {offline: !online() && !flying(), reading, late: performance.now() - gotAt > 3000, onWay: onWay.length > 0, start: !!startWait, race: !!raceSent, seats: !!seatWay, kept: keptBusy || keptAgain || keptLate, list: kept !== null && !listRead(), goggles: gogBusy, past: pastBusy, calling: calling && !queue.length ? false : queue.length > 0, hunt: false, clock: clockBusy};
+    const w = {offline: !online() && !flying(), reading, late: performance.now() - gotAt > 3000, onWay: onWay.length > 0, start: !!startWait, race: !!raceSent, seats: !!seatWay, kept: keptBusy || keptLate || !!kept && keptTag != null && keptAgain, list: kept !== null && !listRead(), goggles: gogBusy, past: pastBusy, calling: calling && !queue.length ? false : queue.length > 0, hunt: false, clock: clockBusy};
     return Object.keys(w).filter(k => w[k]);
   };
   // Whose each pass is that lies ten seconds back, by name and by who that is; and what a user can have changed about it.
-  const seat = sit; window.SAT = []; sit = (id, to, back) => { SAT.push(prefs.seated.indexOf(id), to); return seat(id, to, back); };
+  const seat = sit; window.SAT = []; sit = (id, to, back) => { SAT.push([boot(), prefs.seated.indexOf(id)], [boot(), to]); return seat(id, to, back); };
   window.owners = () => {
     const by = flown(), own = {}; for (const [key, list] of by) for (const x of list) own[x.seat + ":" + x.ms] = [key, nameOf(key).toLowerCase(), x.ms < timerNow() - 10000];
-    return {boot: boot(), store: kept?.store, set: JSON.stringify([sessionFrom(), stops(), takenOut(), prefs.minLap, prefs.maxLap]), own, stray: [...flownOf.stray], close: passes.filter(p => p.boot === boot() && passes.some(q => q.boot === p.boot && q.seat === p.seat && q.ms < p.ms && p.ms - q.ms < prefs.minLap)).map(p => p.seat + ":" + p.ms), sat: SAT.splice(0).filter(i => i >= 0), n: passes.length};
+    return {boot: boot(), log: JSON.stringify(prefs.flew[boot()] ?? null), store: kept?.store, set: JSON.stringify([sessionFrom(), stops(), takenOut(), prefs.minLap, prefs.maxLap]), own, stray: [...flownOf.stray], close: passes.filter(p => p.boot === boot() && passes.some(q => q.boot === p.boot && q.seat === p.seat && q.ms < p.ms && p.ms - q.ms < prefs.minLap)).map(p => p.seat + ":" + p.ms), sat: SAT.splice(0).filter(([, i]) => i >= 0).map(x => x.join(":")), n: passes.length};
   };
   window.lapsNow = () => {   // each pass of this session, and under whom it is counted
     const by = flown(), all = [...by.values()].flat(), n = new Map(); for (const x of all) { const k = x.seat + ":" + x.ms; n.set(k, (n.get(k) || 0) + 1); }
@@ -163,19 +163,19 @@ export function randomPresses({open, serve, until, sleep, lost, MOCK, PUB, chrom
     const kinds = new Set(), tellOf = (list, t, step) => { for (const what of list) { const kind = what.replace(/\d+/g, "#").slice(0, 160); if (kinds.has(kind)) continue; kinds.add(kind); found.push({kind, what, tab: t?.no, step}); if (!quiet) console.log(`      seed ${seed}, step ${step}, tab ${t?.no}: ${what}`); } };
     const errorsOf = t => t.errors.splice(0).map(x => `thrown: ${x}`);
     // A pass that has been somebody's for ten seconds stays theirs, in every tab, over a reload and when its timer is in use again,
-    // unless somebody was seated on its channel or moved from there, or the dongle has another list; and it does not vanish while the session is the same, unless a pass that came late lies
-    // closer before it than the shortest lap.
+    // unless somebody was seated on its channel or moved from there while that timer was in use, or the dongle has another list; and it does not vanish while the session is the same, unless a pass that came late lies
+    // closer before it than the shortest lap. One that was nobody's before this page had read the dongle's list may get a name from it.
     const owned = async (t, step) => {
-      const now = await t.js("owners()"), key = `${t.no}:${now.boot}`, old = was[key]; (old && old.store !== now.store ? [0, 1, 2, 3, 4, 5, 6, 7] : now.sat).forEach(i => { touched[i] = step; }); was[key] = now; if (!old) return [];
-      const bad = []; for (const p in old.own) { if (step - (touched[p[0]] ?? -99) < 30) continue; const a = old.own[p], b = now.own[p]; if (!a[2]) continue; if (b ? a[0] !== b[0] && a[1] !== b[1] : old.set === now.set && !now.stray.includes(p) && !now.close.includes(p)) bad.push([p, a, b || "gone"]); }
-      return bad.length ? [`whose laps they are has changed: ${bad.length} of ${Object.keys(old.own).length}, the first ${JSON.stringify(bad[0])}, ${now.n} passes in the page, before ${old.n}`] : [];
+      const now = await t.js("owners()"), key = `${t.no}:${now.boot}`, old = was[key]; now.sat.forEach(x => { touched[x] = step; }); if (old && old.store !== now.store) touched.all = step; was[key] = now; if (!old) return [];
+      const bad = []; for (const p in old.own) { if (step - Math.max(touched.all ?? -99, touched[`${now.boot}:${p[0]}`] ?? -99) < 30) continue; const a = old.own[p], b = now.own[p]; if (!a[2] || old.log === "null" && a[0] === "s" + p[0]) continue; if (b ? a[0] !== b[0] && a[1] !== b[1] : old.set === now.set && !now.stray.includes(p) && !now.close.includes(p)) bad.push([p, a, b || "gone"]); }
+      return bad.length ? [`whose laps they are has changed: ${bad.length} of ${Object.keys(old.own).length}, the first ${JSON.stringify(bad[0])}, ${now.n} passes in the page, before ${old.n}; seated ${now.log.slice(0, 300)}, before ${old.log.slice(0, 300)}`] : [];
     };
     const calm = async step => {
       for (const k in net) net[k] = 0; for (const q of [...gate ? USUAL.gate : [], ...USUAL.both]) await tell(q);
       for (const t of tabs) await t.js(`DISK = ""; if (HIDE) { HIDE = false; document.dispatchEvent(new Event("visibilitychange")); } 0`).catch(() => ready(t));
       if (gate && seed % 2) await switchTo(0);   // the first of its timers is heard; one that a press has forgotten, or another, need not be
       const from = Date.now(), here = !gate || !!(await fetch(`${at}/api/pair`).then(r => r.json()).catch(() => null))?.timers?.length; let left = [];
-      for (const t of tabs) { for (;;) { left = await t.js(`waits()${here ? "" : ".filter(w => !/offline|reading|late/.test(w))"}`).catch(async e => { await ready(t); return [String(e.message)]; }); if (!left.length || Date.now() - from > 32000) break; await sleep(250); } if (left.length) tellOf([`still waits 32 s after all is well: ${left} (${await t.js(`JSON.stringify([st?.cmd, location.hash, mode, ties && ties.step, sim && sim.state, session().state])`).catch(e => e.message)})`], t, step); }
+      for (const t of tabs) { for (;;) { left = await t.js(`waits()${here ? "" : ".filter(w => !/offline|reading|late/.test(w))"}`).catch(async e => { await ready(t); return [String(e.message)]; }); if (!left.length || Date.now() - from > 32000) break; await sleep(250); } if (left.length) tellOf([`still waits 32 s after all is well: ${left} (${await t.js(`JSON.stringify([st?.cmd, location.hash, mode, ties && ties.step, sim && sim.state, session().state, {busy: keptBusy, again: keptAgain, late: keptLate, tag: keptTag, has: kept?.tag, rest: keptRest - performance.now(), refused: keptNo, unsent: kept && Object.keys({...itemsNow(), ...kept.as}).filter(k => itemsNow()[k] !== kept.as[k])}])`).catch(e => e.message)})`], t, step); }
       // The passes of this start of the timer: the mock's, each once. Those of the last second may still be on their way.
       if (left.length) return;
       for (const t of tabs) {
@@ -199,7 +199,7 @@ export function randomPresses({open, serve, until, sleep, lost, MOCK, PUB, chrom
       const t = tabs[n % tabs.length]; let did = null;
       if (what === "press" || what === "text" || what === "aim") {
         const name = typeof x === "string" ? x : await t.js(`leastPressed(${x}, ${what === "aim" ? AIM : what === "text" ? "/^(input|textarea|select)/" : "null"}, ${JSON.stringify(often)}) || leastPressed(${x}, null, {})`), kind = name.replace(/\d+/g, "#"), said = name && await t.js(`press(${JSON.stringify(name)}, ${JSON.stringify(value)})`); often[kind] = (often[kind] || 0) + 1;
-        if (/"putback/.test(name)) for (let i = 0; i < 8; i++) touched[i] = step;   // the list from before comes back, with its seats
+        if (/"putback/.test(name)) touched.all = step;   // the list from before comes back, with its seats
         did = [what, n, said || x, value, rest];
       }
       else if (what === "hash") await t.js(`location.hash = ${JSON.stringify(value)}; 0`);
@@ -219,7 +219,7 @@ export function randomPresses({open, serve, until, sleep, lost, MOCK, PUB, chrom
         for (const t of tabs) net[t.no] = 0;
       }
       else if (what === "clock") await t.js(`OFF = ${value}; 0`);
-      else if (what === "store") { for (let i = 0; i < 8; i++) touched[i] = step; await t.js(`DISK = ""; localStorage.setItem(${JSON.stringify(value[0])}, ${JSON.stringify(value[1])}); setTimeout(() => location.reload()); 0`); await sleep(400); await ready(t); }
+      else if (what === "store") { touched.all = step; await t.js(`DISK = ""; localStorage.setItem(${JSON.stringify(value[0])}, ${JSON.stringify(value[1])}); setTimeout(() => location.reload()); 0`); await sleep(400); await ready(t); }
       else if (what === "disk") await t.js(`DISK = ${JSON.stringify(value)}; 0`);
       else if (what === "voices") await t.js(`{ const s = speechSynthesis, all = s.getVoices(); s.getVoices = () => ${x < .5} ? [] : all.slice(0, 1); s.dispatchEvent(new Event("voiceschanged")); } 0`);
       trace.push(did || [what, n, x, value, rest]); await sleep(rest);

@@ -2544,6 +2544,14 @@ const TESTS = {
     await t.js(`addPerson("Zed")`); await until("Zed", async () => /Zed/.test(await text())); await sleep(500);
     await t.js(`{ const f = fetch; let n = 0; window.fetch = (u, o) => /api.kept/.test(u) && o?.method === "POST" && !n++ ? Promise.reject(Error("gone")) : f(u, o); addPerson("Anna"); }`); await until("Anna", async () => /Anna/.test(await text()), 5000);
   },
+  async "kept: a change made while the dongle's answers say nothing of its list goes in with the next one that does"() {
+    const mock = serve("--gate"), at = `http://127.0.0.1:${MOCK + mock}`, t = await open("kept-31", {mock}), text = () => fetch(`${at}/api/kept`).then(r => r.text()); await until("read", () => t.js("!!kept && listRead() && !keptBusy"));
+    const bare = on => t.js(`{ window.realFetch ??= fetch; window.fetch = !${on} ? realFetch : async (u, o) => { const r = await realFetch(u, o); return /api.state/.test(u) ? new Response(await r.text(), {status: r.status}) : r; }; 0 }`);
+    await bare(true); await until("no list", () => t.js("keptTag === null")); await t.js(`addPerson("Zed"); 0`); await bare(false); await until("Zed", async () => /Zed/.test(await text()), 5000);
+    // Also one made while another is on its way, and the answer without the list comes in between.
+    await until("sent", () => t.js("!keptBusy && !keptAgain && listRead()")); await t.js(`{ const f = fetch; let n = 0; window.fetch = async (u, o) => { const r = await f(u, o); if (/api.kept/.test(u) && o?.method === "POST" && !n++) { addPerson("Anna"); syncKept(null, Date.now()); } return r; }; addPerson("Bo"); } 0`);
+    await until("Anna", async () => /Bo/.test(await text()) && /Anna/.test(await text()), 5000); await until("and it is over", () => t.js("!keptBusy && !keptAgain && !keptLate"), 3000);
+  },
   async "kept: a change that the dongle has no memory for just now is told once and sent again by itself"() {
     const mock = serve("--gate"), at = `http://127.0.0.1:${MOCK + mock}`, t = await open("kept-24", {mock, path: "?mode=practice&quiet"}), text = () => fetch(`${at}/api/kept`).then(r => r.text()); await until("read", () => t.js("!!kept && listRead() && !keptBusy"));
     await t.js(`{ window.POSTS = []; window.TOLD = []; const f = fetch, say = toast; toast = (m, ...a) => { TOLD.push(m); return say(m, ...a); }; window.fetch = (u, o) => { if (!/api.kept/.test(u) || o?.method !== "POST") return f(u, o); POSTS.push(performance.now()); if (POSTS.length < 3) syncKept(keptTag, performance.now());   /* another answer of the dongle comes meanwhile */ return POSTS.length > 2 ? f(u, o) : Promise.resolve(new Response('{"ok":false,"error":"no memory"}', {status: 503})); }; addPerson("Anna"); }`);
