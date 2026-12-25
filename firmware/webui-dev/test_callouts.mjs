@@ -1471,7 +1471,7 @@ const TESTS = {
     await t.js(`document.querySelector("[data-spot]:not(.free)").click()`); await until("picked up", () => t.js("!!moving")); await t.js(`document.querySelector("[data-act=stay]").click()`); same("as before", await t.js("[moving, JSON.stringify(prefs.heats), !!document.querySelector('[data-spot].free')]"), [null, was, false]);
   },
   async "pairing: Cancel stands beside Blink at every step until the colours, and calls it off"() {
-    const {t, pair, set, said, press} = await tied("cancel"), no = () => t.js(`(() => { const g = document.querySelector("#pair .ghost"); return [g.textContent, g.dataset.tie, getComputedStyle(g).visibility, g.disabled]; })()`), CANCEL = ["Cancel", "shut", "visible", false];
+    const {t, pair, set, said, press} = await tied("cancel"), no = () => t.js(`(() => { const g = document.querySelector("#pair .ghost"); g.getAnimations().forEach(a => a.finish()); return [g.textContent, g.dataset.tie, getComputedStyle(g).visibility, g.disabled]; })()`), CANCEL = ["Cancel", "shut", "visible", false];
     await set("find_s=2"); await press("first"); await until("while it looks", async () => JSON.stringify(await no()) === JSON.stringify(CANCEL)); await said("Is this your timer?"); same("before Blink", await no(), CANCEL); await set("fail=exchanging&why=the+timer+did+not+answer"); await press("blink"); same("while it asks", await no(), CANCEL);
     await until("why", () => t.js(`/did not answer/.test(document.querySelector("#pair .mid").textContent)`), 20000); same("after a fault", await no(), CANCEL); await press("blink"); await until("asked again", async () => (await pair()).step === "exchanging"); await press("shut"); same("closed", await t.js(`!!$("pair")`), false); await until("and called off", async () => (await pair()).step === "idle");
   },
@@ -1860,11 +1860,12 @@ const TESTS = {
   },
   async "kept: Practice at a timer goes only when the dongle's list of its timers is without it"() {
     const w = await twoTimers("lists", "pair?scene=two&hear_s=0"), t = w.t, items = async () => (await (await fetch(`${w.at}/api/kept`)).text()).split("\n").map(l => l.split("\t")[0]).filter(k => /^(flew|session)\//.test(k)).sort(), gone = "77E0A102";
+    await t.js(`{ const real = api; window.pairSays = () => new Promise(() => {}); api = (p, ...a) => p === "/api/pair" && pairSays ? pairSays(() => real(p, ...a)) : real(p, ...a); } tiesBusy = null; ties = null; 0`);   // read while the page does not know the dongle's timers: what is there then is the page's to remove
     const calm = async () => { await t.js("savePrefs()"); await sleep(400); await until("handed over", () => t.js("!keptLate && !keptBusy && kept.tag === keptTag"), 15000); }, all = [`flew/${gone}`, `session/${gone}`], ofGone = async () => (await items()).filter(k => k.endsWith(gone));
     await fetch(`${w.at}/api/kept?store=${await t.js("kept.store")}`, {method: "POST", body: ["flew", "session"].map(k => `${k}/${gone}\t${JSON.stringify({boot: parseInt(gone, 16) * 65536 + 7, ...(k === "flew" ? {log: [[0, 0, "zed"]]} : {from: 5, stops: []})})}`).join("\n")});
     // No answer yet, none at all, one that says no, one without a list, one of a list it cannot read all of, and one of a dongle that does not name the timer.
-    await t.js(`{ const real = api; window.pairSays = null; api = (p, ...a) => p === "/api/pair" && pairSays ? pairSays(() => real(p, ...a)) : real(p, ...a); } 0`);
-    for (const [what, say] of [["not asked yet", "ties = null; pairSays = () => new Promise(() => {})"], ["no answer", `pairSays = () => Promise.reject(new TypeError("gone"))`], ["503", `pairSays = () => Promise.reject(Object.assign(new Error("busy"), {status: 503}))`], ["no list", "pairSays = f => f().then(({timers, ...x}) => x)"], ["damaged", "pairSays = f => f().then(x => ({...x, damaged: 1}))"]]) {
+    await until("it has read them", () => t.js(`!!kept.as["flew/${gone}"] && !!kept.as["session/${gone}"]`));
+    for (const [what, say] of [["not asked yet", "0"], ["no answer", `pairSays = () => Promise.reject(new TypeError("gone"))`], ["503", `pairSays = () => Promise.reject(Object.assign(new Error("busy"), {status: 503}))`], ["no list", "pairSays = f => f().then(({timers, ...x}) => x)"], ["damaged", "pairSays = f => f().then(x => ({...x, damaged: 1}))"]]) {
       await t.js(`tiesBusy = null; ties = null; ${say}; 0`); if (what !== "not asked yet") await t.js("tiesNow().then(() => 1)"); await calm(); same(what, await ofGone(), all);
     }
     await t.js("pairSays = null"); await w.set("pair?no_id=1"); await until("not named", () => t.js("timerId() === null")); await t.js("tiesNow().then(() => 1)"); await calm(); same("a dongle that names no timer", await ofGone(), all);
@@ -2517,7 +2518,7 @@ const TESTS = {
     const mock = serve("--gate"), path = "?mode=practice&quiet", a = await open("kept-23a", {mock, path}), b = await open("kept-23b", {mock, path}); await until("both have the list", async () => await a.js("!!kept && listRead()") && await b.js("!!kept && listRead()"));
     // What b knows each time it sets out to do something by itself: whether the list it has is the one the answer names, whether it believes so, and whether the dongle kept the question.
     await b.js(`{ window.ACTS = []; let tag = null, kept4 = false; const f = fetch, act = arrange; window.fetch = async (u, o) => { if (/api.kept/.test(u) && !o?.method) await new Promise(r => setTimeout(r, 1000)); const r = await f(u, o); if (/api.state/.test(u)) { tag = r.headers.get("X-Kept"); kept4 = r.headers.get("X-Ask") === "0"; } return r; }; arrange = () => { if (tag != null) ACTS.push([kept.tag === tag, listRead(), kept4].join()); return act(); }; }`);
-    await until("b has done something before", () => b.js("ACTS.at(-1) === 'true,true,true'")); await a.js(`addPerson("Eva")`); await until("b has read it", () => b.js(`!!pilotNamed("Eva")`)); await sleep(600);
+    await until("b has done something before", () => b.js("ACTS.at(-1) === 'true,true,true' && ACTS.splice(0, ACTS.length - 1).length > -1")); await a.js(`addPerson("Eva")`); await until("b has read it", () => b.js(`!!pilotNamed("Eva")`)); await sleep(600);
     const acts = await b.js("ACTS"), turns = acts.filter((x, i) => x !== acts[i - 1]); same("the list, before, while it is read and after", turns, ["true,true,true", "false,false,true", "true,true,true"]); same("no fault", [a.errors, b.errors], [[], []]);
   },
   async "kept: with heats, two pages know the same pilots in a round, also one that learns of the next heat first"() {
