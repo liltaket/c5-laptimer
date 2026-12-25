@@ -23,13 +23,18 @@ public:
     static constexpr uint32_t kSilentMs = 30000;
 
     // Takes in all there are, from accept(), which gives an empty one when
-    // there are no more. At most kPlaces, so that it always ends.
+    // there are no more. At most kPlaces, so that it always ends. One that has
+    // said something keeps its place until it is served: with no silent one
+    // among them, the new ones wait outside.
     template <typename Accept>
     void take(Accept accept, uint32_t nowMs) {
         for (unsigned i = 0; i < kPlaces; ++i) {
+            unsigned silent = 0;
+            while (count_ == kPlaces && silent < kPlaces && clients_[silent].available() > 0) ++silent;
+            if (silent == kPlaces) return;
             Client c = accept();
             if (!c) return;
-            if (count_ == kPlaces) drop(0);
+            if (count_ == kPlaces) drop(silent);
             clients_[count_] = c;
             sinceMs_[count_++] = nowMs;
         }

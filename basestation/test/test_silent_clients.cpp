@@ -96,6 +96,21 @@ int main() {
         CHECK(all.count() == kPlaces && spare[0].expired() && spare[1].expired() && !spare[2].expired());
         CHECK(all.next(1).line->id == 91);
     }
+    {   // More with a request than there is room for: every one is served, in its turn, and a silent one makes room.
+        Clients all;
+        Browser b;
+        for (int i = 0; i < 3 * (int)kPlaces; ++i) b.open(i, 5);
+        auto spare = b.open(90);
+        for (int i = 0; i < 3 * (int)kPlaces; ++i) {
+            all.take([&] { return b.accept(); }, (uint32_t)i);
+            const Client c = all.next((uint32_t)i);
+            CHECK(c && c.line->id == i);
+        }
+        CHECK(all.count() == 1 && !spare.expired());
+        for (int i = 0; i < (int)kPlaces; ++i) b.open(i, 5);
+        all.take([&] { return b.accept(); }, 50);
+        CHECK(all.count() == kPlaces && spare.expired() && b.waiting.empty());
+    }
     printf("test_silent_clients: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }
