@@ -30,9 +30,10 @@ course=(-I ../firmware/test/third_party/miniz "${ends[@]}" common/base_link.cpp 
        ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/race_json.cpp ../firmware/src/form.cpp ../firmware/src/channel_finder.cpp ../firmware/src/who_flies.cpp ../firmware/src/detect.cpp ../firmware/src/auto_finder.cpp ../firmware/src/pass_shape.cpp ../firmware/src/detect_json.cpp ../firmware/src/wall_time.cpp
        ../firmware/src/laprf_usb.cpp ../firmware/src/laprf_outbox.cpp common/course_board.cpp common/splits.cpp common/goggles.cpp test/test_pairs.cpp)
 # run.sh sets [how many]: only what test_pairs measures, over so many sets of random numbers. 32 take four minutes, four at a time.
-if [[ ${1:-} == sets ]]; then
+# run.sh takeovers [how many]: only the tests of who has the timer, which must hold with all of them. 32 take three minutes.
+if [[ ${1:-} == sets || ${1:-} == takeovers ]]; then
     "$CXX" -std=c++17 -O2 -Wall -Wextra -Werror -I common -I ../firmware/src "${course[@]}" -o "$out/test_pairs_sets"
-    exec python3 -B test/over_sets.py "$out/test_pairs_sets" "${2:-32}"
+    exec python3 -B test/over_sets.py "$out/test_pairs_sets" "${2:-32}" $([[ $1 == sets ]] || echo "$1")
 fi
 "$CXX" "${flags[@]}" common/modem_frame.cpp ../firmware/src/lora_air.cpp test/test_modem_frame.cpp -o "$out/test_modem_frame"
 "$CXX" "${flags[@]}" common/base_link.cpp common/base_api.cpp "${laps[@]}" common/turns.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp "${seal[@]}" ../firmware/src/lora_air.cpp ../firmware/src/ota_proto.cpp \

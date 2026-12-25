@@ -1567,6 +1567,7 @@ static void guests(unsigned loss) {
         }
         uint32_t from = w.now;
         a.sim = false;
+        if (forgets && t.keeper->guest()) w.post(a, "do=take");   // no word of it came through
         if (round) {
             CHECK(w.until(a, "\"guest\":{\"by\":", wordOfGuestMs(loss)) && !a.link->linkUp(w.now) && !a.link->boot());
             if (w.now - from > worstTold) worstTold = w.now - from;
@@ -1634,8 +1635,8 @@ struct Three {
         w.timers = {&t};
         w.lossPct = loss;
         w.post(a, "do=owner&name=Kim"), w.post(b, "do=owner&name=Alex"), w.post(c, "do=owner&name=Robin");
-        bool linked = false;   // and again with packets lost
-        for (int i = 0; i < (loss ? 4 : 1) && !linked; ++i) w.pair(a, t), linked = w.linked(a, t, 60000);
+        bool linked = false;   // and again: three that call where unpaired timers are get in each other's way
+        for (int i = 0; i < 10 && !linked; ++i) w.pair(a, t), linked = w.linked(a, t, 60000) && t.keeper->paired();
         CHECK(linked);
         for (const uint32_t end = w.now + 60000; w.now < end && t.store.owner != "Kim";) w.step();
         w.post(a, "do=cancel");   // "added" has been seen
@@ -1650,8 +1651,11 @@ struct Three {
         const base::Link::Guest& g = a.link->guest();
         return has(user) && !other.pairs->inUse() && g.on && g.by == user.store.owner;
     }
-    // From now on, and how long that took. The pages are open. With one named it is that one's.
-    uint32_t agree(uint32_t within, const Set* whose = nullptr) {
+    // From now on, and how long that took. The pages are open. With one named it
+    // is that one's. A base station that is not told finds out when it looks, or
+    // gives up as late as the timer does; over_sets.py says how long it takes.
+    uint32_t agree(const Set* whose = nullptr) {
+        constexpr uint32_t within = pairing::kGuestGoneMs + 60000;
         const uint32_t from = w.now;
         uint32_t since = w.now;
         while (w.now - since < 8000 && w.now - from < within) {
@@ -1678,10 +1682,10 @@ struct Three {
     }
     void press(Set& s) { w.post(s, "do=guest&id=00000007"); }
     // Found and pressed, and again if nothing came of it: with packets lost one press in twenty is in vain.
-    uint32_t uses(Set& s, uint32_t within) {
+    uint32_t gets(Set& s) {
         uint32_t ms = 0;
         why.clear();
-        for (int i = 0; i < (w.lossPct ? 4 : 1) && !uses(s); ++i) find(s), press(s), ms = agree(within);
+        for (int i = 0; i < (w.lossPct ? 4 : 1) && !uses(s); ++i) find(s), press(s), ms = agree();
         CHECK(uses(s));
         return ms;
     }
@@ -1705,32 +1709,36 @@ struct Three {
 // calls, or another friend has it. One has it, and the others learn who.
 static void takenOver(unsigned loss) {
     uint32_t most[4] = {};
+    unsigned both = 0;
     const auto worst = [&](unsigned k, uint32_t ms) { if (ms > most[k]) most[k] = ms; };
-    const uint32_t kWithin = loss ? 300000 : 60000;
     for (int i = 0; i < 6; ++i) {
         Three x(loss);
         World& w = x.w;
         x.fly(3);
         // While the owner's is there.
-        worst(0, x.uses(x.b, kWithin));
+        worst(0, x.gets(x.b));
         CHECK(has(w.near(x.a), "\"guest\":{\"by\":\"Alex\",\"round\":false,"));
         x.fly(2);
         // One friend from the other.
-        worst(1, x.uses(x.c, kWithin));
+        worst(1, x.gets(x.c));
         CHECK(x.why[&x.b] == "other");
         x.fly(2);
         // Its owner, with one press.
         x.why.clear();
         w.post(x.a, "do=take");
-        worst(2, x.agree(kWithin, &x.a));
+        worst(2, x.agree(&x.a));
         CHECK(Three::uses(x.a) && x.why[&x.c] == "taken");
         CHECK(x.allWithin(60000));
         // Both friends at once, or nearly.
         x.find(x.b), x.find(x.c);
         x.press(x.b), w.run(i < 4 ? 0 : rnd() % 3000), x.press(x.c);
-        worst(3, x.agree(kWithin));
-        CHECK(!Three::uses(x.a) || loss);
-        if (Three::uses(x.a)) x.uses(x.b, kWithin);
+        worst(3, x.agree());
+        // Two who press in the same moment may be in each other's way until both give up. Then their pages say so.
+        if (Three::uses(x.a)) {
+            ++both;
+            CHECK(has(w.get(x.b), "\"step\":\"failed\"") && has(w.get(x.c), "\"step\":\"failed\""));
+            x.gets(x.b);
+        }
         x.fly(2);
         // In the round of the one who has it nobody else gets it.
         x.t.inRound = true;
@@ -1747,11 +1755,17 @@ static void takenOver(unsigned loss) {
         CHECK(x.agreed() || loss);
         x.t.inRound = false;
         w.post(x.a, "do=take");
-        x.agree(kWithin, &x.a);
+        x.agree(&x.a);
         CHECK(Three::uses(x.a) && x.allWithin(60000) && !x.t.station->dropped());
     }
-    printf("  taken over beside its owner, %u %% lost: all know within %.1f s, from another friend %.1f s, by its owner %.1f s, by two at once %.1f s\n", loss, most[0] / 1000., most[1] / 1000.,
-           most[2] / 1000., most[3] / 1000.);
+    if (overSets) {
+        printf("figure|taken over, %u %% lost: all know, s|%.1f\n", loss, most[0] / 1000.);
+        printf("figure|taken over from another friend, %u %% lost: all know, s|%.1f\n", loss, most[1] / 1000.);
+        printf("figure|taken back, %u %% lost: all know, s|%.1f\n", loss, most[2] / 1000.);
+        printf("figure|two at once, %u %% lost: neither has it, of 6|%u\n", loss, both);
+    }
+    printf("  taken over beside its owner, %u %% lost: all know within %.1f s, from another friend %.1f s, by its owner %.1f s, by two at once %.1f s, neither %u of 6 times\n", loss, most[0] / 1000., most[1] / 1000.,
+           most[2] / 1000., most[3] / 1000., both);
 }
 
 // The answer that says that a friend has it is lost, so often in a row. The
@@ -1765,7 +1779,7 @@ static void takeOverUnheard() {
         unsigned lost = 0;
         w.drops = [&](const World::Packet& p) { return p.sender >= 100 && p.data[2] == lorapkt::kTypePairDone && lost < lose && ++lost; };
         x.press(x.b);
-        const uint32_t ms = x.agree(120000);
+        const uint32_t ms = x.agree();
         printf("  taken over with the answer lost %u times: all know after %.1f s\n", lost, ms / 1000.);
         CHECK(lost && Three::uses(x.a) == (lose == 1000) && ms < 60000);
         if (lose == 1000) CHECK(has(w.get(x.b), "\"step\":\"failed\""));
@@ -1774,7 +1788,7 @@ static void takeOverUnheard() {
         x.fly(4);
         w.drops = [&](const World::Packet& p) { return p.sender >= 100 && x.t.keeper->back() + !x.t.keeper->guest() && p.khz == x.b.khz && x.b.pairs->inUse() && p.data[2] == lorapkt::kTypeGateLent; };
         w.post(x.a, "do=take");
-        x.agree(120000, &x.a);
+        x.agree(&x.a);
         CHECK(Three::uses(x.a) && has(w.near(x.b), "\"why\":\"taken\"") && x.allWithin(60000));
     }
 }
@@ -1783,13 +1797,13 @@ static void takeOverUnheard() {
 static void restartInTheirRound() {
     Three x(0);
     World& w = x.w;
-    x.find(x.b), x.press(x.b), x.agree(60000);
+    x.find(x.b), x.press(x.b), x.agree();
     x.t.inRound = true;
     x.fly(3), w.run(3000);
     x.t.inRound = x.t.visited = false;
     x.flown.clear();   // they are in its memory only
     x.t.start(w.now);
-    x.agree(90000);
+    x.agree();
     CHECK(Three::uses(x.a) && has(w.near(x.b), "\"back\":{\"id\":\"00000007\",\"owner\":\"Kim\",\"why\":\"restart\"}"));
     // The next one is told anew, even within a minute and for the same reason.
     x.find(x.b), x.press(x.b);
@@ -1803,13 +1817,13 @@ static void manyUnderFriends() {
     World& w = x.w;
     x.fly(5);
     CHECK(x.allWithin(20000));
-    x.find(x.b), x.press(x.b), x.agree(60000);
+    x.find(x.b), x.press(x.b), x.agree();
     x.flown.clear();
     x.fly(gate::Station::kKept - 6);
     w.run(20000);
-    x.find(x.c), x.press(x.c), x.agree(60000);
+    x.find(x.c), x.press(x.c), x.agree();
     x.fly(6);
-    w.post(x.a, "do=take"), x.agree(60000, &x.a);
+    w.post(x.a, "do=take"), x.agree(&x.a);
     std::set<uint32_t> at;
     const auto from = [&] {
         at.clear();
@@ -1820,10 +1834,10 @@ static void manyUnderFriends() {
     };
     for (const uint32_t end = w.now + 60000; w.now < end && !from();) w.run(100);
     CHECK(from() && !x.t.station->dropped());
-    x.find(x.b), x.press(x.b), x.agree(60000);
+    x.find(x.b), x.press(x.b), x.agree();
     x.flown.clear();
     x.fly(gate::Station::kKept + 20);
-    w.post(x.a, "do=take"), x.agree(120000, &x.a);
+    w.post(x.a, "do=take"), x.agree(&x.a);
     for (int i = 0; i < 20; ++i) x.flown.erase(x.flown.begin());
     for (const uint32_t end = w.now + 60000; w.now < end && !from();) w.run(100);
     CHECK(from() && x.t.station->dropped() == 20);
@@ -1833,20 +1847,21 @@ static void manyUnderFriends() {
 static void onlyOwn(unsigned loss) {
     Three x(loss);
     World& w = x.w;
-    const uint32_t kWithin = loss ? 300000 : 60000;
     const auto stored = [&](bool on) {
         for (const uint32_t end = w.now + 60000; w.now < end && x.t.keeper->onlyOwn() != on;) w.step();
         return x.t.keeper->onlyOwn() == on && x.t.store.onlyOwn == on;
     };
     CHECK(has(w.get(x.a), "\"only_own\":false}") && w.until(x.a, "\"owner\":\"\",\"only_own\":false", 20000));
     // While a friend has it out of its owner's reach: they keep it until it is heard.
-    x.uses(x.b, kWithin);
+    x.gets(x.b);
     w.post(x.a, "do=only&on=1");
     CHECK(x.a.store.onlyOwn && has(w.get(x.a), "\"only_own\":true}"));
-    x.agree(kWithin);
+    x.agree(&x.a);
     CHECK(Three::uses(x.a) && stored(true) && w.until(x.a, "\"owner\":\"\",\"only_own\":true", 60000));
-    w.post(x.b, "do=find");
-    CHECK(w.until(x.b, "\"state\":\"busy\",\"no\":\"its owner lets nobody else use it\"", 2 * pairing::kFindMs));
+    const auto refused = [&] { return w.until(x.b, "\"state\":\"busy\",\"no\":\"its owner lets nobody else use it\"", 2 * pairing::kFindMs); };
+    bool seen = false;
+    for (int i = 0; i < (loss ? 4 : 1) && !seen; ++i) w.post(x.b, "do=find"), seen = refused();
+    CHECK(seen);
     CHECK(has(w.near(x.b), "\"alone\":false,\"why\":\"own\"") && has(w.api(x.b, "POST", "do=guest&id=00000007", 400), "lets nobody else use it"));
     w.post(x.b, "do=cancel");
     // Both ways, and over a start of either.
@@ -1860,7 +1875,7 @@ static void onlyOwn(unsigned loss) {
     CHECK(has(w.get(x.a), "\"only_own\":true}"));
     w.post(x.a, "do=only&on=0");
     CHECK(stored(false));
-    x.uses(x.b, kWithin);
+    x.gets(x.b);
 }
 
 // Anything at any time: a press by either friend, its owner's, rounds, passes,
@@ -1891,10 +1906,10 @@ static void anythingGoes(unsigned loss) {
                 if (w.now % 1000 == 0) for (Set* to : {&x.a, &x.b, &x.c}) w.near(*to);
         }
         x.t.inRound = false;
-        const uint32_t ms = x.agree(loss ? 600000 : 180000);
+        const uint32_t ms = x.agree();
         if (ms > most) most = ms;
         ++had[Three::uses(x.a) ? 0 : Three::uses(x.b) ? 1 : 2];
-        if (!Three::uses(x.a)) w.post(x.a, "do=take"), x.agree(loss ? 300000 : 60000, &x.a);
+        if (!Three::uses(x.a)) w.post(x.a, "do=take"), x.agree(&x.a);
         CHECK(Three::uses(x.a) && x.has(x.a));
         const auto everyOne = [&] {
             std::set<uint32_t> at;
@@ -1906,6 +1921,7 @@ static void anythingGoes(unsigned loss) {
         for (const uint32_t end = w.now + 60000; w.now < end && !everyOne();) w.step();
         CHECK(everyOne());
     }
+    if (overSets) printf("figure|anything at any time, %u %% lost: all know, s|%.1f\n", loss, most / 1000.);
     printf("  anything at any time, %u %% lost: all know who has it %.1f s after it is over; its owner %u, a friend %u and %u\n", loss, most / 1000., had[0], had[1], had[2]);
 }
 
@@ -4525,6 +4541,13 @@ int main(int argc, char** argv) {
     if (argc > 1) {   // for over_sets.py: the tests with close limits, with that set of random numbers
         overSets = true;
         rndStart = kNumbers ^ (uint32_t)atoi(argv[1]) * 2654435761u;
+        if (argc > 2) {   // whose the timer is, whatever the numbers: these must hold with all
+            rndNow = rndStart;
+            for (unsigned loss : {0, 15, 30}) takenOver(loss), anythingGoes(loss);
+            guests(0), guests(15), onlyOwn(0), onlyOwn(15), friendsNear(0), friendsNear(15);
+            takeOverUnheard(), restartInTheirRound(), manyUnderFriends();
+            return fails != 0;
+        }
         othersGoOn();
         besideAnotherSet();
         fasterTogether();

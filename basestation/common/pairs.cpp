@@ -367,8 +367,8 @@ unsigned Pairs::lostFriend(uint32_t nowMs) const {
 
 // While somebody wants to know, and no timer held here answers: one channel at
 // a time, so that one that comes on is not kept waiting. For a friend's that
-// has fallen silent also beside one that answers, and first where it was found:
-// without a guest it is there.
+// has fallen silent also beside one that answers, and every second time where
+// it was found: without a guest it is there, and one question may be lost.
 void Pairs::lookAround(uint32_t nowMs) {
     const Link::Guest& g = link_.guest();
     if (link_.linkUp(nowMs) || besideUp_ || (g.on && nowMs - g.atMs < kLookAfterMs + kGuestGapMs)) answeredMs_ = nowMs;
@@ -395,10 +395,10 @@ void Pairs::lookAround(uint32_t nowMs) {
     const bool wanted = !onlyOwn_ && wants_ && nowMs - wantedMs_ < kWantedMs && nowMs - answeredMs_ >= kLookAfterMs;
     if (!may || (!wanted && lost == kTimers) || link_.raceHold(nowMs) || (others_ && others_->raceHold(nowMs))) return;
     if (aroundMs_ && nowMs - aroundMs_ < (wanted || lostLooks_ < kLostFriendLooks ? kLookEveryMs : kWantedMs)) return;
-    if (lost < kTimers && !lostLooks_++) lookOn_ = held_[lost].on - 1;
+    const uint8_t was = lost < kTimers && lostLooks_++ % 2 == 0 ? held_[lost].on : 0;
     looks_ = true;
     aroundMs_ = nowMs;
-    around_.find(nowMs, lookOn_ = (uint8_t)(1 + lookOn_ % (pairing::kChannels - 1)));
+    around_.find(nowMs, was ? was : lookOn_ = (uint8_t)(1 + lookOn_ % (pairing::kChannels - 1)));
 }
 
 void Pairs::around(TextOut& j, uint32_t nowMs) {

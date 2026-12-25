@@ -236,7 +236,7 @@ private:
     // A friend's that has not answered for so long is looked for, in so many
     // looks in a row and then one each kWantedMs. The timer says who its guest is.
     static constexpr uint32_t kFriendLostMs = 15000;
-    static constexpr unsigned kLostFriendLooks = 6;
+    static constexpr unsigned kLostFriendLooks = 2 * (pairing::kChannels - 1);
     // One that says for so long that it has a guest without a round is from before
     // they left by themselves, and has to be told.
     static constexpr uint32_t kOlderMs = 15000;
