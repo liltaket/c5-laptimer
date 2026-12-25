@@ -465,6 +465,9 @@ static void channelWhileUnknown() {
 // base station was away.
 static void afterwards() {
     Base b;
+    // No timer, or one that is not paired: as the other answers say it.
+    CHECK(b.api("GET", "/api/splits", "").find("\"timer_id\":null,") != std::string::npos);
+    CHECK(b.api("POST", "/api/splits", "boot=7&out=&timer=1A2B3C4D", 400).find("\"timer_id\":null}") != std::string::npos);
     const uint32_t t0 = b.pass();   // nobody can tell on which channel
     b.run(20000);
     const uint32_t t1 = b.pass();

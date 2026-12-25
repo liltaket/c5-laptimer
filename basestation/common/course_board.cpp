@@ -269,7 +269,7 @@ int Board::api(const char* method, const char* path, const char* form, char* out
         char id[16];
         const bool other = splits && form::has(form, "timer") && (!form::text(form, "timer", id, sizeof id) || !idOf(id, &named) || named != lap_.timer);
         const char* why = other ? "another timer is in use now" : splits ? takeOut(form) : change(form);
-        if (other) j.add("{\"ok\":false,\"error\":\"%s\",\"other_timer\":true,\"timer_id\":\"%08lX\"}", why, (unsigned long)lap_.timer);
+        if (other) j.add("{\"ok\":false,\"error\":\"%s\",\"other_timer\":true,\"timer_id\":", why), j.id(lap_.timer), j.add("}");
         else if (why) j.add("{\"ok\":false,\"error\":\"%s\"}", why);
         else if (splits) j.add("{\"ok\":true}");
         else j.add("{\"ok\":true,\"rev\":%lu}", (unsigned long)rev_);
@@ -297,7 +297,9 @@ int Board::api(const char* method, const char* path, const char* form, char* out
     long since = 0;
     if (!form::integer(form, "since", &since) || since < 0 || (uint32_t)since > splits_.changes()) since = 0;
     uint32_t next = (uint32_t)since;
-    j.add("{\"ok\":true,\"run\":%lu,\"boot\":%u,\"timer_id\":\"%08lX\",\"course\":%lu,\"laps\":[", (unsigned long)lap_.run, boot_, (unsigned long)lap_.timer, (unsigned long)rev_);
+    j.add("{\"ok\":true,\"run\":%lu,\"boot\":%u,\"timer_id\":", (unsigned long)lap_.run, boot_);
+    j.id(lap_.timer);
+    j.add(",\"course\":%lu,\"laps\":[", (unsigned long)rev_);
     // Room for the best ones after the laps, and for the lap that is one too many.
     constexpr size_t kLeg = 112, kLapRoom = 160 + kTimers * kLeg, kBestRoom = gate::kSeats * (24 + kTimers * kLeg) + 80;
     const Lap* l = splits_.after(next);
