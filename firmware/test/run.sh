@@ -42,7 +42,7 @@ build test_gps gps_nmea.cpp gps_ubx.cpp
 build test_power power_logic.cpp
 build test_signals signals.cpp
 build test_led_wire
-build test_daylight daylight.cpp
+build test_daylight daylight.cpp gps_nmea.cpp gps_ubx.cpp
 build test_hw hw_json.cpp
 build test_eth_power
 build test_rest

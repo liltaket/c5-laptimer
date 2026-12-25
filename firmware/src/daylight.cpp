@@ -2,22 +2,13 @@
 
 #include <math.h>
 
+#include "gps_nmea.h"
 #include "signals.h"
 
 namespace daylight {
 namespace {
 
 constexpr double kRad = M_PI / 180;
-
-// Days from 1970-01-01 to y-m-d (proleptic Gregorian).
-int64_t daysFromCivil(int y, int m, int d) {
-    y -= m <= 2;
-    int era = (y >= 0 ? y : y - 399) / 400;
-    int yoe = y - era * 400;
-    int doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-    int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    return (int64_t)era * 146097 + doe - 719468;
-}
 
 bool digits(const char* s, int n, int* out) {
     int v = 0;
@@ -38,7 +29,7 @@ bool parseUtc(const char* s, int64_t* unixS) {
         !digits(s + 17, 2, &se) || s[19] != 'Z' || s[20])
         return false;
     if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || se > 60) return false;
-    *unixS = daysFromCivil(y, mo, d) * 86400 + h * 3600 + mi * 60 + se;
+    *unixS = nmea::daysFromCivil(y, (unsigned)mo, (unsigned)d) * 86400 + h * 3600 + mi * 60 + se;
     return true;
 }
 

@@ -2,18 +2,18 @@
 
 #include <string.h>
 
+#include "bytes.h"
 #include "third_party/monocypher/monocypher-ed25519.h"
 #include "third_party/monocypher/monocypher.h"
 
 namespace seal {
 namespace {
 
+using namespace bytes;
+
 constexpr size_t kNet = lorapkt::kHeader, kSays = kNet + 2, kNonce = kSays + 1, kHelloTag = kNonce + kNonceBytes;
 constexpr size_t kLeast = lorapkt::kHeader + 2;   // every body starts with the net
 const char kHelloInfo[] = "c5 gate hello", kSessionInfo[] = "c5 gate session";
-
-uint16_t get16(const uint8_t* p) { return (uint16_t)(p[0] | p[1] << 8); }
-void put16(uint8_t* p, uint16_t v) { p[0] = (uint8_t)v, p[1] = (uint8_t)(v >> 8); }
 
 // The first size bytes of the tag of data, then of more.
 void tagOf(const uint8_t (&key)[kKeyBytes], const uint8_t* data, size_t n, const uint8_t* more, size_t m, uint8_t* out,
