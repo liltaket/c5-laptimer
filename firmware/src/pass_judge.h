@@ -127,8 +127,9 @@ private:
         const int usual = usualTop();
         const uint32_t lap = usualLapMs(usual);
         const bool weak = out->top < usual - kWeak;
-        // Much sooner than usual, or no rise from a drone that otherwise comes from far away.
-        out->doubt = (lap && ms - sureMs_ < part(lap, weak ? 75 : 60)) || (goesAway() && !out->rose);
+        // Much sooner than usual, once two laps say what that is, or no rise
+        // from a drone that otherwise comes from far away.
+        out->doubt = ms - sureMs_ < part(usualLapMs(usual, 2), weak ? 75 : 60) || (goesAway() && !out->rose);
         if (!out->doubt) sureMs_ = ms;
         if (count_ && (int32_t)(ms - ms_[count_ - 1]) < (int32_t)kSameMs) {   // another top of the same pass
             if (out->top > top_[count_ - 1]) top_[count_ - 1] = out->top;
@@ -160,8 +161,8 @@ private:
         }
         return count_ < 3 ? first : second;
     }
-    // The middle one of the times between passes that were not weak, 0 without two of them.
-    uint32_t usualLapMs(int usual) const {
+    // The middle one of the times between passes that were not weak, 0 without so many.
+    uint32_t usualLapMs(int usual, unsigned least = 1) const {
         uint32_t laps[kPast], before = 0;
         unsigned n = 0;
         bool any = false;
@@ -174,7 +175,7 @@ private:
             }
             any = true, before = ms_[i];
         }
-        return n ? laps[(n - 1) / 2] : 0;
+        return n >= least ? laps[(n - 1) / 2] : 0;
     }
 };
 

@@ -1504,6 +1504,15 @@ void oneStay() {
         CHECK(run.got.size() == 14 && doubted(run, 4) <= 4 && !doubted(run, 11));
         CHECK(!(run.got[4].peak & laprf::kDoubt) && (run.got[5].peak & laprf::kDoubt) == (lapMs < 6000));
     }
+    // One lap says nothing of what is usual, two do.
+    for (int known : {1, 2}) {
+        Ramp run;
+        run(1000, 1000, 1000);
+        for (int lap = 0; lap <= known; ++lap) pass(run, 3000), run(1000, 1000, lap < known ? 9500 : 2500);
+        pass(run, 3000);
+        run(1000, 1000, 2500);
+        CHECK((int)run.got.size() == known + 2 && doubted(run, 0) == (known == 2) && doubted(run, known + 1) == (known == 2));
+    }
     // A race: what was flown before it says nothing of its laps.
     Ramp race;
     laps(race);
