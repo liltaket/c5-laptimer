@@ -906,12 +906,22 @@ static void testRace() {
 static void testLent() {
     uint8_t out[sx::kMaxPayload];
     lorapkt::Packet pkt;
-    for (const char* name : {"", "Alex", "123456789012345678901234", "1234567890123456789012345"}) {
-        const size_t n = encodeLent(kDefaultNet, 77, kRaceRunning, name, 5, out, sizeof out);
+    const struct { const char *name, *arrives; } names[] = {{"", ""}, {"Alex", "Alex"}, {"1234567890123456789012", "1234567890123456789012"},
+        {"123456789012345678901234", "1234567890123456789012"}, {"123456789012345678901\xC3\xA5" "4", "123456789012345678901"}};
+    for (const auto& c : names) {
+        const uint8_t off = (uint8_t)(strlen(c.name) * 37);
+        const size_t n = encodeLent(kDefaultNet, 77, kRaceRunning, c.name, off, 5, out, sizeof out);
         Reply r;
         CHECK(n && n <= kLongestReply && lorapkt::decode(out, n, pkt) && decodeReply(pkt, r));
         CHECK(r.type == lorapkt::kTypeGateLent && r.net == kDefaultNet && r.boot == 77 && r.race == kRaceRunning && !r.cmdAck);
-        CHECK(!strncmp(r.lentTo, name, kLentName) && strlen(r.lentTo) <= kLentName);
+        CHECK(!strcmp(r.lentTo, c.arrives) && r.lentMore && r.lentOff == off);
+    }
+    // From a timer before that.
+    for (const char* name : {"", "Alex", "123456789012345678901234"}) {
+        memcpy(pkt.body + 6, name, strlen(name));
+        pkt.len = (uint8_t)(6 + strlen(name));
+        Reply r;
+        CHECK(decodeReply(pkt, r) && !strcmp(r.lentTo, name) && !r.lentMore);
     }
     Reply r;
     pkt.len = 6 + kLentName + 1;   // a longer name than there is

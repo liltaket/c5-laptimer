@@ -106,6 +106,15 @@ static void timer() {
     }
     failOn = "";
     CHECK(holds(kOne, "Kim"));
+    // Whether others may use it: kept as the name is, and not for the next owner.
+    CHECK(!got.onlyOwn && s.saveOnlyOwn(true) && holds(kOne, "Kim") && got.onlyOwn);
+    for (const char* f : {"open", "erase", "commit"}) {
+        failOn = f;
+        CHECK(!s.saveOnlyOwn(false));
+    }
+    failOn = "";
+    CHECK(s.move(kTwo, sizeof kTwo) && holds(kTwo, "Kim") && got.onlyOwn && s.saveOnlyOwn(false) && s.saveOnlyOwn(false) && holds(kTwo, "Kim") && !got.onlyOwn);
+    CHECK(s.saveOnlyOwn(true) && s.save(kOne, sizeof kOne) && holds(kOne, "") && !got.onlyOwn && s.saveName("Kim"));
     // Moved: the name stays.
     CHECK(s.move(kTwo, sizeof kTwo) && holds(kTwo, "Kim"));
     // The pair is gone but its name could not be erased: it is not the next

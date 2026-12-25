@@ -69,7 +69,6 @@ constexpr uint32_t kFindOlderMs = 8000;    // at most, after it: are there timer
 constexpr unsigned kChannels = 4;          // 0: everybody's (pair_record.h)
 constexpr size_t kOwnerBytes = 24;         // an owner's name, UTF-8
 // A timer with an owner (keeper.h).
-constexpr uint32_t kAloneMs = 60000;         // without a word of its owner's, or its guest's: another may use it
 constexpr uint32_t kGuestGoneMs = 10 * 60 * 1000;   // a guest silent for so long is one no more
 
 // One in the row. No green: many cannot tell it from red.
@@ -103,11 +102,17 @@ enum class No : uint8_t {
     Dark,     // its lights have no power to show the row
     Busy,     // it shows a row to another base station
     Soon,     // kUnseenMs are not over
-    // Only of one that takes guests; older base stations are told Paired.
-    Flown,    // its owner is away, but somebody has just flown
-    Guest,    // somebody else is its guest
+    Own,      // its owner lets nobody else use it. Older base stations are told Paired
 };
-constexpr No kLastNo = No::Guest;
+constexpr No kLastNo = No::Own;
+
+// What a timer that takes guests says of itself beside its owner.
+constexpr uint16_t kNotFlown = 0xFFFF;
+struct Use {
+    bool guest = false;        // somebody uses it now who is not its owner
+    bool hadGuest = false;     // or has, since it started
+    uint16_t flewS = kNotFlown;   // since the last pass on its owner's channels
+};
 
 // What an exchange gives both ends.
 struct Result {
@@ -133,7 +138,7 @@ public:
         bool owned = false;        // it has an owner, with this name or "": whoever comes is a guest
         const char* owner = "";
         No no = No::None;          // whether it may be paired now
-        uint32_t waitMs = 0;       // until that is over, 0: not known
+        Use use;
     };
     // A packet heard. What to send comes from send().
     Event hear(const lorapkt::Packet& p, const Asked& asked, uint32_t nowMs);
@@ -184,7 +189,7 @@ struct Found {
     No no = No::None;
     bool owned = false;     // a guest's, if at all
     bool guests = false;    // it takes them: older ones do not, whoever's they are
-    uint32_t waitS = 0;     // until no is over, 0: not known
+    Use use;                // with guests
     uint8_t channel = 0;    // where it answered
     char owner[kOwnerBytes + 1] = "";   // whatever the timer says: goodName(), but not proved
     float rssi = 0;

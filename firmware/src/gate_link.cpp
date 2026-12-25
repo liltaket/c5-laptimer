@@ -434,16 +434,21 @@ size_t encodePoll(const Poll& p, uint16_t seq, uint8_t* out, size_t cap) {
     return lorapkt::encode(lorapkt::kTypeGatePoll, seq, body, o.n + p.argLen, out, cap);
 }
 
-size_t encodeLent(uint16_t net, uint16_t boot, uint8_t race, const char* to, uint16_t seq, uint8_t* out, size_t cap) {
+size_t encodeLent(uint16_t net, uint16_t boot, uint8_t race, const char* to, uint8_t off, uint16_t seq, uint8_t* out, size_t cap) {
     uint8_t body[kCommon + kLentName];
     Out o{body};
     o.u16(net);
     o.u16(boot);
     o.u8(0);
     o.u8(race);
-    const size_t n = strnlen(to, kLentName);
+    size_t n = strnlen(to, kLentName);
+    if (n > kLentName - 2)   // cut between two characters
+        for (n = kLentName - 2; n && ((uint8_t)to[n] & 0xC0) == 0x80; --n) {}
     memcpy(body + o.n, to, n);
-    return lorapkt::encode(lorapkt::kTypeGateLent, seq, body, o.n + n, out, cap);
+    o.n += n;
+    o.u8(0);
+    o.u8(off);
+    return lorapkt::encode(lorapkt::kTypeGateLent, seq, body, o.n, out, cap);
 }
 
 bool decodePoll(const lorapkt::Packet& in, Poll& out) {
@@ -628,6 +633,7 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
     case lorapkt::kTypeGateLent:
         if (in.len > kCommon + kLentName) return false;
         memcpy(out.lentTo, in.body + kCommon, in.len - kCommon);
+        if (kCommon + strlen(out.lentTo) + 2 == in.len) out.lentMore = true, out.lentOff = in.body[in.len - 1];
         return true;
     case lorapkt::kTypeGateOta:
         return ota::decodeInfo(in.body + kCommon, in.len - kCommon, out.ota);
@@ -650,7 +656,8 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
         for (unsigned k = 0; k < kSlotsPerReply; ++k) {
             uint16_t f = i.u16();
             out.slots[k].on = f & 0x8000;
-            out.slots[k].mhz = f & 0x7FFF;
+            out.slots[k].owners = f & 0x4000;
+            out.slots[k].mhz = f & 0x3FFF;
             out.slots[k].threshold = i.u16();
         }
         return true;
@@ -944,7 +951,7 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
         o.u8(first);
         for (unsigned k = 0; k < kSlotsPerReply; ++k) {
             const Slot& sl = s.slots[first + k];
-            o.u16((uint16_t)((sl.mhz & 0x7FFF) | (sl.on ? 0x8000 : 0)));
+            o.u16((uint16_t)((sl.mhz & 0x3FFF) | (sl.on ? 0x8000 : 0) | (sl.owners ? 0x4000 : 0)));
             o.u16(sl.threshold);
         }
     } else if (waiting() && !(again() && (p.cmd == kCmdGetRace || p.cmd == kCmdGetDetect || p.cmd == kCmdGetFind || p.cmd == kCmdGetHeard || statusLeft_))) {

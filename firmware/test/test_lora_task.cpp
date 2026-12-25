@@ -84,6 +84,7 @@ static racelogic::Session session;
 static hw::Source source = hw::Source::Poe;
 static std::vector<uint8_t> stored;   // its owner's pair
 static std::string ownerName;
+static bool onlyOwn = false;
 static bool guestSettings = false;
 static uint32_t ms() { return (uint32_t)(nowUs / 1000); }
 namespace c5lt {
@@ -101,7 +102,13 @@ find::View channelFound() { return found; }
 who::View heard;
 void listen(bool on) { heard.on = on; }
 who::View whoFlies() { return heard; }
-void guest(bool on) { CHECK(on != guestSettings), guestSettings = on; }
+static int busyFor = 0;   // the scan task, for so many questions
+bool guest(bool on) {
+    if (busyFor) return --busyFor, false;
+    CHECK(on != guestSettings);
+    guestSettings = on;
+    return true;
+}
 }
 namespace rest { bool active() { return resting; } }
 namespace leds {
@@ -168,11 +175,13 @@ void Store::load(Loaded& out) {
     if (!stored.empty()) memcpy(out.record, stored.data(), stored.size());
     out.n = stored.size();
     snprintf(out.name, sizeof out.name, "%s", ownerName.c_str());
+    out.onlyOwn = onlyOwn;
 }
 Store::Loaded::~Loaded() {}
 bool Store::save(const uint8_t* r, size_t n) { return stored.assign(r, r + n), ownerName.clear(), true; }
 bool Store::saveName(const char* name) { return ownerName = name, true; }
 bool Store::move(const uint8_t* r, size_t n) { return stored.assign(r, r + n), true; }
+bool Store::saveOnlyOwn(bool on) { return onlyOwn = on, true; }
 bool Store::erase() { return stored.clear(), ownerName.clear(), true; }
 }
 namespace ntp { bool utc(int64_t, int64_t*, uint32_t*) { return false; } }
@@ -617,21 +626,30 @@ static void paired() {
     CHECK(refusal(gate::kCmdOwner, {'K', 'i', 'm'}) == gate::Refusal::None && ownerName == "Kim");
     CHECK(refusal(gate::kCmdOwner, {'"'}) == gate::Refusal::BadArgs && refusal(gate::kCmdOwner, std::vector<uint8_t>(25, 'a')) == gate::Refusal::BadArgs);
 
-    // Its owner is away, and nobody flies: somebody else uses it, also with
-    // dark lights. Nothing of them is stored, and the page and the lights show no row.
-    source = hw::Source::Battery;
-    const std::vector<uint8_t> was = stored;
+    // Not while its owner says so.
+    CHECK(refusal(gate::kCmdOnlyOwn, {2}) == gate::Refusal::BadArgs && refusal(gate::kCmdOnlyOwn) == gate::Refusal::BadArgs && !onlyOwn);
     CHECK(refusal(gate::kCmdRaceStop) == gate::Refusal::None);
-    run(pairing::kAloneMs - 2000);
+    ask(gate::kCmdOnlyOwn, {1});
+    CHECK(onlyOwn);
+    hello(sealed);   // it says so at once
+    CHECK(sealed.said() & seal::kOnlyOwn);
     base.start(0x01020304, 3, ms());
     step();
-    CHECK(base.refusal() == pairing::No::Paired && !guestSettings);
-    run(pairing::kQuietMs);   // also from the last pass
+    CHECK(base.refusal() == pairing::No::Own && !guestSettings);
+    ask(gate::kCmdOnlyOwn, {0});
+    hello(sealed);
+    CHECK(!onlyOwn && !(sealed.said() & seal::kOnlyOwn));
+    // Somebody else uses it, also with dark lights and its owner there.
+    // Nothing of them is stored, and the page and the lights show no row.
+    source = hw::Source::Battery;
+    const std::vector<uint8_t> was = stored;
     base.start(0x01020304, 3, ms());
     step(), step();
     CHECK(base.state() == pairing::Base::State::Row && lora::paired(shown) && shown.look == pairing::Keeper::Look::None && leds::pairing == sig::Pairing::None);
     CHECK(base.add(2, ms()));
+    timing::busyFor = 1;   // told again
     step();
+    run(100);
     CHECK(base.state() == pairing::Base::State::Added && stored == was && guestSettings);
     CHECK(lora::paired(shown) && shown.guest && shown.made == 2 && !strcmp(shown.owner, "Kim") && !*shown.guestName);
     static seal::Base guest(gate::kDefaultNet);
@@ -650,25 +668,31 @@ static void paired() {
         if (cmd <= gate::kCmdLast || cmd >= gate::kCmdOtaInfo)
             if (!gate::forGuests(cmd)) CHECK(refusal(cmd, std::vector<uint8_t>(4)) == gate::Refusal::Borrowed);
     CHECK(ask(gate::kCmdOtaInfo).type == lorapkt::kTypeGateOta && !updateRestarts && !normalRestarts);
-    // Its owner is back: they hear who has it, and nothing they ask for is
-    // done but to stop the round.
+    // Its owner hears who has it, and nothing they ask for is done but to
+    // take it back, and to stop the round if they say so.
     hello(sealed);
     CHECK(!(sealed.said() & seal::kBorrowed));
     pairedBase = &sealed;
     shownRace = gate::kRaceRunning;
     gate::Reply told = ask();
     shownRace = gate::kRaceStopped;
-    CHECK(told.type == lorapkt::kTypeGateLent && !strcmp(told.lentTo, "Alex") && told.race == gate::kRaceRunning && told.boot == boot);
+    CHECK(told.type == lorapkt::kTypeGateLent && !strcmp(told.lentTo, "Alex") && told.race == gate::kRaceRunning && told.boot == boot && told.lentMore);
     q.cmd = gate::kCmdRaceStop, q.argLen = 0, q.cmdSeq = 200;
     n = gate::encodePoll(q, 0, out, sizeof out);
     n = sealed.close(out, n, opened, sizeof opened);
     CHECK(!hears(opened, n).empty() && race::active());
-    q.cmd = gate::kCmdTake, q.cmdSeq = 201;
+    q.cmd = gate::kCmdTake, q.cmdSeq = 202, q.argLen = 1, q.args[0] = 1;   // after the round
+    n = gate::encodePoll(q, 0, out, sizeof out);
+    n = sealed.close(out, n, opened, sizeof opened);
+    CHECK(!hears(opened, n).empty() && race::active() && lora::paired(shown) && shown.guest);
+    q.argLen = 0, q.cmdSeq = 201;
     n = gate::encodePoll(q, 0, out, sizeof out);
     n = sealed.close(out, n, opened, sizeof opened);
     CHECK(!hears(opened, n).empty() && !race::active() && lora::paired(shown) && shown.guest);
     // The guest is told, once it has its passes, and the timer is its owner's with their settings.
     pairedBase = &guest;
+    CHECK(ask().type != lorapkt::kTypeGateLent && lora::paired(shown) && shown.guest);   // time for the round's end
+    run(pairing::kBackLeastMs);
     told = ask();
     CHECK(told.type == lorapkt::kTypeGateLent && !strcmp(told.lentTo, "Kim") && lora::paired(shown) && !shown.guest && !guestSettings);
     run(200);

@@ -463,7 +463,7 @@ public:
         return round;
     }
     void stopRound() override { race::stop(nullptr); }
-    void guest(bool on) override { timing::guest(on); }
+    bool guest(bool on) override { return timing::guest(on); }
     bool raceFrom(uint32_t* ms) override {
         uint8_t round;
         race::snapshot(&round, ms);

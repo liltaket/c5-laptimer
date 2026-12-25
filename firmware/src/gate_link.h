@@ -58,7 +58,7 @@
 //       timer's power modes (mode_record.h). Never clearing.
 //   kTypeGateOlder: the reply to kCmdGetOlder, like kTypePasses: those kept
 //                just before that id. Fewer than kPassesPerReply: no more kept
-//   kTypeSlots:  first seat, then 4 x {MHz with bit 15 = on (2), threshold (2)}
+//   kTypeSlots:  first seat, then 4 x {MHz with bit 15 = on, 14 = Slot::owners (2), threshold (2)}
 //   kTypeGateDetect: the reply to kCmdGetDetect: first seat, detectSum, the
 //                common part (flags bit 0 linked, 1-2 detect::Mode, 3
 //                adapt, 4-7 the seats that start a pass at their threshold;
@@ -74,8 +74,10 @@
 //                (2), seconds ago, when it came: the timer's clock / 2 s (2)}
 //   kTypeIdle:   nothing more
 //   kTypeGateLent: the reply to its owner while the timer has a guest:
-//                their name, up to kLentName bytes. cmdAck is 0: the
-//                commands are theirs
+//                their name, up to kLentName bytes with 0 and the seats of
+//                its owner's that are not on now (1) after it. cmdAck is 0:
+//                the commands are theirs. The same to a guest whose time is
+//                over, with its owner's name
 //   kTypeGateOta: the update state (ota_proto.h), the reply to any kCmdOta*
 //   kTypeGateRace: the reply to kCmdGetRace: first, then for first 0xFF
 //                the session's number, state (racelogic::State), format
@@ -170,7 +172,7 @@ enum Cmd : uint8_t {
     kCmdFind = 16,       // 1 starts the search for a channel, 0 ends it (channel_finder.h); refused during a race
     kCmdGetFind = 17,    // the reply is kTypeGateFind, after waiting passes
     kCmdUnpair = 18,     // forget this pair once this is answered (keeper.h): its owner's, or a guest's who is done; not done, so asked again, during a round
-    kCmdTake = 19,       // its owner stops a guest's round (keeper.h), and has the timer back; nothing to do without a guest
+    kCmdTake = 19,       // its owner takes it back from a guest (keeper.h) [, 1: once the guest's round is over, and does not stop it]; nothing to do without a guest
     kCmdOwner = 20,      // the name of whoever has this base station (0 to pairing::kOwnerBytes bytes); saved
     kCmdGetOlder = 21,   // a pass id (2): the reply is kTypeGateOlder, after waiting passes
     kCmdGetSaved = 22,   // a place (4), 0: the newest: the reply is kTypeGateSaved, once no pass waits. Its owner's
@@ -180,7 +182,7 @@ enum Cmd : uint8_t {
     kCmdNear = 26,       // the timer's ms (4), and ms (2): from then on at air::kNear, for as long as its polls are at most so far apart (timer_end.h); 0: back once this is answered. Its owner's
     kCmdListen = 27,     // 1: listen for who flies (who_flies.h), 0: no more; until a restart, and not while a race runs
     kCmdGetHeard = 28,   // the reply is kTypeGateHeard, after waiting passes
-    // 29 is not used yet.
+    kCmdOnlyOwn = 29,    // 1: nobody but its owner may use it (keeper.h), 0: anybody; saved. Its owner's
     kCmdMove = 30,       // a channel of a pair's (pair_record.h): its owner's pair is there from now on, once this is answered; saved. Its owner's, not in a race or while passes wait
     kCmdLast = kCmdMove,
     // Firmware updates (ota_proto.h), a block of their own so the commands
@@ -281,6 +283,7 @@ struct Pass {
 struct Slot {
     bool on = false;
     uint16_t mhz = 0, threshold = 0;
+    bool owners = false;   // to a guest: one of the owner's that is on, not to be taken without need
 };
 // A checksum of all seats, 1-255: a change made at the timer (its page,
 // LapRF) shows in the status, and the base reads the seats again.
@@ -405,6 +408,8 @@ struct Reply {
     ota::Info ota;
     // kTypeGateLent: its guest, or its owner, by the name they gave, "" without one
     char lentTo[kLentName + 1] = "";
+    bool lentMore = false;   // lentOff is known. An older timer is back by itself, or not at all without a kCmdTake
+    uint8_t lentOff = 0;     // the owner's seats that are not on now, a bit each
     // kTypeGateRace: the session (first kRaceHeader) or rounds from index first
     uint8_t session = 0;
     racelogic::State raceState = racelogic::State::Idle;
@@ -419,7 +424,7 @@ size_t encodePoll(const Poll& p, uint16_t seq, uint8_t* out, size_t cap);
 // False for a packet that is not a reply of this format.
 bool decodeReply(const lorapkt::Packet& in, Reply& out);
 // Timer side.
-size_t encodeLent(uint16_t net, uint16_t boot, uint8_t race, const char* to, uint16_t seq, uint8_t* out, size_t cap);
+size_t encodeLent(uint16_t net, uint16_t boot, uint8_t race, const char* to, uint8_t off, uint16_t seq, uint8_t* out, size_t cap);
 bool decodePoll(const lorapkt::Packet& in, Poll& out);
 
 struct SetSlot {

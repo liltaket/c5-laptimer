@@ -26,7 +26,8 @@ struct Memory : pairing::Store {
     struct Place {
         Bytes record;
         std::string name;
-        Keeper::Stored stored() const { return {record.data(), record.size(), name.c_str()}; }
+        bool onlyOwn = false;
+        Keeper::Stored stored() const { return {record.data(), record.size(), name.c_str(), onlyOwn}; }
     } owner;
     bool full = false;
     int writes = 0;
@@ -37,12 +38,14 @@ struct Memory : pairing::Store {
         return true;
     }
     bool saveName(const char* name) override { return full ? false : (owner.name = name, ++writes, true); }
+    bool saveOnlyOwn(bool on) override { return full ? false : (owner.onlyOwn = on, ++writes, true); }
     bool move(const uint8_t* r, size_t n) override { return full ? false : (owner.record.assign(r, r + n), ++writes, true); }
     bool erase() override { return full ? false : (owner = Place(), true); }
 };
 
-static uint32_t now = 1000, quiet = pairing::kQuietMs;   // quiet: since the last pass
-static Keeper::Now with(No no, bool updating = false) { return {no, updating, quiet}; }
+static uint32_t now = 1000;
+static uint16_t flewS = pairing::kNotFlown;
+static Keeper::Now with(No no, bool updating = false) { return {no, updating, flewS}; }
 
 static Bytes say(Keeper& k, const uint8_t* d, size_t n, No no = No::None) {   // what the timer sends back
     uint8_t out[sx::kMaxPayload];
@@ -144,11 +147,10 @@ struct Fresh {   // a timer, with what is stored
         CHECK(toRow(*own, b, kId) && add(*own, b, kId, channel));
         return b.pair();
     }
-    // Its owner is silent for so long, and then somebody else comes. Nobody compares anything.
-    void alone(uint32_t ms = pairing::kAloneMs) { now += ms, say(*own, nullptr, 0); }
+    void passes(uint32_t ms) { now += ms, say(*own, nullptr, 0); }
+    // Somebody else comes. Nobody compares anything.
     seal::Pair guest(uint8_t channel = 2) {
         Base b(rng::fill);
-        alone();
         CHECK(toRow(*own, b, kId) && add(*own, b, kId, channel, No::None, 0) && own->guest());
         return b.pair();
     }
@@ -191,7 +193,7 @@ static void whole() {
 
     // Its owner's name goes to those who search, not in a round.
     CHECK(!f->setName("a\"b") && !f->setName("a&b") && !f->setName("1234567890123456789012345") && f->setName("Kim"));
-    CHECK(found(*f).no == No::Paired && found(*f).owned && !strcmp(found(*f, No::Dark).owner, "Kim") && !found(*f, No::Round).id);
+    CHECK(found(*f).no == No::None && found(*f).owned && !strcmp(found(*f, No::Dark).owner, "Kim") && !found(*f, No::Round).id);
 
     // After a start the same; the record of another timer, or a damaged one, closes it.
     f.start();
@@ -216,72 +218,72 @@ static void whole() {
     Fresh d;
     d.store.owner.record.assign(5, 1);
     d.start();
-    d.alone(pairing::kGuestGoneMs);
+    d.passes(pairing::kGuestGoneMs);
     CHECK(d->is() == Keeper::Is::Damaged && !toRow(*d, b, kId) && b.refusal() == No::Paired && found(*d).no == No::Paired);
     CHECK(d->remove() && toRow(*d, b, kId) && add(*d, b, kId, 1) && d->is() == Keeper::Is::Owned);
 }
 
-// When somebody else may use it: its owner is silent, and nobody flies there.
-static void leftAlone() {
+// When somebody else may use it, and what a search hears of that.
+static void openToAll() {
     Base b(rng::fill);
     Fresh f;
     Station owner(f.paired(1));
     CHECK(f->setName("Kim") && owner.begins(*f) && takes(*f, owner.polls()));
     pairing::Found seen = found(*f);
-    CHECK(seen.owned && seen.guests && seen.no == No::Paired && !seen.waitS && !strcmp(seen.owner, "Kim"));
-    CHECK(!toRow(*f, b, kId) && b.refusal() == No::Paired);
-    // Every packet of its owner's counts, and nobody else's.
-    const seal::Pair other = Fresh().paired();
-    uint32_t wait;
-    CHECK(owner.begins(*f) && takes(*f, owner.polls()));
-    for (int i = 0; i < 20; ++i) {
-        now += pairing::kSessionMs - 1000, say(*f, nullptr, 0);
-        CHECK(takes(*f, owner.polls()) && f->against(with(No::None), &wait) == No::Paired);
+    CHECK(seen.owned && seen.guests && seen.no == No::None && seen.channel == 1 && !strcmp(seen.owner, "Kim"));
+    CHECK(!seen.use.guest && !seen.use.hadGuest && seen.use.flewS == pairing::kNotFlown);
+    for (uint16_t s : {0, 61, 0x1234, 0xFFFE}) {
+        flewS = s;
+        CHECK(found(*f).use.flewS == s && found(*f).no == No::None);
     }
-    const uint32_t from = now;
-    while (now - from < pairing::kAloneMs - 1000) {
-        now += 500, say(*f, nullptr, 0);
-        talks(*f, other), takes(*f, poll());
-        const Bytes old = owner.last;   // said again by somebody
-        takes(*f, old);
-    }
-    CHECK(f->against(with(No::None), &wait) == No::Paired && !wait);
-    now = from + pairing::kAloneMs, say(*f, nullptr, 0);
-    CHECK(f->against(with(No::None), &wait) == No::None && f->against(with(No::Dark), &wait) == No::None);   // no colours to see
-    CHECK(f->against(with(No::Round), &wait) == No::Round && f->against(with(No::Trial), &wait) == No::Trial);
-    seen = found(*f, No::Dark);
-    CHECK(seen.owned && seen.no == No::None && !strcmp(seen.owner, "Kim") && seen.channel == 1 && !found(*f, No::Round).id);
-    // Its owner may be in the air, with a computer that sleeps.
-    quiet = 0;
-    seen = found(*f);
-    CHECK(seen.no == No::Flown && seen.waitS == pairing::kQuietMs / 1000 && !toRow(*f, b, kId) && b.refusal() == No::Flown);
-    quiet = pairing::kQuietMs - 1;
-    CHECK(f->against(with(No::None), &wait) == No::Flown && wait == 1 && found(*f).waitS == 1);
-    quiet = pairing::kQuietMs;
-    // The clock comes round: still alone.
-    now += 0x7FFFFFFF, say(*f, nullptr, 0), now += 0x7FFFFFFF, say(*f, nullptr, 0), now += 10000;
-    CHECK(f->against(with(No::None), &wait) == No::None);
-    // One word of its owner's, and it is not.
-    CHECK(owner.begins(*f) && takes(*f, owner.polls()) && f->against(with(No::None), &wait) == No::Paired);
-    // A start forgets when it last heard them: a minute from there.
-    f.start();
-    now = 1000, say(*f, nullptr, 0);
-    CHECK(f->against(with(No::None), &wait) == No::Paired);
-    now = pairing::kAloneMs, say(*f, nullptr, 0);
-    CHECK(f->against(with(No::None), &wait) == No::None);
-    // Nobody's: the first is its owner, however long it has been alone.
+    flewS = pairing::kNotFlown;
+    // Its owner is there, and says nothing against it. A round and an update do.
+    CHECK(owner.begins(*f) && takes(*f, owner.polls()) && f->against(with(No::None)) == No::None && f->against(with(No::Dark)) == No::None);   // no colours to see
+    for (const No no : {No::Round, No::Trial}) CHECK(f->against(with(no)) == no && !toRow(*f, b, kId, no));
+    CHECK(!found(*f, No::Round).id && found(*f, No::Trial).no == No::Trial);
+    CHECK(owner.begins(*f) && takes(*f, owner.polls()) && !f->guest());
+    // Nobody's: the first is its owner.
     Fresh g;
-    g.alone(pairing::kGuestGoneMs);
     g.paired();
     CHECK(g->is() == Keeper::Is::Owned && !g->guest());
-    // A long name has room for the reason: cut between two characters, for this end only.
+    // A long name has room for the rest: cut between two characters, for this end only.
     const char* const kLong[] = {"123456789012345678901234", "1234567890123456789\xC3\xA5" "123", "12345678901234567890\xC3\xA5" "12"};
     for (const char* name : kLong) {
         CHECK(g->setName(name));
         seen = found(*g);
         const size_t n = strlen(seen.owner);
-        CHECK(seen.guests && seen.no == No::Paired && n >= 19 && n <= 20 && !strncmp(seen.owner, name, n) && ((uint8_t)name[n] & 0xC0) != 0x80 && !strcmp(g->owner(), name));
+        CHECK(seen.guests && seen.no == No::None && n >= 19 && n <= 20 && !strncmp(seen.owner, name, n) && ((uint8_t)name[n] & 0xC0) != 0x80 && !strcmp(g->owner(), name));
     }
+}
+
+// Its owner lets nobody else use it: stored, and it holds with them away.
+static void onlyItsOwner() {
+    Base b(rng::fill);
+    Fresh f;
+    CHECK(!f->setOnlyOwn(true) && !f->onlyOwn());   // nobody's
+    Station owner(f.paired(1));
+    CHECK(owner.begins(*f) && (owner.end.said() & seal::kCanOnlyOwn) && !(owner.end.said() & seal::kOnlyOwn));
+    f.store.full = true;
+    CHECK(!f->setOnlyOwn(true) && !f->onlyOwn() && f->against(with(No::None)) == No::None);
+    f.store.full = false;
+    CHECK(f->setOnlyOwn(true) && f->onlyOwn() && f.store.owner.onlyOwn);
+    CHECK(owner.begins(*f) && (owner.end.said() & seal::kOnlyOwn) && takes(*f, owner.polls()));   // it is told
+    const int writes = f.store.writes;
+    CHECK(f->setOnlyOwn(true) && f.store.writes == writes);
+    f.start();
+    now += pairing::kUnseenMs;
+    CHECK(f->onlyOwn() && f->against(with(No::None)) == No::Own && !toRow(*f, b, kId) && b.refusal() == No::Own);
+    CHECK(found(*f).no == No::Own && found(*f).owned && found(*f).guests);
+    CHECK(owner.begins(*f) && (owner.end.said() & seal::kOnlyOwn));
+    CHECK(f->setOnlyOwn(false) && !f.store.owner.onlyOwn && owner.begins(*f) && !(owner.end.said() & seal::kOnlyOwn));
+    // Not for a guest to say, and not in the middle of one's turn.
+    f.guest(2);
+    CHECK(!f->setOnlyOwn(true) && !f->onlyOwn());
+    f->endGuest();
+    // It ends with its owner.
+    CHECK(f->setOnlyOwn(true) && f->remove() && !f->onlyOwn() && !f.store.owner.onlyOwn);
+    f.paired();
+    CHECK(!f->onlyOwn() && f->against(with(No::None)) == No::None);
 }
 
 // A guest: their packets as an owner's, the owner's told apart, on their own
@@ -294,7 +296,6 @@ static void visits() {
     const int writes = f.store.writes;
     const Bytes record = f.store.owner.record;
     // Without colours: Add at once, and the lights show nothing of it.
-    f.alone();
     Base b(rng::fill);
     CHECK(toRow(*f, b, kId, No::Dark) && f->look(now) == Keeper::Look::None && f->channel(false, now) == 1);
     CHECK(add(*f, b, kId, 3, No::Dark, 0) && f->guest() && f->is() == Keeper::Is::Owned && f->made() == 2);
@@ -302,9 +303,8 @@ static void visits() {
     CHECK(guest.begins(*f) && (guest.end.said() & seal::kBorrowed) && takes(*f, guest.polls()));
     CHECK(f->setName("Alex") && !strcmp(f->guestName(), "Alex") && !strcmp(f->owner(), "Kim"));
     CHECK(f.store.writes == writes && f.store.owner.record == record && f.store.owner.name == "Kim");
-    // Nobody else meanwhile; found, it is Kim's.
-    uint32_t wait;
-    CHECK(!strcmp(found(*f).owner, "Kim") && found(*f).no == No::Guest && !toRow(*f, b, kId) && b.refusal() == No::Guest);
+    // Found, it is Kim's, and somebody uses it.
+    CHECK(!strcmp(found(*f).owner, "Kim") && found(*f).no == No::None && found(*f).use.guest && found(*f).use.hadGuest);
     uint8_t out[sx::kMaxPayload], in[sx::kMaxPayload];
     size_t n;
     auto calls = [&] {
@@ -348,12 +348,12 @@ static void visits() {
         }
     }
     CHECK(there <= 11 * pairing::kCallMs && !f->guestOver(now));
-    // Its owner is back: it stays with the guest, to tell them, kBackMs at most.
+    // Its owner takes it back: it stays with the guest, to tell them, kBackMs at most.
     while (f->channel(false, now) != 1) ++now;
     CHECK(owner.begins(*f) && f->channel(false, now) == 1 && calls() && answers(owner, guest) && f->channel(false, now) == 3);
     CHECK(!f->back());
     f->ownerBack(now);
-    CHECK(f->back() && !f->guestOver(now) && f->against(with(No::None), &wait) == No::Paired);
+    CHECK(f->back() && !f->guestOver(now) && f->against(with(No::None)) == No::Paired && !f->backFor(1, now) && f->backFor(0, now));
     now += pairing::kBackMs - 1, f->ownerBack(now);   // said again: no longer for that
     CHECK(!f->guestOver(now) && f->channel(false, now) == 3 && guest.begins(*f) && takes(*f, guest.polls()));
     ++now;
@@ -362,19 +362,19 @@ static void visits() {
     CHECK(!f->guest() && !f->back() && !f->guestOver(now) && f->channel(false, now) == 1 && !*f->guestName());
     CHECK(!guest.begins(*f) && !takes(*f, guest.polls()) && owner.begins(*f) && takes(*f, owner.polls()) && f.store.writes == writes);
     f->ownerBack(now);   // nobody to end
-    CHECK(!f->back());
+    CHECK(!f->back() && !f->backFor(0, now) && !found(*f).use.guest && found(*f).use.hadGuest);
 
-    // The guest is silent: after a minute another may come, whom the first can no longer disturb.
+    // The next one takes it from the first, who can no longer disturb.
     Station first(f.guest(3));
-    CHECK(first.begins(*f) && takes(*f, first.polls()));
-    f.alone(pairing::kAloneMs - 11);   // say() looks 10 ms ahead
-    CHECK(f->against(with(No::None), &wait) == No::Guest);
-    ++now, say(*f, nullptr, 0);
-    CHECK(f->against(with(No::None), &wait) == No::None);
+    CHECK(first.begins(*f) && takes(*f, first.polls()) && f->setName("Alex"));
     Station second(f.guest(2));
-    CHECK(f->guest() && !first.begins(*f) && second.begins(*f) && takes(*f, second.polls()) && !*f->guestName());
+    CHECK(f->guest() && !first.begins(*f) && !takes(*f, first.polls()) && second.begins(*f) && takes(*f, second.polls()) && !*f->guestName());
     // After ten minutes there is none, however the clock goes on.
-    f.alone(pairing::kGuestGoneMs);
+    f.passes(pairing::kGuestGoneMs - 20);   // say() looks 10 ms ahead
+    CHECK(!f->guestOver(now) && second.begins(*f) && takes(*f, second.polls()));   // heard: from there again
+    f.passes(pairing::kGuestGoneMs - 20);
+    CHECK(!f->guestOver(now));
+    f.passes(20);
     CHECK(f->guestOver(now));
     now += 0x80000000, say(*f, nullptr, 0);
     CHECK(f->guestOver(now));
@@ -384,6 +384,7 @@ static void visits() {
     CHECK(third.begins(*f));
     f.start();
     CHECK(!f->guest() && f->is() == Keeper::Is::Owned && f->channel(false, now) == 1 && !third.begins(*f) && owner.begins(*f) && !strcmp(f->owner(), "Kim"));
+    CHECK(!found(*f).use.guest && !found(*f).use.hadGuest);
     // The guest is done: the timer still says so, and then it is its owner's.
     Station other(f.guest(3));
     CHECK(other.begins(*f) && f->leave(now) && !f.store.owner.record.empty() && takes(*f, other.polls()) && answers(other, owner));
@@ -402,7 +403,7 @@ static void strangers() {
     const pairing::Row row = f->row();
     CHECK(!toRow(*f, other, kId) && other.refusal() == No::Busy && f->row() == row && f->look(now) == Keeper::Look::Row);
     CHECK(add(*f, owner, kId, 3) && talks(*f, owner.pair()));
-    CHECK(!toRow(*f, other, kId) && other.refusal() == No::Paired);
+    CHECK(toRow(*f, other, kId) && f->look(now) == Keeper::Look::None && !f->guest());   // to be a guest
     // A row that ends without Add is shown as a try.
     Fresh g;
     CHECK(toRow(*g, owner, kId));
@@ -580,7 +581,8 @@ int main() {
     randoms();
     bands();
     whole();
-    leftAlone();
+    openToAll();
+    onlyItsOwner();
     visits();
     strangers();
     ends();

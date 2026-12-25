@@ -55,8 +55,9 @@ constexpr size_t kAskBytes = lorapkt::kHeader + 2 + kHelloTagBytes;
 // mode, where none can start, uses a few hundred.
 constexpr uint16_t kRenewAt = 60000;
 
-// In the timer's hello: this pair only borrows it (keeper.h).
-constexpr uint8_t kBorrowed = 1, kKept = 2;
+// In the timer's hello: this pair is a guest's (keeper.h); older base stations
+// need not ask for the owner to be kept; it can be only its owner's, and is.
+constexpr uint8_t kBorrowed = 1, kKept = 2, kCanOnlyOwn = 4, kOnlyOwn = 8;
 
 struct Pair {
     uint16_t net = 0;

@@ -15,6 +15,7 @@ const char* kTag = "pair";
 const char* kSpace = "c5gate";
 const char* kPair = "pair";
 const char* kName = "owner";
+const char* kOnlyOwn = "onlyown";
 // Of firmware up to alpha.28.
 const char* const kOld[] = {"lent", "lentname", "kept"};
 const char* kErased = "erased";
@@ -56,7 +57,7 @@ Store::Loaded::~Loaded() { crypto_wipe(record, sizeof record); }
 
 void Store::load(Loaded& out) {
     nvs_handle_t h;
-    out.n = 0, out.name[0] = 0;
+    out.n = 0, out.name[0] = 0, out.onlyOwn = false;
     esp_err_t e = nvs_open(kSpace, NVS_READONLY, &h);
     if (e == ESP_ERR_NVS_NOT_FOUND) return;
     size_t size = sizeof out.record;
@@ -67,6 +68,10 @@ void Store::load(Loaded& out) {
         if (e != ESP_ERR_NVS_NOT_FOUND) {
             size_t length = sizeof out.name;
             if (nvs_get_str(h, kName, out.name, &length) != ESP_OK) out.name[0] = 0;
+            uint8_t on = 0;
+            const esp_err_t only = nvs_get_u8(h, kOnlyOwn, &on);
+            out.onlyOwn = only == ESP_OK && on;
+            if (only != ESP_OK && only != ESP_ERR_NVS_NOT_FOUND) ESP_LOGE(kTag, "whether others may use it: %s", esp_err_to_name(only));
         }
         nvs_close(h);
     }
@@ -85,6 +90,7 @@ void Store::load(Loaded& out) {
 bool Store::save(const uint8_t* record, size_t n) {
     return change("the pair is not stored", [&](nvs_handle_t h) {
         esp_err_t e = without(h, kName);   // of the one before
+        if (e == ESP_OK) e = without(h, kOnlyOwn);
         if (e == ESP_OK) e = nvs_set_blob(h, kPair, record, n);
         if (e == ESP_OK) nvs_erase_key(h, kErased);   // not there most of the time
         return e;
@@ -99,10 +105,14 @@ bool Store::move(const uint8_t* record, size_t n) {
     return change("the channel is not stored", [&](nvs_handle_t h) { return nvs_set_blob(h, kPair, record, n); });
 }
 
+bool Store::saveOnlyOwn(bool on) {
+    return change("whether others may use it is not stored", [&](nvs_handle_t h) { return on ? nvs_set_u8(h, kOnlyOwn, 1) : without(h, kOnlyOwn); });
+}
+
 bool Store::erase() {
     return change("the pair is not forgotten", [&](nvs_handle_t h) {
         const esp_err_t e = without(h, kPair);
-        if (e == ESP_OK) without(h, kName);   // save() sees to it that none is left for the next
+        if (e == ESP_OK) without(h, kName), without(h, kOnlyOwn);   // save() sees to it that none is left for the next
         return e;
     });
 }

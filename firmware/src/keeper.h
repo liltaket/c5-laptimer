@@ -5,18 +5,17 @@
 //   no owner    any base station's packets, unsealed, on channel 0. The first
 //               to be paired with it becomes its owner
 //   owned       its owner's base station only, sealed, on that pair's channel
-//   a guest     somebody else's base station as well, for as long as the
-//               owner's is away: it hears the guest's, the same way, and its
-//               owner's for a moment now and then
+//   a guest     somebody else's base station as well: it hears the guest's,
+//               the same way, and its owner's for a moment now and then
 //   damaged     the owner's pair cannot be read: hears nobody
 //
-// It is left alone, and may have a guest, when no good packet of its owner's
-// has come for kAloneMs and nobody has passed on the owner's channels for
-// kQuietMs. A guest is paired with as an owner is, but the rows need not be
-// compared, and nothing of theirs is stored: a start ends it. So does the
-// owner, who has it back as soon as no round of the guest's runs and the
-// guest has its passes (timer_end.cpp), and the guest's own silence. While
-// a guest is heard nobody else gets the timer but its owner.
+// The timer is whose who asked last, never during a round: anybody may be its
+// guest, whether its owner is there or not, and the next one after that. Its
+// owner can say that nobody may (setOnlyOwn), which is stored. A guest is
+// paired with as an owner is, but the rows need not be compared, and nothing
+// of theirs is stored: a start ends it. So does the guest's own silence, and
+// the owner who asks for it back, once no round runs and the guest has its
+// passes (timer_end.cpp). An owner's base station that is only there does not.
 //
 // An owner ends when its base station says so, sealed, or on the timer's own
 // page, which takes its cable.
@@ -36,8 +35,9 @@
 
 namespace pairing {
 
-constexpr uint32_t kQuietMs = 10 * 60 * 1000;  // since the last pass on its owner's channels: a computer that sleeps must not give it away in the air
-constexpr uint32_t kBackMs = 10000;            // for the guest to get its last passes, once the owner is back
+// Once the owner has asked for it: so long for the guest to get its last
+// passes, and at least so long, for the round they were in.
+constexpr uint32_t kBackMs = 10000, kBackLeastMs = 3000;
 constexpr uint32_t kTriedMs = 10000;     // how long an exchange given up is shown
 // Without a good packet for so long the session ends: whatever it missed,
 // recorded by somebody, is worth nothing then. Longer than an idle link's
@@ -61,6 +61,7 @@ public:
     virtual bool save(const uint8_t* record, size_t n) = 0;   // with no name: that of the one before is not theirs
     virtual bool saveName(const char* name) = 0;
     virtual bool move(const uint8_t* record, size_t n) = 0;   // who stays, with their name
+    virtual bool saveOnlyOwn(bool on) = 0;
     virtual bool erase() = 0;   // all of theirs
 };
 
@@ -80,6 +81,7 @@ public:
         const uint8_t* record = nullptr;
         size_t n = 0;
         const char* name = "";
+        bool onlyOwn = false;
     };
 
     Keeper(uint32_t id, uint16_t linkNet, seal::Random random, Store& store)
@@ -90,7 +92,7 @@ public:
     struct Now {   // of the rest of the timer
         No no = No::None;           // what speaks against a new pair, apart from an owner
         bool updating = false;      // in update mode
-        uint32_t quietMs = kQuietMs;   // since the last pass on its owner's channels
+        uint16_t flewS = kNotFlown;    // Use::flewS
     };
     Got open(const uint8_t* in, size_t n, uint8_t* out, size_t* m, const Now& now, uint32_t nowMs);
     // A reply or an ack for the air, to the one opened last: its size, or 0.
@@ -116,14 +118,19 @@ public:
     // such owner or channel, or the storage does not take it.
     bool move(uint8_t channel);
 
-    // Its owner is back, as a packet of theirs has shown (Got::Call): the
-    // guest's time ends now, after its last passes.
+    // Nobody but its owner may use it. A guest who does goes on. False as in move().
+    bool setOnlyOwn(bool on);
+    bool onlyOwn() const { return onlyOwn_; }
+
+    // Its owner takes it back (Got::Call): the guest's time ends now, after
+    // its last passes.
     void ownerBack(uint32_t nowMs) {
         if (guest_ && !back_) back_ = true, backMs_ = nowMs;
     }
     bool back() const { return back_; }
+    bool backFor(uint32_t ms, uint32_t nowMs) const { return back_ && nowMs - backMs_ >= ms; }
     // The guest's time is over, whatever it still waits for.
-    bool guestOver(uint32_t nowMs) const { return guest_ && (gone_[1] || (back_ && nowMs - backMs_ >= kBackMs)); }
+    bool guestOver(uint32_t nowMs) const { return guest_ && (gone_ || (back_ && nowMs - backMs_ >= kBackMs)); }
     void endGuest() {
         if (guest_) drop();
     }
@@ -134,9 +141,8 @@ public:
     uint32_t id() const { return id_; }
     const char* owner() const { return holders_[0].name; }
     const char* guestName() const { return holders_[1].name; }
-    // Why somebody else may not use it now, and in how long they may if nothing
-    // happens, 0: not known. None: they may, or it has no owner.
-    No against(const Now& now, uint32_t* waitMs) const;
+    // Why somebody else may not use it now. None: they may, or it has no owner.
+    No against(const Now& now) const;
     unsigned made() const { return made_; }   // pairs since the start: the page sees that one came
     Look look(uint32_t nowMs) const;
     const Row& row() const { return exchange_.row(); }
@@ -160,7 +166,8 @@ private:
     Is is_ = Is::Unowned;
     bool guest_ = false, tried_ = false, leaving_ = false;
     bool back_ = false;       // since backMs_: the owner, while there is a guest
-    bool alone_[2] = {}, gone_[2] = {};   // silent for kAloneMs and kGuestGoneMs, by holders_: the clock comes round after 49 days
+    bool gone_ = false;       // the guest, silent for kGuestGoneMs: the clock comes round after 49 days
+    bool onlyOwn_ = false, hadGuest_ = false;
     bool toOwner_ = false;    // the packet opened last was the owner's, while there is a guest
     uint32_t backMs_ = 0, triedMs_ = 0, leaveMs_ = 0;
     // Listening for the owner since, and for so long. First thing after a
@@ -170,7 +177,9 @@ private:
     Holder& user() { return holders_[guest_]; }
     const Holder& user() const { return holders_[guest_]; }
     void hold(bool guest, const Record& r, uint32_t nowMs);
-    void heard(unsigned holder) { alone_[holder] = gone_[holder] = false; }
+    // To an owner's base station from before guests: its timer's page offers
+    // nothing any more that it should ask them to press.
+    uint8_t saysOwner() const { return seal::kKept | seal::kCanOnlyOwn | (onlyOwn_ ? seal::kOnlyOwn : 0); }
     void drop();
     void pairing(const lorapkt::Packet& p, const Now& now, uint32_t nowMs);
 };

@@ -5,39 +5,73 @@
 
 using gate::Refusal;
 
-// Since the last pass on its owner's channels, as far as it matters.
-uint32_t TimerEnd::quietMs(uint32_t nowMs) {
+uint16_t TimerEnd::flewS(uint32_t nowMs) {
+    if (guestSince_) return pairing::kNotFlown;
     rest_.guard(true);
-    const uint16_t last = (uint16_t)(station_.next() - 1);
-    const gate::Pass* p = station_.next() != ownFrom_ ? station_.kept(last) : nullptr;
-    const uint32_t ms = p ? nowMs - p->ms : pairing::kQuietMs;
+    const gate::Pass* p = station_.next() != ownFrom_ ? station_.kept((uint16_t)(station_.next() - 1)) : nullptr;
+    const uint32_t ms = p ? nowMs - p->ms : UINT32_MAX;
     rest_.guard(false);
-    return (int32_t)ms < 0 ? 0 : ms;
+    if (!p) return pairing::kNotFlown;
+    const uint32_t s = (int32_t)ms < 0 ? 0 : ms / 1000;
+    return s < pairing::kNotFlown ? (uint16_t)s : pairing::kNotFlown;
 }
 
 pairing::Keeper::Now TimerEnd::now(uint32_t nowMs) {
     using pairing::No;
     pairing::Keeper::Now n;
     n.updating = device_.updateMode();
-    n.quietMs = quietMs(nowMs);
-    n.no = n.updating || device_.onTrial() ? No::Trial : rest_.racing() ? No::Round : rest_.dark() ? No::Dark : No::None;
+    n.flewS = flewS(nowMs);
+    uint32_t ms;
+    n.no = n.updating || device_.onTrial() ? No::Trial : rest_.racing() || rest_.raceFrom(&ms) ? No::Round : rest_.dark() ? No::Dark : No::None;
     return n;
 }
 
 void TimerEnd::follow(uint32_t nowMs) {
     if (serves() == serves_) return;
     serves_ = serves();
-    if (guestSince_) rest_.guest(false);   // also between two guests: the next begins with its owner's settings
-    guestSince_ = keeper_.guest();
-    if (guestSince_) rest_.guest(true);
+    const bool guest = keeper_.guest();
+    if (guest && !guestSince_) {
+        const gate::State s = rest_.state();
+        for (unsigned i = 0; i < gate::kSeats; ++i) own_[i] = s.slots[i];
+    }
+    guestSince_ = guest;
     guestMs_ = nowMs;
+    settled_ = false, afresh_ = true;
+    settle();
     rest_.guard(true);
     ownFrom_ = station_.next();
     station_.serve(guestSince_);
     rest_.guard(false);
 }
 
+bool TimerEnd::settle() {
+    if (settled_) return true;
+    if (afresh_ && told_) {   // also between two guests
+        if (!rest_.guest(false)) return false;
+        told_ = false;
+    }
+    afresh_ = false;
+    if (guestSince_ && !rest_.guest(true)) return false;
+    told_ = guestSince_;
+    return settled_ = true;
+}
+
+// Whether that seat of the owner's is on still, wherever its channel is now.
+bool TimerEnd::ownIsOn(unsigned seat, const gate::Slot (&now)[gate::kSeats]) const {
+    for (const gate::Slot& s : now)
+        if (s.on && s.mhz == own_[seat].mhz) return true;
+    return false;
+}
+
+uint8_t TimerEnd::ownOff(const gate::State& s) const {
+    uint8_t off = 0;
+    for (unsigned i = 0; i < gate::kSeats; ++i)
+        if (own_[i].on && !ownIsOn(i, s.slots)) off |= (uint8_t)(1u << i);
+    return off;
+}
+
 uint8_t TimerEnd::channel(uint32_t nowMs) {
+    settle();
     if (keeper_.guestOver(nowMs) && !rest_.racing()) {
         rest_.note(keeper_.back() ? "its owner has it back" : "its guest is gone");
         keeper_.endGuest();
@@ -87,15 +121,18 @@ TimerEnd::Heard TimerEnd::hears(const uint8_t* air, size_t n, uint8_t (&out)[sx:
     gate::Poll q;
     uint8_t reply[sx::kMaxPayload];
     const bool polled = gate::decodePoll(d, q) && q.net == station_.net();
-    // A poll of its owner's while there is a guest: they have it back once the
-    // guest's round is over, or has been stopped by them, and the guest has
-    // its passes. Until then they hear who has it.
+    // A poll of its owner's while there is a guest: they hear who has it. Asked
+    // for, they have it back once the guest's round is over, or has been
+    // stopped by them, and the guest has its passes.
     if (got == pairing::Keeper::Got::Call) {
         if (!polled) return h;
         h.poll = true;
-        if (q.cmd == gate::kCmdTake && rest_.racing()) rest_.stopRound();
-        if (!rest_.racing()) keeper_.ownerBack(nowMs);
-        m = gate::encodeLent(q.net, station_.boot(), rest_.round(), keeper_.guestName(), seq_++, reply, sizeof reply);
+        if (q.cmd == gate::kCmdTake) {
+            const bool waits = q.argLen == 1 && q.args[0];
+            if (rest_.racing() && !waits) rest_.stopRound();
+            if (!rest_.racing()) keeper_.ownerBack(nowMs);
+        }
+        m = gate::encodeLent(q.net, station_.boot(), rest_.round(), keeper_.guestName(), ownOff(rest_.state()), seq_++, reply, sizeof reply);
         h.n = keeper_.close(reply, m, out, sizeof out);
         return h;
     }
@@ -105,9 +142,9 @@ TimerEnd::Heard TimerEnd::hears(const uint8_t* air, size_t n, uint8_t (&out)[sx:
         station_.accept(q);
         const bool more = station_.waiting();
         rest_.guard(false);
-        if (!more) {
+        if (!more && keeper_.backFor(pairing::kBackLeastMs, nowMs)) {
             h.poll = true;
-            m = gate::encodeLent(q.net, station_.boot(), gate::kRaceStopped, keeper_.owner(), seq_++, reply, sizeof reply);
+            m = gate::encodeLent(q.net, station_.boot(), gate::kRaceStopped, keeper_.owner(), 0, seq_++, reply, sizeof reply);
             h.n = keeper_.close(reply, m, out, sizeof out);
             rest_.note("its owner has it back");
             keeper_.endGuest();
@@ -158,6 +195,7 @@ bool TimerEnd::execute(const gate::Poll& q, Refusal& why, uint32_t nowMs) {
         why = Refusal::Borrowed;
         return true;
     }
+    if (q.cmd != gate::kCmdNone && !settle()) return false;
     // Nothing else runs in update mode; the reads are answered by the reply.
     if (updating && !ota && q.cmd != gate::kCmdGetSlots && q.cmd != gate::kCmdGetRace && q.cmd != gate::kCmdGetDetect) {
         why = Refusal::Updating;
@@ -183,6 +221,10 @@ bool TimerEnd::execute(const gate::Poll& q, Refusal& why, uint32_t nowMs) {
         }
         return keeper_.setName(name);
     }
+    case gate::kCmdOnlyOwn:
+        if (q.argLen == 1 && q.args[0] <= 1) return keeper_.setOnlyOwn(q.args[0]);
+        why = Refusal::BadArgs;
+        return true;
     case gate::kCmdNear:
         if (!goNear(q, nowMs)) why = Refusal::BadArgs;
         return true;
@@ -246,6 +288,9 @@ size_t TimerEnd::poll(const gate::Poll& q, uint8_t (&reply)[sx::kMaxPayload], ui
     gate::State s = rest_.state();
     // The oldest first.
     while (guestSince_ && s.session.count && (int32_t)(s.session.rounds->startMs - guestMs_) < 0) ++s.session.rounds, --s.session.count;
+    if (keeper_.guest())
+        for (gate::Slot& at : s.slots)
+            for (const gate::Slot& of : own_) at.owners |= at.on && of.on && of.mhz == at.mhz;
     if (!keeper_.guest() && rest_.savesLaps()) {
         s.givesSaved = true;
         if (const laps::Place newest = rest_.newestSaved()) s.savedAt = (uint8_t)newest;

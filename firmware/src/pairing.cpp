@@ -16,7 +16,8 @@ using namespace bytes;
 
 constexpr size_t kId = 4, kKey = 32, kTag = 8;
 constexpr uint8_t kOwned = 0x80;   // beside the No in kTypePairHere
-constexpr size_t kMore = 4;        // after the name in it
+constexpr size_t kMore = 4;        // after the name in it: 0, the No with these two (Use), and Use::flewS
+constexpr uint8_t kGuestNow = 0x80, kGuestBefore = 0x40;
 constexpr uint32_t kReplyMs = 8;   // the base station's modem listens again
 // A timer shows its row as it answers; the base station has the answer so much later.
 uint32_t rowHeardMs() {
@@ -151,8 +152,8 @@ Timer::Event Timer::hear(const lorapkt::Packet& p, const Asked& asked, uint32_t 
             for (name = kOwnerBytes - kMore; name && ((uint8_t)asked.owner[name] & 0xC0) == 0x80; --name) {}
         memcpy(body + kId + 1, asked.owner, name);
         uint8_t* more = body + kId + 1 + name;
-        const uint32_t waitS = (asked.waitMs + 999) / 1000;
-        more[0] = 0, more[1] = (uint8_t)no, more[2] = (uint8_t)(waitS), more[3] = (uint8_t)(waitS >> 8);
+        more[0] = 0, more[1] = (uint8_t)no | (asked.use.guest ? kGuestNow : 0) | (asked.use.hadGuest ? kGuestBefore : 0);
+        more[2] = (uint8_t)asked.use.flewS, more[3] = (uint8_t)(asked.use.flewS >> 8);
         say(lorapkt::kTypePairHere, body, kId + 1 + name + kMore, nowMs + kReplyMs + r % (p.body[0] < kAnswers ? p.body[0] : kAnswers) * kAnswerMs);
         return Event::None;
     }
@@ -447,8 +448,12 @@ void Base::received(const lorapkt::Packet& p, float rssi, uint32_t nowMs) {
         memcpy(found_[at].owner, text, name);
         found_[at].owner[name] = 0;
         found_[at].guests = room >= name + kMore;
-        found_[at].waitS = 0;
-        if (found_[at].guests) found_[at].no = noOf(text[name + 1]), found_[at].waitS = text[name + 2] | text[name + 3] << 8;
+        found_[at].use = Use();
+        if (found_[at].guests) {
+            const uint8_t is = text[name + 1];
+            found_[at].no = noOf(is & (uint8_t)~(kGuestNow | kGuestBefore));
+            found_[at].use = {(is & kGuestNow) != 0, (is & kGuestBefore) != 0, (uint16_t)(text[name + 2] | text[name + 3] << 8)};
+        }
         if (!goodName(found_[at].owner)) found_[at].owner[0] = 0;
         return;
     }

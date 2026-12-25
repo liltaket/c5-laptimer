@@ -22,7 +22,8 @@ public:
         uint8_t record[pairing::kRecordBytes] = {};
         size_t n = 0;
         char name[pairing::kOwnerBytes + 1] = "";
-        pairing::Keeper::Stored stored() const { return {record, n, name}; }
+        bool onlyOwn = false;
+        pairing::Keeper::Stored stored() const { return {record, n, name, onlyOwn}; }
         ~Loaded();
     };
     // A pair that cannot be read counts as damaged, size 1: a timer does not
@@ -32,6 +33,7 @@ public:
     bool save(const uint8_t* record, size_t n) override;
     bool saveName(const char* name) override;
     bool move(const uint8_t* record, size_t n) override;
+    bool saveOnlyOwn(bool on) override;
     bool erase() override;
 };
 

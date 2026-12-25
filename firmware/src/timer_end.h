@@ -29,8 +29,9 @@ public:
         virtual uint8_t round() = 0;       // gate::kRaceStopped...
         virtual void stopRound() = 0;      // its owner has said so, whoever's it is
         // Somebody else than its owner uses it from now on: what they set is
-        // not stored. False: all is as its owner had it.
-        virtual void guest(bool) = 0;
+        // not stored. False: all is as its owner had it. The answer is false if
+        // that cannot be done now; asked again, and the same twice does nothing.
+        virtual bool guest(bool) = 0;
         virtual bool raceFrom(uint32_t* ms) = 0;   // one is on, since then: a base station that starts now is given its passes only
         virtual bool dark() = 0;           // the lights have no power
         virtual uint8_t badCrc() { return 0; }
@@ -80,8 +81,15 @@ private:
     bool guestSince_ = false;   // since the start, at guestMs_
     uint32_t guestMs_ = 0;
     uint16_t ownFrom_ = 1;      // the first pass since then: on its owner's channels, if there is no guest
-    uint32_t quietMs(uint32_t nowMs);
+    uint16_t flewS(uint32_t nowMs);
     void follow(uint32_t nowMs);
+    // The rest of the timer has to know of a guest, and of each new one: they
+    // begin with the owner's settings. Until it does, no command is carried out.
+    bool settle();
+    bool settled_ = true, told_ = false, afresh_ = false;
+    gate::Slot own_[gate::kSeats];   // the owner's seats, while there is a guest
+    bool ownIsOn(unsigned seat, const gate::Slot (&now)[gate::kSeats]) const;
+    uint8_t ownOff(const gate::State& s) const;
     gate::SavedPage page_;   // for the poll in hand, if havePage_
     bool havePage_ = false;
     bool near_ = false;        // from nearFromMs_, and until nearHoldMs_ after the last poll
