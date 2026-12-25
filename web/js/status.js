@@ -147,7 +147,7 @@ const receiverWord = () => receiverDown() ? "Stopped" : st?.scanning ? "Scanning
 function renderLink() {
   const L = st?.link;
   navSync();
-  const b = $("banner"), found = alerts(), all = found.filter(x => x.lvl !== "info" && x.id !== $("out")?.dataset.id), news = found.filter(x => x.lvl === "info"), held = x => !x.now && performance.now() - alertSeen.get(x.id) < ALERT_HOLD_MS;
+  const b = $("banner"), found = alerts(), all = found.filter(x => x.lvl !== "info" && !($("out") && OUT_SAYS.test(x.id))), news = found.filter(x => x.lvl === "info"), held = x => !x.now && performance.now() - alertSeen.get(x.id) < ALERT_HOLD_MS;
   tvWarn = found.find(x => !held(x) && (x.lvl === "bad" || x.float));
   const shown = all.filter(x => x.float && !held(x) && !(x.brief && !docked.matches && performance.now() - alertSeen.get(x.id) > ALERT_BRIEF_MS)).slice(0, 2);
   // The cards above the frame are not said again in it.
