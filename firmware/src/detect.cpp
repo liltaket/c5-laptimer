@@ -310,7 +310,11 @@ void Detector::handOver(Seat& s, laprf::PassFinder::Pass* out) {
     out->peak = s.waitTop;
     out->peakUs = s.waitUs;
     if (!s.shape.topUs()) return;   // no hump yet
-    // The hump's top can be another one, long before or after.
+    // The hump can be the last pass's: when the signal hardly fell since then
+    // no new one began. A pass as high as that one has its own time.
+    if (s.shape.topUs() == s.timedUs && s.waitUs > s.timedUs + kSamePassUs && s.waitTop + kAlikeTop >= s.shape.top()) return;
+    s.timedUs = s.shape.topUs();
+    // Its top can be another one, long before or after.
     const uint64_t us = s.shape.time();
     if ((us > s.waitUs ? us - s.waitUs : s.waitUs - us) < kWaitUs) {
         out->peakUs = us;

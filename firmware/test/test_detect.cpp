@@ -1338,6 +1338,33 @@ void calibrationOnlyTuned() {
     CHECK(d.view(0).cal == detect::Cal::Idle && !d.calibrate(1, detect::Step::Fly, 0));
 }
 
+// Round a small room the signal hardly falls between two passes, too little
+// for a new hump: the second has its own time. But the slope of a pass that
+// falls and rises over the threshold is that pass still.
+void hardlyFalls() {
+    for (double top : {2650.0, 2400.0}) {
+        detect::Detector d;
+        d.begin();
+        laprf::PassFinder::Pass p;
+        std::vector<laprf::PassFinder::Pass> got;
+        uint64_t us = 0;
+        auto run = [&](double from, double to, double ms) {
+            for (double t = 0; t < ms; ++t, us += 1000)
+                if (d.sample(0, (uint16_t)(from + (to - from) * t / ms), us, 2300, &p)) got.push_back(p);
+        };
+        run(1000, 1000, 1000), run(1000, 2800, 300);
+        const uint64_t first = us;
+        run(2800, 2100, 300), run(2100, 2100, 1200), run(2100, top, 300);
+        const uint64_t second = us;
+        run(top, 2100, 300), run(2100, 2100, 3000);
+        CHECK(got.size() == 2);
+        if (got.size() != 2) continue;
+        CHECK(llabs((long long)(got[0].peakUs - first)) < 30000);
+        if (top > 2500) CHECK(llabs((long long)(got[1].peakUs - second)) < 30000);
+        else CHECK(got[1].peakUs == got[0].peakUs);   // no lap: under any minimum lap
+    }
+}
+
 }  // namespace
 
 // One seat read every millisecond: signal(t) is its power over the noise, dB.
@@ -1447,6 +1474,7 @@ int main() {
     seatGivenAway();
     thresholdMoved();
     noOldTop();
+    hardlyFalls();
     autoFromCold();
     autoLearnsAgain();
     autoBeforeLiveTime();

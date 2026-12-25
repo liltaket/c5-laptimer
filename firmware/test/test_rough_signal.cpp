@@ -228,6 +228,20 @@ Flight straight(Random& r, double speed, double nearM, double peakDb, int laps, 
     return f;
 }
 
+// Round and round a small room: the signal hardly falls between two laps.
+Flight room(Random& r, int laps, double lapS) {
+    Flight f;
+    flights::Fading fading;
+    const double nearM = r.in(0.4, 0.8), farM = nearM * r.in(2.2, 3), peakDb = r.in(30, 40);
+    for (int ms = 0; ms < laps * lapS * 1000; ++ms) {
+        const double d = nearM + (farM - nearM) * (1 + cos(2 * M_PI * ms / 1e3 / lapS)) / 2;
+        f.db.push_back((float)(flights::levelAt(peakDb, d) + fading.next(r, 4, d)));
+    }
+    for (int k = 0; k < laps; ++k) f.gates.push_back((k + 0.5) * lapS);
+    f.gateDb = flights::levelAt(peakDb, nearM);
+    return f;
+}
+
 constexpr int kLeast = 40;   // flights, for the limits: one bad flight can be a few passes
 
 struct Kind {
@@ -278,6 +292,11 @@ const std::vector<Kind> kKinds = {
     {"walking pace, 1-3 m/s", [](Random& r, std::vector<Pilot>& p, Rough&) { p.resize(1), p[0].mhz = kRaceband[0], p[0].flight = straight(r, r.in(1, 3), r.in(0.5, 2), r.in(30, 42), 5, 25); }, nullptr, {-1, -1, -1}, {-1, -1, -1}},
     {"very fast, 35-60 m/s", [](Random& r, std::vector<Pilot>& p, Rough&) { p.resize(1), p[0].mhz = kRaceband[0], p[0].flight = straight(r, r.in(35, 60), r.in(0.5, 2), r.in(30, 42), 8, 6); }, nullptr, {3, 3, 3}, {3, 3, 3}},
     {"laps of 2 s", [](Random& r, std::vector<Pilot>& p, Rough&) { p.resize(1), p[0].mhz = kRaceband[0], p[0].flight = straight(r, r.in(12, 20), r.in(0.5, 1), r.in(30, 42), 12, r.in(1.7, 2.4)); }, nullptr, {3, 50, 3}, {3, 3, 3}},
+    {"a small room, laps 1.2-3 s", [](Random& r, std::vector<Pilot>& p, Rough&) { p.resize(1), p[0].mhz = kRaceband[0], p[0].flight = room(r, 15, r.in(1.2, 3)); },
+     [](Timer& t, Random&, const std::vector<Pilot>& p, float (*)(const Pilot&)) {
+         t.seat(0, true, p[0].mhz, (float)(p[0].flight.gateDb + 10 - 4) * 64);   // Manual's pass end is 2.5 dB lower
+         t.run(p[0].flight.db.size() / 1e3);
+     }, {5, -1, -1}, {130, 5, 5}},   // Auto and Tuned need 10 dB between two passes
     // The seat goes to the next pilot 50 to 600 ms after the last one's pass.
     {"next heat straight after", [](Random& r, std::vector<Pilot>& p, Rough&) { p = course(r, 1); },
      [](Timer& t, Random& r, const std::vector<Pilot>& p, float (*level)(const Pilot&)) {
