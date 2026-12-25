@@ -15,6 +15,7 @@ typedef int esp_err_t;
 #define ESP_LOGW ESP_LOGE
 #define IRAM_ATTR
 int64_t esp_timer_get_time();
+uint32_t esp_random();
 void esp_restart();
 inline void esp_rom_delay_us(uint32_t) {}
 inline void esp_rom_gpio_pad_select_gpio(int) {}

@@ -23,8 +23,8 @@ bool beginUpdate(const uint8_t* manifest);
 // never blocks.
 void pass(uint8_t slot0Based, uint64_t peakMonoUs, uint16_t peak, uint16_t mhz);
 // The passes of this start that are kept for a base station (gate_link.h):
-// the number of the next one, 0 before begin(), and one of them, false once
-// it is no longer kept. Any task.
+// the number of the next one (from 1; 0 comes after 65535), and one of them,
+// false once it is no longer kept. Any task.
 uint16_t nextPass();
 bool keptPass(uint16_t id, gate::Pass* out);
 // Whether a base station has asked something and been answered since. Any task.

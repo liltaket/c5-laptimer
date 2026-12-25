@@ -20,7 +20,7 @@ build() {
 detect=(detect.cpp auto_finder.cpp pass_shape.cpp)
 tests=(test_meter test_scan_core test_detect test_detect_modes test_detect_json test_channel_finder test_who_flies test_laprf_usb test_laprf_outbox test_laprf_tcp test_boot_policy test_direct_dhcp test_mdns
        test_lora test_seal test_pairing test_keeper test_pair_store test_pair_page test_lora_task test_gate_link test_gps test_power test_signals test_led_wire test_daylight test_hw test_eth_power test_rest test_power_plan
-       test_ota test_race test_race_tasks test_wall_time test_ntp test_lap_store test_lap_saver test_mode_saver test_no_ethernet test_lend test_power_faults
+       test_ota test_race test_race_tasks test_wall_time test_ntp test_lap_store test_lap_saver test_lap_log test_mode_saver test_no_ethernet test_lend test_power_faults
        test_rough_signal test_rough_client test_rough_race test_rough_clock test_rough_air)
 build test_meter meter.cpp
 build test_scan_core meter.cpp scan_core.cpp
@@ -80,6 +80,10 @@ done
     src/timer_end.cpp src/lora_packet.cpp src/seal.cpp src/pairing.cpp src/pair_record.cpp src/keeper.cpp src/rng.cpp src/lora_air.cpp src/power_logic.cpp src/ota_manifest.cpp src/ota_proto.cpp src/ota_unpack.cpp \
     src/ota_device.cpp src/lap_store.cpp src/third_party/monocypher/monocypher.c src/third_party/monocypher/monocypher-ed25519.c \
     test/third_party/miniz/miniz_tinfl.c test/test_lora_task.cpp -o "$out/test_lora_task"
+# The saved laps' way to the flash, with the same headers.
+echo '#include "esp_idf_stub.h"' > "$out/stub/esp_random.h"
+"$CXX" "${flags[@]}" -I "$out/stub" -I test src/lap_log.cpp src/lap_saver.cpp src/lap_store.cpp src/wall_time.cpp src/form.cpp src/gate_link.cpp src/ota_proto.cpp src/power_logic.cpp \
+    src/lora_packet.cpp src/lora_air.cpp test/test_lap_log.cpp -o "$out/test_lap_log"
 # The LapRF server over real sockets (test/tcp_stub.h).
 for h in esp_heap_caps.h esp_log.h esp_timer.h freertos/FreeRTOS.h freertos/stream_buffer.h freertos/task.h lwip/sockets.h; do
     mkdir -p "$(dirname "$out/tcp/$h")"
