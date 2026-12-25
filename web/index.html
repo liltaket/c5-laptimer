@@ -175,7 +175,7 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
 .ring{animation:ring 1.8s var(--ease) infinite} .ring.b{animation-delay:.3s}
 @keyframes ring{0%,100%{opacity:.2}35%{opacity:1}}
 .si small.warn{color:var(--warn)} .si small.bad{color:var(--stop)}
-.si.stale,.pmrow.old,.pr.old,.card.stale .hero,.card.stale .facts{filter:grayscale(1);opacity:.45;transition:opacity .3s var(--ease)}   /* last known, not now */
+.si.stale,.pmrow.old,.pr.old,.card.stale .hero,.card.stale .facts,.facts.old{filter:grayscale(1);opacity:.45;transition:opacity .3s var(--ease)}   /* last known, not now */
 .stalenote{margin:0;padding:10px 18px;border-bottom:1px solid var(--line);font-size:13px;color:var(--ink-2)}
 .si small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;color:var(--ink-3)}
 .stat b{display:block;width:9px;height:9px;border-radius:50%;background:var(--go)}
@@ -1272,7 +1272,15 @@ function keepWrite(key, text, tab = false) {   // null: forget it
     mem.delete(key); if (!mem.size) keepBad = "";
   } catch (e) { console.warn(e); mem.set(key, text); keepBad = /quota/i.test(e.name) ? "full" : "blocked"; }
 }
-function keepJson(key, or) { try { return JSON.parse(keepRead(key)) ?? or; } catch (e) { console.warn(e); return or; } }
+function keepJson(key, or) {   // or: when nothing is kept, or something of another kind than this
+  try {
+    const x = JSON.parse(keepRead(key)); if (x == null) return or;
+    if (or == null ? typeof x === "object" : alikeKind(x, or)) return x;
+    console.warn(`${key}: not what the page keeps there`);
+  } catch (e) { console.warn(e); }
+  return or;
+}
+const alikeKind = (x, y) => typeof x === typeof y && Array.isArray(x) === Array.isArray(y) && (x === null) === (y === null) && (typeof x !== "number" || Number.isFinite(x));
 const BANDS = {
   R: [5658, 5695, 5732, 5769, 5806, 5843, 5880, 5917], F: [5740, 5760, 5780, 5800, 5820, 5840, 5860, 5880],
   A: [5865, 5845, 5825, 5805, 5785, 5765, 5745, 5725], B: [5733, 5752, 5771, 5790, 5809, 5828, 5847, 5866],
@@ -1287,8 +1295,8 @@ const LAMPS = ["#FF0000", "#FF5000", "#FFB000", "#00FF00", "#00FFA0", "#0050FF",
 const hue = seat => `--c:${COLORS[seat]};--on:${seat === 0 || seat === 6 ? "#fff" : "#111"}`;
 const label = mhz => { for (const [b, f] of Object.entries(BANDS)) { const i = f.indexOf(mhz); if (i >= 0) return `${b}${i + 1}`; } return `${mhz}`; };
 const DEFAULTS = {minLap: 4000, maxLap: 60000,
-                  race: {mins: 2}, session: {boot: 0, from: 0, stops: []},
-                  profiles: [], seated: Array(8).fill(""), clipAt: Array(8).fill(""), flew: null,   // see pilots, channels and heats
+                  race: {mins: 2}, session: {}, flew: {},   // the two of each timer, by its start (startOf)
+                  profiles: [], seated: Array(8).fill(""), clipAt: Array(8).fill(""),   // see pilots, channels and heats
                   heats: null, heatNext: 0, heatsSet: false, benched: [], raceUse: null, raced: false,
                   callouts: {on: true, name: true, time: true, diff: false, best: true, speed: true, voice: "", rate: 1, chime: true, dsp: false},
                   mph: false,   // speeds are told in mph
@@ -1311,22 +1319,38 @@ function merge(was, mine, theirs) {
   const at = (list, id) => list?.find(x => x.id === id);
   return [...new Set([...mine, ...theirs].map(x => x.id))].map(id => merge(at(was, id), at(mine, id), at(theirs, id))).filter(Boolean);
 }
-const saved = keepJson("c5gate", {});
+// prefs as they are kept, and as an older page kept them. What is not of the kind it should be is left out, and is as on the first day.
+function fitPrefs(from) {
+  const p = {...from}, D = DEFAULTS, ids = x => Array.from({length: 8}, (_, i) => typeof x[i] === "string" ? x[i] : ""), bad = [];
+  for (const k of ["flew", "session"]) if (isObj(p[k]) && "boot" in p[k]) { const {boot, ...x} = p[k]; p[k] = boot ? {[boot]: k === "flew" ? x.log : x} : {}; }   // of one start only, before there were several timers
+  if (p.flew === null) delete p.flew;
+  for (const k in D) if (k in p && !(D[k] === null ? p[k] === null || Array.isArray(p[k]) : alikeKind(p[k], D[k]) || typeof D[k] === "boolean" && typeof p[k] === "string")) { bad.push(k); delete p[k]; }
+  for (const [k, good] of Object.entries({flew: x => Array.isArray(x) && x.every(y => Array.isArray(y) && y.length === 3), session: x => isObj(x) && Number.isFinite(x.from) && (x.stops === undefined || Array.isArray(x.stops))}))
+    if (p[k]) { const all = Object.entries(p[k]), ok = all.filter(([, x]) => good(x)); if (ok.length < all.length) { bad.push(k); p[k] = Object.fromEntries(ok); } }
+  if (p.profiles) { const ok = p.profiles.filter(x => isObj(x) && typeof x.id === "string" && typeof x.name === "string"); if (ok.length < p.profiles.length) { bad.push("profiles"); p.profiles = ok; } }
+  if (p.heats && !p.heats.every(x => isObj(x) && !Array.isArray(x))) { bad.push("heats"); p.heats = null; }
+  for (const k of ["seated", "clipAt"]) if (p[k]) p[k] = ids(p[k]);
+  if (bad.length) console.warn(`Kept settings that could not be read: ${bad}`); 
+  return p;
+}
+const readPrefs = () => fitPrefs(keepJson("c5gate", {}));
+const saved = readPrefs();
 let prefsWas = copy(saved);   // as last read or written here
 let flownOf = null;           // everyone's laps in Practice, until something they come from changes
 const prefs = {...DEFAULTS, ...saved, race: {...DEFAULTS.race, ...(saved.race || {})},
-  session: {...DEFAULTS.session, ...(saved.session || {})}, callouts: {...DEFAULTS.callouts, ...(saved.callouts?.time === false && {best: false}) /* before they were switches of their own, no time meant only the name */, ...(saved.callouts || {})}};
+  callouts: {...DEFAULTS.callouts, ...(saved.callouts?.time === false && {best: false}) /* before they were switches of their own, no time meant only the name */, ...(saved.callouts || {})}};
 drawSound(); orderLaps();
 // The longest lap is not below the shortest: the base station refuses that, and the pilots' channels sent with it.
 function shortestMax() { return Math.max(10000, Math.ceil(prefs.minLap / 10000) * 10000); }
 function orderLaps() { if (prefs.maxLap < prefs.minLap) prefs.maxLap = shortestMax(); }
 function takePrefs(kept) {
-  for (const k in kept) prefs[k] = merge(prefsWas[k], prefs[k], kept[k]);
+  const mine = prefs.flew; for (const k in kept) prefs[k] = merge(prefsWas[k], prefs[k], kept[k]);
+  for (const b in prefs.flew) if (mine[b] && kept.flew?.[b] && !alike(mine[b], kept.flew[b])) prefs.flew = {...prefs.flew, [b]: joinFlew(kept.flew[b], mine[b])};
   orderLaps();
   prefsWas = {...prefsWas, ...copy(kept)}; flownOf = null; drawSound();
 }
 function savePrefs() {
-  takePrefs(keepJson("c5gate", {}));
+  takePrefs(readPrefs());
   prefsWas = copy(prefs); keepWrite("c5gate", JSON.stringify(prefs)); syncKept();
 }
 
@@ -1337,9 +1361,9 @@ function savePrefs() {
 // dongle tells the tag of its list, and another one than the last means that somebody wrote. An older dongle, and the
 // timer's own page, have none: then prefs is this browser's alone, as it also is until a dongle is met (no prefs.store).
 const KEPT_COPY = "c5kept", KEPT_ITEM = 2000, CALL_KEYS = ["name", "time", "diff", "best", "speed", "chime"];   // KEPT_COPY: {store: {at, tag, rev, items, as, mine}}, the lists this browser has seen
-const isMine = k => /^(p\/|seat\/|clip\/|round\/|call\/(name|time|diff|best|speed|chime)$|(flew|heats|next|session|raced|lap|race|sim|expert|mph)$)/.test(k);
+const isMine = k => /^(p\/|seat\/|clip\/|round\/|call\/(name|time|diff|best|speed|chime)$|(flew|session)(\/[0-9A-F]{8})?$|(heats|next|raced|lap|race|sim|expert|mph)$)/.test(k);
 let kept = null;        // {store, tag, rev, items: {key: [rev, text]}, as: {key: the text as this page would write it}} as last read or written
-let keptTag = null, keptAt = 0, keptBusy = false, keptAgain = false, keptLate = false, keptRest = 0, keptNo = {}, keptRounds = 32, keptOffer = null, roundsTold = {}, flewHere = [];   // keptLate: something has not gone in; keptRest: performance.now() until which that waits; keptNo: what the dongle refused, and at which tag; flewHere: what this page wrote in prefs.flew, [[performance.now(), row]]; keptOffer: another list that can be put back
+let keptTag = null, keptAt = 0, keptBusy = false, keptAgain = false, keptLate = false, keptRest = 0, keptNo = {}, keptRounds = 32, keptOthers = true, keptOffer = null, roundsTold = {};   // keptLate: something has not gone in; keptRest: performance.now() until which that waits; keptNo: what the dongle refused, and at which tag; keptOffer: another list that can be put back
 // Whether the list here is the one the dongle has now, or there is none. Nothing that the page does by itself is worked out
 // before: a phone that was away for hours would judge its old copy, and send what came of it as a change.
 let listFails = 0, listAgain = -Infinity;   // since it was last read, and when it is asked for again
@@ -1355,9 +1379,12 @@ function itemsNow(as = kept?.as) {   // as: what the dongle has, for what is too
   for (const {id, ...p} of prefs.profiles) put(`p/${id}`, p);   // with what a newer page keeps in it
   prefs.seated.forEach((id, i) => { if (id) put(`seat/${i}`, id); });
   prefs.clipAt.forEach((x, i) => { if (x) put(`clip/${i}`, x); });
-  if (prefs.flew) { const f = {...prefs.flew}; while (JSON.stringify(f).length > KEPT_ITEM - 100) f.log = f.log.slice(5); put("flew", f); }
+  // Of the timers that the dongle has, and of those not in use only while there is room.
+  const goes = (b, k) => +b === boot() || keptOthers && (ties?.timers ? ties.timers.some(t => ofStart(b) === `/${t.id}`) : as?.[k] !== undefined);
+  for (const [b, log] of Object.entries(prefs.flew)) { const k = `flew${ofStart(b)}`, most = +b === boot() ? KEPT_ITEM - 100 : 600; if (goes(b, k)) put(k, {boot: +b, log: shortFlew(log, l => JSON.stringify(l).length <= most)}); }
+  for (const [b, {out, ...x}] of Object.entries(prefs.session)) { const k = `session${ofStart(b)}`; if (goes(b, k)) put(k, {boot: +b, ...x, ...(out && {out: packOut(out)})}); }
   if (prefs.heatsSet || prefs.raceUse) put("heats", {h: prefs.heats, set: prefs.heatsSet, use: prefs.raceUse, out: prefs.benched});
-  set("next", prefs.heatNext, 0); set("session", {...prefs.session, ...(prefs.session.out && {out: packOut(prefs.session.out)})}, D.session); set("raced", !!prefs.raced, false);
+  set("next", prefs.heatNext, 0); set("raced", !!prefs.raced, false);
   set("lap", {min: prefs.minLap, max: prefs.maxLap}, {min: D.minLap, max: D.maxLap}); set("race", prefs.race, D.race);
   for (const k of CALL_KEYS) set(`call/${k}`, prefs.callouts[k], D.callouts[k]);
   set("sim", prefs.simPilot || "", ""); set("expert", prefs.expert, false); set("mph", prefs.mph, false);
@@ -1371,17 +1398,19 @@ function packOut(out) {
   return Object.fromEntries(Object.keys(by).sort().map(s => [s, by[s].sort((a, b) => a - b).map((ms, i, all) => (ms - (all[i - 1] || 0)).toString(36)).join(".")]));
 }
 const unpackOut = by => Object.fromEntries(Object.entries(by).flatMap(([s, list]) => { let ms = 0; return list.split(".").map(d => [`${s}:${ms += parseInt(d, 36)}`, 1]); }));
-function takeItems(I) {   // {key: text}: what is not there is as on the first day
+const ofStart = b => b < STARTS ? "" : `/${Math.floor(b / STARTS).toString(16).toUpperCase().padStart(8, "0")}`;   // the end of an item's key: whose it is
+function takeItems(I, same) {   // {key: text}: what is not there is as on the first day. same: of the dongle that this list is of already
   const D = copy(DEFAULTS), get = (k, or) => { try { return I[k] === undefined ? or : JSON.parse(I[k]); } catch (e) { console.warn(e); return or; } };
+  const each = name => Object.fromEntries(Object.keys(I).filter(k => k.split("/")[0] === name).map(k => get(k, null)).filter(x => x?.boot).map(({boot, ...x}) => [boot, x]));
   const ids = Object.keys(I).filter(k => k.startsWith("p/")).map(k => k.slice(2)), order = prefs.profiles.map(p => p.id);
   prefs.profiles = [...order.filter(id => ids.includes(id)), ...ids.filter(id => !order.includes(id))].map(id => ({id, ...get(`p/${id}`, {name: "?"})}));
-  prefs.seated = D.seated.map((_, i) => get(`seat/${i}`, "")); prefs.clipAt = D.clipAt.map((_, i) => get(`clip/${i}`, "")); prefs.flew = get("flew", null);
+  prefs.seated = D.seated.map((_, i) => get(`seat/${i}`, "")); prefs.clipAt = D.clipAt.map((_, i) => get(`clip/${i}`, "")); const was = same ? prefs.flew : {}; prefs.flew = {...was, ...Object.fromEntries(Object.entries(each("flew")).map(([b, {log}]) => [b, joinFlew(log || [], was[b] || [])]))};
   const H = get("heats", null); prefs.heatsSet = H?.set || false; prefs.raceUse = H?.use || null; prefs.benched = H?.out || []; if (H?.h) prefs.heats = H.h;
-  prefs.heatNext = get("next", 0); prefs.session = get("session", D.session); if (prefs.session.out) prefs.session = {...prefs.session, out: unpackOut(prefs.session.out)}; prefs.raced = get("raced", false); prefs.race = {...D.race, ...get("race", {})};
+  prefs.heatNext = get("next", 0); prefs.session = {...(same ? prefs.session : {}), ...Object.fromEntries(Object.entries(each("session")).map(([b, x]) => [b, x.out ? {...x, out: unpackOut(x.out)} : x]))}; adopted = null; prefs.raced = get("raced", false); prefs.race = {...D.race, ...get("race", {})};
   ({min: prefs.minLap, max: prefs.maxLap} = get("lap", {min: D.minLap, max: D.maxLap}));
   for (const k of CALL_KEYS) prefs.callouts[k] = get(`call/${k}`, D.callouts[k]);
   prefs.simPilot = get("sim", "") || undefined; prefs.expert = get("expert", false); prefs.mph = get("mph", false);
-  roundsTold = Object.fromEntries(Object.keys(I).filter(k => k.startsWith("round/")).map(k => [k.slice(6), get(k, null)])); takeRounds();
+  roundsTold = Object.fromEntries(Object.keys(I).filter(k => k.startsWith("round/")).map(k => [k.slice(6), get(k, null)])); for (const r of Object.values(roundsTold)) if (r?.b === startNo(boot())) r.b = boot(); takeRounds();
 }
 // Who flew a round is as the dongle has it, also in one this page noted itself: from an older list, or before a name was given.
 function takeRounds() {
@@ -1415,7 +1444,7 @@ async function readKept() {
   if (course?.no_room) drawCourse();   // its card asks the list whether the course is still there
 }
 const clipless = items => Object.fromEntries(Object.entries(items).filter(([k]) => !k.startsWith("clip/")));   // for another dongle: the recordings are not on it
-const ofNow = round => round.includes(`"b":${boot()},`);   // a round as it is kept: of this start of the timer
+const ofNow = round => round.includes(`"b":${boot()},`) || round.includes(`"b":${startNo(boot())},`);   // a round as it is kept: of this start of the timer
 function meetKept(G) {
   const copies = keepJson(KEPT_COPY, {}), had = copies[G.store], theirs = Object.keys(G.items).length, ours = kept?.store === G.store ? kept : had; let mine, was = {};
   if (prefs.store === G.store && ours) { was = ours; mine = itemsNow(ours.as); }
@@ -1431,10 +1460,9 @@ function meetKept(G) {
   }
   // A round that somebody else wrote first, while this page worked it out from an older "next": theirs, unless it was started here, or theirs is from before the timer's start.
   for (const k of changed) if (k.startsWith("round/") && as[k] === undefined && G.items[k] && ofNow(G.items[k][1]) && !(k === `round/${session().session ?? 0}.${k.split(".")[1]}` && askedFor(+k.split(".")[1]))) for (const x of [k, "next"]) { changed.delete(x); if (G.items[x]) next[x] = G.items[x][1]; else delete next[x]; }
-  const flew = next.flew && flewBoth(next.flew); if (flew !== next.flew) { next.flew = flew; changed.add("flew"); }
-  const shown = ![undefined, G.store].includes(prefs.store) || JSON.stringify(mine) !== JSON.stringify(next);
-  prefs.store = G.store; if (shown) takeItems(next);
-  const now = itemsNow(next); kept = {store: G.store, tag: G.tag, rev: G.rev, course: G.course, items: G.items, as: Object.fromEntries(Object.entries(shown ? now : next).filter(([k]) => !changed.has(k)))};
+  const same = prefs.store === G.store, shown = ![undefined, G.store].includes(prefs.store) || JSON.stringify(mine) !== JSON.stringify(next);
+  prefs.store = G.store; if (shown) takeItems(next, same);
+  const now = itemsNow(next); for (const k in now) if (k.startsWith("flew") && now[k] !== next[k]) changed.add(k); kept = {store: G.store, tag: G.tag, rev: G.rev, course: G.course, items: G.items, as: Object.fromEntries(Object.entries(shown ? now : next).filter(([k]) => !changed.has(k)))};
   for (const k of changed) if (G.items[k]) kept.as[k] = G.items[k][1];
   if (G.error && G.error !== was.error) toast(`The dongle cannot save its list: ${G.error}.`, {ms: 8000});
   copies[G.store] = {no: had?.no}; storeCopy(copies);
@@ -1442,12 +1470,7 @@ function meetKept(G) {
   const offered = keptOffer; keptOffer = people().length || Object.keys(next).some(k => k.startsWith("p/")) || had?.no ? null : Object.keys(copies).filter(k => k !== G.store && keptCount(k, copies)).sort((a, b) => copies[b].at - copies[a].at)[0] || null;
   prefsWas = copy(prefs); keepWrite("c5gate", JSON.stringify(prefs)); if (shown || keptOffer !== offered) keptShown();
 }
-// Two pages that seat somebody at the same moment write one item, prefs.flew: what this one wrote lately and is not there is added.
-function flewBoth(text) {
-  flewHere = flewHere.filter(([at]) => performance.now() - at < 10000); let f = null; try { f = JSON.parse(text); } catch (e) { console.warn(e); }
-  const more = f?.boot === boot() ? flewHere.map(x => x[1]).filter(row => !f.log.some(x => alike(x, row))) : [];
-  return more.length ? JSON.stringify({...f, log: [...f.log, ...more]}) : text;
-}
+
 function storeCopy(copies = keepJson(KEPT_COPY, {})) {   // no: its pilots of before are not wanted back
   copies[kept.store] = {...kept, no: copies[kept.store]?.no, at: Date.now()};
   keepWrite(KEPT_COPY, JSON.stringify(Object.fromEntries(Object.entries(copies).sort((a, b) => b[1].at - a[1].at).slice(0, 4))));
@@ -1488,10 +1511,11 @@ async function sendKept() {
     return storeCopy();
   }
 }
-// Room on a full dongle: rounds from before the timer's start, the oldest rounds, then deleted pilots without a lap here.
+// Room on a full dongle: rounds from before the timer's start, Practice at the timers not in use, the oldest rounds, then deleted pilots without a lap here.
 function keptTrim(now) {
   const past = Object.entries(kept.items).filter(([k, [, v]]) => k.startsWith("round/") && !(k in now) && !(k in kept.as) && !ofNow(v));
   if (past.length) { for (const [k, [, v]] of past) kept.as[k] = v; return true; }
+  if (keptOthers && Object.keys(now).some(k => /^(flew|session)\//.test(k) && !k.endsWith(ofStart(boot())))) { keptOthers = false; return true; }
   const rounds = Object.keys(now).filter(k => k.startsWith("round/")).length; if (rounds) { keptRounds = rounds >> 1; return true; }
   const n = prefs.profiles.length; prefs.profiles = prefs.profiles.filter(p => !p.gone || flown().has(p.id)); return prefs.profiles.length < n;
 }
@@ -1506,8 +1530,10 @@ function putBack(yes) {
 
 // ---------- from the timer or the base station ----------
 let st = null, gotAt = 0, reachable = true, next = 0, run = null, lastN = 0;
-const passes = [];                 // {n, boot, id, seat, ms, peak}, oldest first; those kept in this browser have no n and peak
-const PASSES_MAX = 6000;           // a day of racing; the timer itself keeps 512, the base station 256
+let passes = [];                 // {n, boot, id, seat, ms, peak}, oldest first; those kept in this browser have no n and peak
+const PASSES_MAX = 6000;           // of other starts than this one; the timer itself keeps 512, the base station 256
+const PASSES_KEPT = 50000;         // of this one: eight pilots for eight hours. None goes without a word: a total or a best would go backwards
+let cutAt = null;                  // the start whose oldest ones did go
 let behind = false;                // more passes wait at the server than one answer holds
 const direct = () => st?.via === "timer";             // the timer's own page, not over the gate link
 const server = () => direct() ? "the timer" : st || flying() ? "the dongle" : "the page's server";   // only a dongle flies a simulator
@@ -1515,14 +1541,38 @@ const server = () => direct() ? "the timer" : st || flying() ? "the dongle" : "t
 // just started answers "reading" meanwhile, and until the first answer the page does not know the race either: nothing can
 // be set that would be lost. A timer too old to have a race (race_mode false) can only be updated, and that waits for none.
 let reading = true;
-const online = () => reachable && !!st && !flying() && tieStep() !== "forgetting" && (direct() || !!st.link?.up);   // the timer can be reached now, and is not being forgotten: the link is another one's after that
+let stale = false;   // the dongle answers, but reads the timer anew: what is here of it is from before
+const online = () => reachable && !stale && !!st && !flying() && tieStep() !== "forgetting" && (direct() || !!st.link?.up);   // the timer can be reached now, and is not being forgotten: the link is another one's after that
 // The 5.8 GHz receiver is stopped, so no pass is found. With no channel on it rests, which is no fault. Over the gate link older timers do not say.
 // A start that failed leaves the timer in safe mode at the next one: no scanning and no LoRa.
 const safeMode = () => direct() && st.safe_mode === true;
 const resting = () => online() && st.timer?.resting === true;   // on battery with nothing going on: the levels stand still
 const receiverDown = () => safeMode() || !!st && (direct() ? !st.scanning : st.timer?.receiver_stopped === true) && (st.slots || []).some(s => s.on);
 const timerNow = () => st?.timer?.now != null ? st.timer.now + (performance.now() - gotAt) : 0;
+// Which start of which timer. Each timer numbers its own starts, in 16 bits, so two can have the same: a timer's id goes before
+// its number. It is made here alone, for all that an answer tells (ofTimer), and laps, line-ups, seats and rounds are kept by it.
+// The timer's own page is told no id, and neither is that of a timer that is not paired.
+const STARTS = 65536, startOf = (id, n) => id && n ? parseInt(id, 16) * STARTS + n : n, startNo = b => b % STARTS, sameTimer = (a, b) => Math.floor(a / STARTS) === Math.floor(b / STARTS);
+function ofTimer(s) {
+  if (s.timer) s.timer.boot = startOf(s.timer_id, s.timer.boot);
+  for (const p of s.passes || []) p.boot = startOf(s.timer_id, p.boot);
+  return s;
+}
+const timerId = () => st?.timer_id || null;   // the one that this page shows, and whom a command is for
 const boot = () => st?.timer?.boot || 0;
+// What is kept for each start: {start: what}. Of each timer only the one it is at.
+const keepStart = (all, b, what) => ({...Object.fromEntries(Object.entries(all).filter(([k]) => !sameTimer(+k, b)).slice(1 - STARTS_KEPT)), [b]: what});
+const STARTS_KEPT = 8;   // as many timers as a dongle can have
+// Kept by an older page, by the start's number alone: it is this timer's if it is at that start.
+function takeStart() {
+  const b = boot(), n = startNo(b), of = k => k.startsWith(`${n}:`) ? `${b}${k.slice(`${n}`.length)}` : k; if (b === n || adopted === b) return;
+  adopted = b; let had = false; for (const p of passes) if (p.boot === n) p.boot = b; flownOf = gapsOf = null;
+  for (const k of ["flew", "session"]) if (prefs[k][n]) { const {[n]: was, ...rest} = prefs[k]; prefs[k] = {[b]: was, ...rest}; had = true; }
+  if (had) savePrefs();
+  if (Object.keys(lineups).some(k => of(k) !== k)) { lineups = Object.fromEntries(Object.entries(lineups).map(([k, L]) => [of(k), L])); saveLineups(); }
+  if (archived().some(d => of(d.key) !== d.key)) keepWrite(ARCHIVE, JSON.stringify(archived().map(d => ({...d, key: of(d.key)}))));
+}
+let adopted = null;
 const raceState = () => st?.timer?.race || 0;   // 0 stopped, 1 waiting for the start, 2 running
 // The start of the round the timer is at. Over the gate link `race` can tell of a new round before `start` and
 // the round itself do; `start` is then still the last round's. So while the timer waits for a start, only one
@@ -1546,30 +1596,35 @@ let wasOnline = null;
 
 const READ_MS = 4000;   // a read that takes longer counts as no answer, so a silent timer does not still look online
 const unheard = e => e.name === "TypeError" || e.message === "No answer";   // nothing came back: it can have been done even so
+const TO_TIMER = ["/api/cmd", "/api/laps", "/api/splits", "/api/ota", "/api/goggles", "/api/time"];   // for one timer: named, so that the dongle never gives it to another
 async function api(path, body, signal) {
   const late = e => { throw /^(Timeout|Abort)Error$/.test(e.name) ? new Error("No answer") : e; };   // Safari calls its own time limit an abort
+  if (typeof body === "string" && TO_TIMER.includes(path) && !/(^|&)timer=/.test(body) && timerId()) body += `${body && "&"}timer=${timerId()}`;
   const asked = Date.now(), r = await fetch(path, body === undefined ? {cache: "no-store", signal: AbortSignal.timeout(READ_MS)}
     : {method: "POST", body, signal, headers: {"Content-Type": "text/plain"}})
     .catch(late);
   const j = await r.json().catch(late);
   if (path.startsWith("/api/state")) { news = r.headers.get("X-News") || ""; askNow = r.headers.get("X-Ask") === "0"; }
   if (path.startsWith("/api/state")) queueMicrotask(() => { syncKept(r.headers.get("X-Kept"), asked); syncSplits(r.headers.get("X-Splits")); });   // once st has it
+  if (j.other_timer) pokeRefresh();   // it was meant for another timer than the one in use now: this page has not seen the change yet
   if (!r.ok) throw Object.assign(new Error(j.sim ? SIM_ON : j.error || r.statusText), {reading: !!j.reading, refused: !!j.refused, sim: !!j.sim});
   return j;
 }
 // Given up after LOST_MS without an answer, so that nothing waits for it for ever; a race's command when the page says it
 // failed (given). It can have reached the timer even so: what the timer then tells is what the page shows.
-async function command(body, given) {
+// of: the timer it is for, the one on the page unless it was begun before a change. What waits for the answer has ended if the
+// page shows another timer by then: that one has not got it.
+async function command(body, given, of = timerId()) {
   const signal = given || AbortSignal.timeout(LOST_MS);
   for (let tries = 0; tries < 20; tries++) {
-    try { return await api("/api/cmd", body, signal); }
-    catch (e) { if (!/too many|busy/.test(e.message)) { if (!given?.aborted) toast(cap(e.message)); throw e; } await new Promise(r => setTimeout(r, 300)); }
+    try { const j = await api("/api/cmd", of ? `${body}&timer=${of}` : body, signal); if (of !== timerId()) throw Object.assign(new Error("Another timer is in use now"), {left: true}); return j; }
+    catch (e) { if (e.left || !/too many|busy/.test(e.message)) { if (!given?.aborted && !e.left) toast(cap(e.message)); throw e; } await new Promise(r => setTimeout(r, 300)); }
   }
   toast("Busy: try again in a moment"); throw new Error("busy");
 }
 // What a base station that restarted has not read yet stands as the page last had it, for the same start of the timer.
 function carry(s) {
-  if (s.via !== "gate" || !st?.timer) return s;
+  if (s.via !== "gate" || !st?.timer || s.timer_id !== st.timer_id) return s;
   if (!s.timer) s.timer = {...st.timer, now: timerNow()};
   if (s.timer.boot !== boot()) return s;
   if (s.timer.now == null) s.timer = {...st.timer, race: s.timer.race, now: timerNow()};
@@ -1595,16 +1650,16 @@ const canWait = () => st && !direct() && (!document.hidden || prefs.callouts.on)
 let fault = "";
 function ownFault(e) { reachable = true; if (fault !== `${e}`) console.error(e); fault = `${e}`; }
 async function refresh() {
-  const readWas = reading, first = !st, whose = follows, older = st?.older_coming; let heard = false;
+  const readWas = reading, first = !st, older = st?.older_coming; let heard = false;
   try {
-    let s = await api(`/api/state?since=${next}${canWait() ? `&wait=250&news=${news}` : ""}`); heard = true;
-    if (s.run === run && whose !== follows) return;
+    let s = ofTimer(await api(`/api/state?since=${next}${canWait() ? `&wait=250&news=${news}` : ""}`)); heard = true;
+    if (ties && s.timer_id !== undefined && s.timer_id !== ties.id) { await tiesNow(); if (s.timer_id !== ties.id) return; }   // of the timer before a change, or another page has just made one
     if (s.run !== run) {   // the server started again: its pass numbers start again too
       const was = run;
       run = s.run; lastN = 0;
-      if (was !== null) { hist.forEach(h => h.length = 0); if (ties) await tiesNow(); restarted(); checkPage(); if (sim && !flying()) askSim(); gog = null; clockAt = -Infinity; if (stn && !stBusy) loadStation(); if (next > 0) { next = 0; heard = false; s = await api("/api/state?since=0"); heard = true; } }
+      if (was !== null) { hist.forEach(h => h.length = 0); if (ties) await tiesNow(); restarted(); checkPage(); if (sim && !flying()) askSim(); gog = null; clockAt = -Infinity; if (stn && !stBusy) loadStation(); if (next > 0) { next = 0; heard = false; s = ofTimer(await api("/api/state?since=0")); heard = true; if (ties && s.timer_id !== undefined && s.timer_id !== ties.id) return void (run = null, next = 0); } }
     }
-    reachable = true;
+    reachable = true; stale = false;
     const fresh = addPasses(s.passes.filter(p => p.n > lastN));   // a restarted base station numbers the passes the page already has anew
     lastN = Math.max(lastN, s.passes.at(-1)?.n || 0); behind = s.passes.length >= 32;
     if (s.slots) {   // changed from another phone: only what is edited here stays
@@ -1615,11 +1670,11 @@ async function refresh() {
     next = s.next; st = s; gotAt = performance.now(); reading = !st.race && st.race_mode !== false;
     if (online()) record();
     noteSure();
-    const back = noteRestart();
+    takeStart(); const back = noteRestart();
     recall();
     watchSession();
     noteStart(); noteDropped(); noteSystems();
-    checkSent();
+    checkSent(true); if (raceSent && s.cmd?.waiting && ABOUT.race.test(s.cmd.waiting.what)) raceSent.at = performance.now();   // still tried
     if (arrange() && view === "settings") renderPilots();
     listen();
     noteRounds(); keepSession(); giveBackMins();
@@ -1628,9 +1683,9 @@ async function refresh() {
     if (back || older && !st.older_coming) { if (view === "timing") renderTiming(); else if (view === "settings") renderRaceLocks(); }
     if (fresh.length) { announce(fresh); onPasses(); }
     syncRaceFlow(); sayResult(fresh); fault = "";
-  } catch (e) { if (heard) ownFault(e); else if (e.sim) { reachable = true; simTold(); } else if (e.reading) { reachable = true; reading = !st?.race; if (!st?.timer) joinAt = performance.now(); } else if (!updating() || performance.now() - gotAt > (stBusy || stn?.firmware?.beside && UP_LATE.includes(ota?.step) ? ST_BACK_MS : 20000)) { reachable = false; if (sim?.on) sim.state = ""; } }   // one slow answer during an update is no loss
+  } catch (e) { if (heard) ownFault(e); else if (e.sim) { reachable = true; simTold(); } else if (e.reading) { reachable = stale = true; reading = !st?.race; joinAt = performance.now(); } else if (!updating() || performance.now() - gotAt > (stBusy || stn?.firmware?.beside && UP_LATE.includes(ota?.step) ? ST_BACK_MS : 20000)) { reachable = false; if (sim?.on) sim.state = ""; } }   // one slow answer during an update is no loss
   if (startWait && performance.now() - startWait.at > START_WAIT_MS) dropStart("The timer took too long. Press Start again.");
-  if (raceSent && st?.cmd?.waiting && ABOUT.race.test(st.cmd.waiting.what)) raceSent.at = performance.now();   // still tried
+  if (st && !heard) checkSent();   // what was sent ends, also when nothing answers any more
   if (raceSent && performance.now() - raceSent.at > RACE_SENT_MS) {   // sent, but the timer's state never changed
     raceSent.end.abort(); raceSent = null; toast(direct() ? "The timer did not act on it. Try again." : "The timer has not acted on it yet. Check the gate link.");
     if (view === "timing" && mode === "race") renderTiming();
@@ -1645,11 +1700,11 @@ async function refresh() {
 // Passes in, each once and in the timer's order; gives back the new ones.
 function addPasses(list) {
   if (!list.length) return list;
-  const at = p => `${p.boot}:${p.seat}:${p.ms}`, have = new Set(passes.map(at)), fresh = list.filter(p => !have.has(at(p)) && have.add(at(p)));
+  const from = Math.min(...list.map(p => p.ms)), at = p => `${p.boot}:${p.seat}:${p.ms}`, have = new Set(passes.filter(p => p.ms >= from).map(at)), fresh = list.filter(p => !have.has(at(p)) && have.add(at(p)));
   if (!fresh.length) return fresh;
   const b = fresh.at(-1).boot, now = [...passes, ...fresh];
-  passes.splice(0, passes.length, ...now.filter(p => p.boot !== b), ...now.filter(p => p.boot === b).sort((x, y) => x.ms - y.ms));
-  if (passes.length > PASSES_MAX) passes.splice(0, passes.length - PASSES_MAX);
+  const here = now.filter(p => p.boot === b).sort((x, y) => x.ms - y.ms), cut = here.length - PASSES_KEPT; if (cut > 0) { here.splice(0, cut); cutAt = b; }
+  passes = [...now.filter(p => p.boot !== b).slice(-PASSES_MAX), ...here];
   gapsOf = flownOf = null; return fresh;
 }
 // The passes of one start of the timer from a time on. They stand together in the list, in the timer's order.
@@ -1678,6 +1733,10 @@ const isShort = (rd, b = boot()) => rd.short ?? gaps(b).some(([from, to]) => fro
 // has, and that is said beside it. The base station names what failed in cmd.error until one of its kind goes through.
 const LOST_MS = 10000;   // without a word from the base station, which says in cmd.waiting which command it still tries
 const ABOUT = {race: /race|rounds/, power: /the power settings|turning off/, saving: /power saving/, seat: /seat/, detect: /detection|calibration/, restart: /restart/, find: /search for a channel/};
+// What waits a moment for the next press goes out at once when the page changes to another timer: it was meant for this one.
+const later = new Map();   // what: {t, run}
+function notSoon(what) { clearTimeout(later.get(what)?.t); later.delete(what); }
+function soon(what, ms, run) { notSoon(what); later.set(what, {run, t: setTimeout(() => { later.delete(what); run(); }, ms)}); }
 const onWay = [];        // {about, seats, at, failed, has: the timer has it, end(good)}
 const notSaved = {};     // about: {text, at}
 function watch(about, has, end, seats = null) {
@@ -1690,10 +1749,10 @@ function lostError(about, seats) {
   const n = e.match(/seat (\d)/)?.[1]; if (n && seats && !seats.includes(n - 1)) return "";
   return `${cap(inPageWords(e))}.`;
 }
-function checkSent() {
+function checkSent(fresh) {   // fresh: with an answer about the timer
   noteLate();
   for (const w of [...onWay]) {
-    if (st.cmd?.waiting) w.at = performance.now();   // not lost yet
+    if (fresh && st.cmd?.waiting) w.at = performance.now();   // not lost yet
     const why = (st?.cmd?.failed || 0) > w.failed ? lostError(w.about, w.seats) : "", good = !why && w.has();
     if (!good && !why && performance.now() - w.at < LOST_MS) continue;
     onWay.splice(onWay.indexOf(w), 1);
@@ -1745,7 +1804,8 @@ const avgOf = laps => laps.length ? laps.reduce((a, b) => a + b, 0) / laps.lengt
 // on the Race page changes them, but for somebody new in Practice, who gets a free place. Each round keeps a copy of who
 // flew it (LINEUPS). Laps go by the person's id, and the name is looked up when it is shown.
 const LINEUPS = "c5lineups";
-let lineups = keepJson(LINEUPS, {});   // "boot:session": {at, plan: the round this browser asked for, {n, at, a final's laps and s}, r: {round n: {start, end, f: a final, h, l, ran, s: {seat: {id, name, mhz}}}}}
+const keptLineups = () => { const all = keepJson(LINEUPS, null); return all && Object.fromEntries(Object.entries(all).filter(([, L]) => isObj(L?.r))); };
+let lineups = keptLineups() || {};   // "boot:session": {at, plan: the round this browser asked for, {n, at, a final's laps and s}, r: {round n: {start, end, f: a final, h, l, ran, s: {seat: {id, name, mhz}}}}}
 let lineupsWas = copy(lineups);        // as last read or written here
 let roundSeen = null;   // {key, n}: the newest round when this page last looked
 const heatsOn = () => prefs.heats?.length > 1;
@@ -1829,7 +1889,7 @@ function noteAir() {
 }
 function strays(rounds) {
   const out = new Set(); if (!listens()) return out; noteAir();
-  const all = passesFrom(sessionFrom()).sort((a, b) => a.ms - b.ms), who = x => flownBy(x, rounds), seats = Array.from({length: 8}, () => []);
+  const all = passesFrom(sessionFrom()), who = x => flownBy(x, rounds), seats = Array.from({length: 8}, () => []);
   all.forEach((x, k) => { if (!came.some(c => c.boot === x.boot && c.seat === x.seat && x.ms >= c.since - 2000 && x.ms <= Math.max(c.to, airOf(x.seat)?.since === c.since ? Infinity : 0)) && !who(x)) seats[x.seat].push(k); });
   const beside = k => { const x = all[k], other = o => o.seat !== x.seat && (airOf(o.seat) || who(o) || x.peak && o.peak > x.peak);
     for (const d of [-1, 1]) for (let j = k + d; all[j] && Math.abs(all[j].ms - x.ms) < 700; j += d) if (other(all[j])) return true;
@@ -1839,14 +1899,25 @@ function strays(rounds) {
 }
 
 // ---------- who sits where ----------
-// Who had which channel since the timer started: prefs.flew.log, [[from the timer's ms, seat, id or ""]]. The last one that
-// covers a pass has it. Seat -1: the channels are a race's (1), and nobody's outside its rounds, or Practice's again (0).
-const flewLog = () => prefs.flew?.boot === boot() ? prefs.flew.log : prefs.seated.flatMap((id, i) => id ? [[0, i, id]] : []);
+// Who had which channel since the timer started: prefs.flew[start], [[from the timer's ms, seat, id or ""]] by time. The last one
+// that covers a pass has it. Seat -1: the channels are a race's (1), and nobody's outside its rounds, or Practice's again (0).
+const flewLog = (b = boot()) => prefs.flew[b] || prefs.seated.flatMap((id, i) => id ? [[0, i, id]] : []);
 const raceOwns = () => !!flewLog().findLast(x => x[1] === -1)?.[2];
 function noteFlew(...rows) {
-  const from = sessionFrom(), all = [...flewLog(), ...rows], first = {};
-  all.forEach((x, k) => { if (x[0] <= from) first[x[1]] = k; });   // what was over before the session is of no more use
-  prefs.flew = {boot: boot(), log: all.filter((x, k) => k >= (first[x[1]] ?? 0)).slice(-60)}; flownOf = null; for (const x of rows) flewHere.push([performance.now(), x]);
+  prefs.flew = keepStart(prefs.flew, boot(), shortFlew(joinFlew(flewLog(), rows), l => l.length <= 400)); flownOf = null;
+}
+// Two of them made one: nothing in it is ever taken back, so all that either has counts. Of the same moment, the first one's order.
+const joinFlew = (a, b) => [...a, ...b.filter(x => !a.some(y => alike(x, y)))].map((x, k) => [x, k]).sort(([x, i], [y, j]) => x[0] - y[0] || i - j).map(([x]) => x);
+// As long as it may be: the oldest go, but for the last one of each channel.
+function shortFlew(log, fits) {
+  while (!fits(log)) { const k = log.findIndex((x, k) => log.some((y, j) => j > k && y[1] === x[1])); if (k < 0) break; log = log.filter((_, j) => j !== k); }
+  return log;
+}
+// The pilots on the channels are the same at every timer: one that the page comes to, or comes back to, has them from now on.
+function seatHere() {
+  const log = prefs.flew[boot()], now = Math.round(timerNow());
+  if (!log) { prefs.flew = keepStart(prefs.flew, boot(), flewLog()); return savePrefs(); }
+  const rows = prefs.seated.flatMap((id, i) => (log.findLast(x => x[1] === i)?.[2] || "") === (id || "") ? [] : [[now, i, id || ""]]); if (rows.length) { noteFlew(...rows); savePrefs(); }
 }
 // Somebody on a channel in Practice, "" for nobody. The laps flown there without a name become theirs; back: also those of
 // whoever had it. Somebody who sat elsewhere moves, and takes only what was flown here since their last pass there.
@@ -1922,8 +1993,8 @@ function takeOldPilots() {
   prefs.profiles.forEach(p => { if (p.here) p.at = Date.now(); p.seat ??= old.indexOf(p.id) >= 0 ? old.indexOf(p.id) : null; p.here ??= p.seat != null && S[p.seat].on; });
   for (const p of prefs.profiles) { if (p.seat != null) { p.mhz = S[p.seat].mhz; if (p.here && !prefs.seated[p.seat]) prefs.seated[p.seat] = p.id; } delete p.here; delete p.seat; delete p.color; }
   prefs.heatsSet = prefs.heats?.length > 1 || prefs.heatsByHand ? "hand" : false;
-  if (prefs.owned?.boot === boot()) { let was = Array(8).fill(""); noteFlew(...prefs.owned.log.flatMap(o => { const out = (o.s || []).flatMap((id, i) => (id || "") === was[i] ? [] : [[o.at, i, id || ""]]); was = (o.s || was).map(id => id || ""); return out; })); }
-  prefs.seated.forEach((id, i) => { if (id && flewLog().findLast(x => x[1] === i)?.[2] !== id) noteFlew([0, i, id]); });
+  if (prefs.owned?.boot === startNo(boot())) { let was = Array(8).fill(""); noteFlew(...prefs.owned.log.flatMap(o => { const out = (o.s || []).flatMap((id, i) => (id || "") === was[i] ? [] : [[o.at, i, id || ""]]); was = (o.s || was).map(id => id || ""); return out; })); }
+  prefs.seated.forEach((id, i) => { if (id && flewLog().findLast(x => x[1] === i)?.[2] !== id) noteFlew([flewLog().findLast(x => x[1] === i)?.[0] ?? 0, i, id]); });
   for (const k of ["names", "seatProfiles", "heatsByHand", "heatsWant", "parked", "owned", "lit", "left"]) delete prefs[k];
 }
 // Brings the heats in step with who flies. True when it changed something. Whoever has not flown for four hours has gone
@@ -2165,8 +2236,11 @@ function finalWho() {
 // Whose pass this is: in a round its line-up's, else whoever had the channel by then. "" for nobody known.
 function flownBy(x, rounds) {
   const rd = rounds.find(r => x.ms >= r.start && x.ms <= r.end); if (rd?.s[x.seat]) return rd.s[x.seat].id;
+  return satBy(x, flewLog());
+}
+function satBy(x, log) {
   let who = "", race = 0;
-  for (const [at, seat, id] of flewLog()) if (at <= x.ms) { if (seat === x.seat) who = id; else if (seat < 0) race = id; }
+  for (const [at, seat, id] of log) if (at <= x.ms) { if (seat === x.seat) who = id; else if (seat < 0) race = id; }
   return race ? "" : who;
 }
 function flownRounds() {   // for flownBy()
@@ -2180,16 +2254,21 @@ function flownRounds() {   // for flownBy()
 function flown(out = takenOut()) {
   const from = sessionFrom(), cuts = stops(), is = [boot(), from, passes.length, passes.at(-1)?.ms, prefs.minLap, prefs.maxLap, listens() && st.air.heard.map(h => `${h.mhz}@${h.since}`), ...Object.keys(out)].join();
   if (flownOf?.is === is) return flownOf.by;
-  const by = new Map(), rounds = flownRounds(), stray = strays(rounds);
-  for (const x of passes) {
-    const part = cuts.filter(c => c <= x.ms).length;
-    if (x.boot !== boot() || x.ms < from || part % 2 || stray.has(x)) continue;
-    const key = flownBy(x, rounds) || `s${x.seat}`, list = by.get(key) || by.set(key, []).get(key), last = list.at(-1), id = passId(x), gap = last?.seat === x.seat && last.part === part ? x.ms - last.ms : null;
-    if (out[id]) { (list.out ||= []).push(id); continue; }
-    if (gap != null && gap < prefs.minLap) continue;
-    list.push({seat: x.seat, ms: x.ms, part, lap: gap != null && gap <= prefs.maxLap ? gap : 0});
-  }
+  const rounds = flownRounds(), stray = strays(rounds);
+  const by = countLaps(passesFrom(from).filter(x => !stray.has(x)), {cuts, out, min: prefs.minLap, max: prefs.maxLap}, x => flownBy(x, rounds));
   flownOf = {is, by, stray: new Set([...stray].map(passId))}; return by;
+}
+function countLaps(list, {cuts, out, min, max}, owner) {   // the same for the practice that goes on and for one that is kept
+  const by = new Map(), some = Object.keys(out).length > 0; let part = 0;
+  for (const x of list) {
+    while (cuts[part] <= x.ms) ++part;
+    if (part % 2) continue;
+    const key = owner(x) || `s${x.seat}`, list = by.get(key) || by.set(key, []).get(key), last = list.at(-1), gap = last?.seat === x.seat && last.part === part ? x.ms - last.ms : null;
+    if (some && out[passId(x)]) { (list.out ||= []).push(passId(x)); continue; }
+    if (gap != null && gap < min) continue;
+    list.push({seat: x.seat, ms: x.ms, part, lap: gap != null && gap <= max ? gap : 0});
+  }
+  return by;
 }
 const isStray = x => (flown(), flownOf.stray.has(passId(x)));
 const sessKey = (S = session(), b = boot()) => `${b}:${S.session ?? "local"}`;
@@ -2216,7 +2295,7 @@ function takeLineups(kept) { lineups = merge(lineupsWas, lineups, kept); lineups
 function saveLineups() {
   if (alike(lineups, lineupsWas)) return;
   flownOf = null;
-  const kept = keepJson(LINEUPS, null); if (kept) takeLineups(kept);
+  const kept = keptLineups(); if (kept) takeLineups(kept);
   const keep = Object.entries(lineups).sort((a, b) => b[1].at - a[1].at).slice(0, 20);
   lineups = Object.fromEntries(keep);
   lineupsWas = copy(lineups); keepWrite(LINEUPS, JSON.stringify(lineups)); syncKept();
@@ -2270,8 +2349,8 @@ function askedFor(n) { const a = lineups[sessKey(st.race || {})]?.plan; return a
 // Another tab of this browser changed the pilots or saw a round.
 addEventListener("storage", e => {
   if (e.key === ARCHIVE && st) { recalled = older.is = ""; recall(); }
-  if (e.key === LINEUPS && e.newValue) takeLineups(JSON.parse(e.newValue));
-  if (e.key === "c5gate" && e.newValue) { takePrefs(JSON.parse(e.newValue)); if (view === "timing") renderTiming(); else if (view === "settings") renderPilots(); }
+  if (e.key === LINEUPS && e.newValue) takeLineups(keptLineups() || {});
+  if (e.key === "c5gate" && e.newValue) { takePrefs(readPrefs()); if (view === "timing") renderTiming(); else if (view === "settings") renderPilots(); }
 });
 
 // The live dots: a place per channel, lit in its colour when someone flies there; those in the air breathe.
@@ -2341,23 +2420,25 @@ let mode = new URLSearchParams(location.search).get("mode") === "race" ? "race" 
 const HASH_VIEWS = {"#settings": "settings", "#signal": "signal", "#update": "settings"};   // #update: Settings at Update
 let view = HASH_VIEWS[location.hash] || "timing";
 let rankBy = "best";
-const sessionFrom = () => prefs.session.boot === boot() ? prefs.session.from : 0;
+// The practice of each start: prefs.session[start], {from, stops, out}.
+const practiceIs = () => prefs.session[boot()] || {from: 0, stops: []};
+function setPractice(x) { prefs.session = keepStart(prefs.session, boot(), {...practiceIs(), ...x}); savePrefs(); }
+const sessionFrom = () => practiceIs().from;
 // When Practice was stopped and resumed, in turn, on the timer's clock: an odd number while it is stopped. A timer that restarted knows none.
-const stops = () => prefs.session.boot === boot() && prefs.session.stops || [];
+const stops = () => practiceIs().stops || [];
 const stoppedAt = () => stops().length % 2 ? stops().at(-1) : null;
 // The passes taken out of Practice by hand, {"seat:ms": 1}, for as long as the timer runs. The timer still has them.
 const passId = x => `${x.seat}:${x.ms}`;
-const takenOut = () => prefs.session.boot === boot() && prefs.session.out || {};
+const takenOut = () => practiceIs().out || {};
 function takeOut(ids, out, say) {
   const all = {...takenOut()}; for (const id of ids) if (out) all[id] = 1; else delete all[id];
-  prefs.session = {boot: boot(), from: sessionFrom(), stops: stops(), out: all}; savePrefs(); gogDo.add("best");
+  setPractice({out: all}); gogDo.add("best");
   if (view === "timing") renderTiming();
   if (say) { const b = boot(); toast(say, {act: "Undo", ms: 10000, run: () => { if (b === boot()) takeOut(ids, !out); }}); }
 }
 function stopSession() {
   const s = stops();
-  prefs.session = {boot: boot(), from: sessionFrom(), stops: [...s, Math.max(Math.round(timerNow()), s.at(-1) || 0)], out: takenOut()};
-  savePrefs(); tickPractice(true);
+  setPractice({stops: [...s, Math.max(Math.round(timerNow()), s.at(-1) || 0)]}); tickPractice(true);
 }
 let ac;
 function unlockAudio() {
@@ -2420,7 +2501,7 @@ const RANKS = [["laps", "Laps"], ["best", "Best lap"], ["best3c", "3 in a row"],
 const AUTOS = [[0, "Off"], [30, "30 s"], [60, "1 min"], [120, "2 min"]];
 const ARCHIVE = "c5races";            // finished sessions kept in this browser
 const form = v => new URLSearchParams(Object.entries(v).map(([k, x]) => [k, typeof x === "boolean" ? +x : x]));
-let fmtSent = null, fmtT = 0;          // format fields sent and not reported back yet
+let fmtSent = null;                    // format fields sent and not reported back yet
 let roundSel = null;                   // the round shown: null the latest, a round's n, or "session"
 let finalLaps = 0;                     // the final's laps being chosen
 let utcOff = null;                     // UTC ms minus the timer's ms, once the time of day is known
@@ -2488,12 +2569,12 @@ function setEnd(by) {
 const steppedMins = (was, el) => Math.min(30, Math.max(1, was + +el.dataset.d));
 function setFormat(v) {   // sent shortly after the last change, so a few presses make one command
   fmtSent = {v: {...(fmtSent?.v || {}), ...v}, unsent: true};   // unsent: a value set back at once still goes out
-  clearTimeout(fmtT); fmtT = setTimeout(sendFormat, 400);
+  soon("format", 400, sendFormat);
   redrawRace();
 }
 function redrawRace() { if (view === "timing" && mode === "race") renderTiming(); else if (view === "settings") renderSettings(); }
 async function sendFormat() {
-  clearTimeout(fmtT);
+  notSoon("format");
   const sent = fmtSent; if (!sent) return true;
   const drop = () => { if (fmtSent !== sent) return; fmtSent = null; redrawRace(); };
   sent.unsent = false;
@@ -2517,7 +2598,14 @@ function giveBackMins(now) {
   if ((flown || never) && m.key === sessKey() && S.format.end_by === "mins" && S.format.mins === m.limit) setFormat({mins: m.mins});
 }
 // One round by the timer's rules: who is in, their counted laps, and the order (most laps, then who got there first).
-function roundView(rd, ctx = {passes, boot: boot(), now: timerNow()}) {
+// One that is over is worked out again only when something it comes from is another: the passes, the line-ups, the names or the channels.
+let madeViews = {of: [], by: new Map()};
+function roundView(rd, ctx) {
+  if (ctx || rd.end_ms == null) return makeView(rd, ctx);
+  const of = [passes, passes.length, lineups, prefsWas, JSON.stringify(st?.slots?.map(s => [s.on, s.mhz])), boot()], key = JSON.stringify(rd); if (of.some((x, i) => x !== madeViews.of[i])) madeViews = {of, by: new Map()};
+  return madeViews.by.get(key) || madeViews.by.set(key, makeView(rd)).get(key);
+}
+function makeView(rd, ctx = {passes, boot: boot(), now: timerNow()}) {
   const end = rd.end_ms ?? ctx.now, all = ctx.pilots || racePilots(), who = ctx.pilots && !rd.who ? ctx.pilots : roundPilots(rd);
   // A channel nobody in the heat flies on shows only when it has passes.
   const guests = all.filter(p => !who.some(x => x.seat === p.seat)).map(p => ({...p, id: "", key: `s${p.seat}`, guest: true}));
@@ -2627,12 +2715,14 @@ function stopRace(act = "stop") {
   const S = session(), cur = S.rounds.at(-1);
   raceCommand(`cmd=stop${busyState(S.state) && cur && !cur.pending ? `&start=${cur.start}` : ""}`, {act});
 }
-// The session as it stands, for a CSV and the archive: its rounds, its passes and who flew.
-function sessionData(S = session(), b = boot(), ps = racePilots(), utc = utcOff) {
+// The session as it stands, for a CSV and the archive: its rounds, its passes and who flew. Of Practice also who had which
+// channel when, with their names, and when it was stopped.
+const practiceNow = () => ({log: flewLog(), stops: stops(), out: takenOut()});
+function sessionData(S = session(), b = boot(), ps = racePilots(), utc = utcOff, P = practiceNow()) {
   const first = S.rounds[0]?.start ?? 0, L = lineups[sessKey(S, b)]?.r || {}, off = lineups[sessKey(S, b)]?.off || {};
   return {key: `${b}:${S.session}`, saved: Date.now(), utcOff: utc, rank: S.format.rank, rounds: S.rounds.filter(r => !r.pending).map(r => ({...r, off: undefined, ...(L[r.n] ? {who: L[r.n].s, heat: L[r.n].l} : {}), ...(off[r.n] ?? r.off ? {off: true} : {}), short: isShort(r, b)})),
     pilots: ps.map(p => ({seat: p.seat, name: p.name, mhz: p.mhz, id: p.id, key: p.key})),
-    passes: passes.filter(x => x.boot === b && x.ms >= first).map(x => [x.seat, x.ms, x.id]), ...(S.rounds.length ? {} : {minLap: prefs.minLap, maxLap: prefs.maxLap, ...(prefs.session.boot === b ? {out: prefs.session.out} : {})})};
+    passes: passes.filter(x => x.boot === b && x.ms >= first).map(x => [x.seat, x.ms, x.id]), ...P, names: Object.fromEntries(P.log.flatMap(([, , id]) => profile(id) ? [[id, nameOf(id)]] : [])), minLap: prefs.minLap, maxLap: prefs.maxLap};
 }
 // Kept in this browser. A copy kept before is added to, never cut: it can hold passes and rounds this page came too late for.
 function archiveSession(data) {
@@ -2645,17 +2735,18 @@ function archiveSession(data) {
       if (!now) { if (r.end_ms != null) by.set(r.n, r); }   // the timer keeps the last 32 rounds
       else if (now.start === r.start) by.set(r.n, {...(r.who ? {who: r.who, heat: r.heat} : {}), ...now, end_ms: now.end_ms ?? r.end_ms, short: now.short && (r.end_ms == null || !!r.short)});
     }
-    data = {...data, utcOff: data.utcOff ?? had.utcOff, out: data.out ?? had.out, rounds: [...by.values()].sort((a, b) => a.n - b.n), passes: [...data.passes, ...had.passes.filter(x => !seen.has(at(x)))].sort((a, b) => a[1] - b[1])};
+    data = {...data, utcOff: data.utcOff ?? had.utcOff, out: data.out ?? had.out, log: joinFlew(had.log || [], data.log), names: {...had.names, ...data.names}, stops: data.stops.length < had.stops?.length ? had.stops : data.stops, rounds: [...by.values()].sort((a, b) => a.n - b.n), passes: [...data.passes, ...had.passes.filter(x => !seen.has(at(x)))].sort((a, b) => a[1] - b[1])};
     if (alike({...data, saved: 0}, {...had, saved: 0})) return;
   }
   let n = 0;   // a practice takes no more than three of the places
-  keepWrite(ARCHIVE, JSON.stringify([data, ...old.filter(d => d !== had)].filter(d => d.rounds.length || ++n <= 3).slice(0, 20)));
+  let room = ARCHIVE_MOST; const texts = [data, ...old.filter(d => d !== had)].filter(d => d.rounds.length || ++n <= 3).slice(0, 20).map(d => JSON.stringify(d)).filter((t, i) => (room -= t.length) >= 0 || !i);
+  keepWrite(ARCHIVE, `[${texts.join()}]`);
   older.is = "";
 }
 let arch = {text: "", list: []};
 function archived() {
   const text = keepRead(ARCHIVE) || "[]";
-  if (text !== arch.text) arch = {text, list: keepJson(ARCHIVE, [])};
+  if (text !== arch.text) arch = {text, list: keepJson(ARCHIVE, []).filter(d => typeof d?.key === "string" && [d.rounds, d.passes, d.pilots].every(Array.isArray))};
   return arch.list;
 }
 // The session that goes on is kept too, but it is not earlier. A round that a restart of the timer cut short counts if
@@ -2666,18 +2757,32 @@ const practices = new WeakMap();
 function practiceOf(d) {
   if (!d) return null;
   if (practices.has(d)) return practices.get(d);
-  const rd = {n: 0, final: false, end_by: "mins", mins: 1e6, laps: 0, holeshot: true, min_lap_ms: d.minLap || 0, start: 0, end_ms: null, who: Object.fromEntries(d.pilots.map(p => [p.seat, p]))};
-  const rows = roundView(rd, archCtx({...d, passes: d.passes.filter(([seat, ms]) => !d.out?.[`${seat}:${ms}`])})).rows.map(r => ({...r, lapAt: r.lapAt.filter(l => l.ms <= (d.maxLap || Infinity))})), laps = rows.reduce((n, r) => n + r.lapAt.length, 0);
-  practices.set(d, laps ? {rd, rows, laps} : null); return practices.get(d);
+  const by = countLaps(d.passes.map(([seat, ms]) => ({seat, ms})), {cuts: d.stops || [], out: d.out || {}, min: d.minLap || 0, max: d.maxLap || Infinity}, x => d.log ? satBy(x, d.log) : "");   // log: not kept by an older page
+  const rows = [...by].map(([key, at]) => {
+    const {seat} = at.at(-1) || {}, had = d.pilots.find(p => p.seat === seat), mhz = had?.mhz ?? slotsNow()[seat]?.mhz, mine = key === `s${seat}`;
+    return {p: {seat, mhz, id: "", name: "", ...(mine ? d.log ? {name: label(mhz)} : had : {id: key, name: d.names?.[key] || nameOf(key) || label(mhz)}), key}, lapAt: at.flatMap(x => x.lap ? {ms: x.lap, at: x.ms} : [])};
+  }).filter(r => r.p.seat != null).sort((a, b) => b.lapAt.length - a.lapAt.length || a.p.seat - b.p.seat), laps = rows.reduce((n, r) => n + r.lapAt.length, 0);
+  practices.set(d, laps ? {rd: {n: 0, final: false}, rows, laps} : null); return practices.get(d);
 }
 // The session is kept as soon as a round has finished, and again when a late pass, a discarded round or a ranking changes it.
 let keptAs = "";
-const KEPT = "c5passes";   // {boot, list}: this timer start's passes as the page was left, for Practice after a reload
+const KEPT = "c5passes";   // {start: list}: each timer's passes since it started, as the page was left, for Practice after a reload
+const KEPT_MOST = 1500000, ARCHIVE_MOST = 2500000;   // characters: a browser keeps some five million for a page
+function keptPasses() {   // an older page kept one start's: {boot, list}
+  const all = keepJson(KEPT, {}), was = Array.isArray(all.list) ? {[all.boot]: all.list} : all, b = boot();
+  return Object.fromEntries(Object.entries(was).filter(([, l]) => Array.isArray(l)).map(([k, l]) => [+k === startNo(b) && !was[b] ? b : k, l]));
+}
 function keepSession(leaving) {
   if (leaving && boot()) {
-    const had = keepJson(KEPT, null), list = passes.filter(p => p.boot === boot()).map(p => [p.seat, p.ms, p.id]), have = new Set(list.map(([s, ms]) => `${s}:${ms}`));
-    if (had?.boot === boot()) list.push(...had.list.filter(([s, ms]) => !have.has(`${s}:${ms}`)));   // another tab may have more
-    if (list.length) keepWrite(KEPT, JSON.stringify({boot: boot(), list: list.sort((a, b) => a[1] - b[1]).slice(-PASSES_MAX)}));
+    let all = keptPasses(); const b0 = boot();
+    const had = all;
+    for (const b of new Set([...passes.map(p => p.boot).filter(b => b !== b0), b0])) {   // those of the timers used before it, too: of each the last start
+      const list = passes.filter(p => p.boot === b).map(p => [p.seat, p.ms, p.id]), have = new Set(list.map(([s, ms]) => `${s}:${ms}`));
+      if (had[b]) list.push(...had[b].filter(([s, ms]) => !have.has(`${s}:${ms}`)));   // another tab may have more
+      if (list.length) all = keepStart(all, b, list.sort((x, y) => x[1] - y[1]).slice(-PASSES_KEPT));
+    }
+    for (const k of Object.keys(all)) if (+k !== b0 && JSON.stringify(all).length > KEPT_MOST) delete all[k];   // the oldest first
+    keepWrite(KEPT, JSON.stringify(all));
   }
   const S = session(); if (!st?.race || !S.rounds.length || behind && !leaving) return;
   const last = S.rounds.findLast(r => r.end_ms != null), first = S.rounds[0].start;
@@ -2693,8 +2798,7 @@ let recalled = "";
 function recall() {
   const key = boot() && sessKey(); if (!key || key === recalled) return;
   recalled = key;
-  const own = keepJson(KEPT, null);
-  if (addPasses([...own?.boot === boot() ? own.list : [], ...archived().find(d => d.key === key)?.passes || []].map(([seat, ms, id]) => ({boot: boot(), seat, ms, id, peak: 0}))).length && view === "timing") renderTiming();
+  if (addPasses([...keptPasses()[boot()] || [], ...archived().find(d => d.key === key)?.passes || []].map(([seat, ms, id]) => ({boot: boot(), seat, ms, id, peak: 0}))).length && view === "timing") renderTiming();
 }
 const archCtx = d => ({passes: d.passes.map(([seat, ms]) => ({seat, ms, boot: 0})), pilots: d.pilots.map(p => ({key: `s${p.seat}`, ...p})), boot: 0, now: Infinity});
 // Every counted lap of a session, with UTC when the GPS gave the time.
@@ -2712,17 +2816,18 @@ function download(name, text) {
   const a = Object.assign(document.createElement("a"), {href: URL.createObjectURL(new Blob([text], {type: "text/csv"})), download: name});
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-const csvName = d => { const t = pastWhen(d); return `${d.rounds.length ? "race" : "practice"}-${t == null ? `undated-${d.boot}` : new Date(t).toISOString().slice(0, d.utcOff == null ? 10 : 16).replace(/[:T]/g, "-")}.csv`; };
+const csvName = d => { const t = pastWhen(d); return `${d.rounds.length ? "race" : "practice"}-${t == null ? `undated-${startNo(d.boot)}` : new Date(t).toISOString().slice(0, d.utcOff == null ? 10 : 16).replace(/[:T]/g, "-")}.csv`; };
 // ---------- earlier sessions ----------
 // Those the timer has saved (GET /api/laps: every pass and round, from every start, the newest first) and those this browser
 // kept, as one list: the laps from the timer, the names from here. They are history: never on the board, never called out.
 const PAST_STEP = 6, PAST_APART = 3 * 3600000;   // so many are shown at a time; so long a silence ends a session
 let past = {}, pastFor = null, pastBusy = false, pastAt = -Infinity, pastOpen = false, pastShow = PAST_STEP, pastSel = "", pastAsk = false, pastCut = null;   // past: {state: "ok", "none" or "broken", saved, recs, more}; pastCut: {area, at, sent}, cleared here up to that place, sent: the dongle has it
 async function getSaved(before) {
-  const r = await fetch(`/api/laps${before == null ? "" : `?before=${before}`}`, {cache: "no-store", signal: AbortSignal.timeout(READ_MS)});
+  const of = timerId(), r = await fetch(`/api/laps${before == null ? "" : `?before=${before}`}`, {cache: "no-store", signal: AbortSignal.timeout(READ_MS)});
   if (r.status === 404 || r.status === 400) return null;   // older firmware, or a timer that is lent
   if (!r.ok) throw Error(r.statusText);
-  const got = await r.json(), cut = got.saved?.clearing && pastCut?.area === got.saved.area ? pastCut.at : 0;
+  const got = await r.json(); if ((got.timer_id ?? null) !== of) throw Error("of another timer"); for (const x of got.laps || []) if (x.boot != null) x.boot = startOf(of, x.boot);
+  const cut = got.saved?.clearing && pastCut?.area === got.saved.area ? pastCut.at : 0;
   if (cut && got.laps?.some(x => x.at <= cut)) { got.laps = got.laps.filter(x => x.at > cut); got.more = false; }   // the dongle gives them until the timer has heard it
   return got;
 }
@@ -2750,7 +2855,7 @@ async function readPast() {
   finally { pastBusy = false; pastAt = performance.now(); drawPast(); }
 }
 function tendPast() {
-  const who = `${direct()}:${ties?.id ?? ""}`; if (who !== pastFor) { pastFor = who; past = {}; pastAt = -Infinity; pastSel = ""; pastAsk = false; drawPast(); }
+  const who = `${direct()}:${(direct() ? ties?.id : timerId()) || ""}`; if (who !== pastFor) { pastFor = who; past = {}; pastAt = -Infinity; pastSel = ""; pastAsk = false; drawPast(); }
   if (pastBusy || !$("past") || pastRests() || pastCut?.sent === false) return;
   const since = performance.now() - pastAt, wants = pastOpen && past.state === "ok" && past.more && pastSessions().length < pastShow;
   if (since > (past.saved?.clearing ? 2000 : !past.state || wants || pastOpen && !past.recs?.length && past.saved?.laps ? 1000 : pastOpen ? 60000 : 120000)) readPast();
@@ -2781,7 +2886,7 @@ function savedSessions(recs, more) {
 function withKept(d, had) {
   const at = x => `${x[0]}:${x[1]}`, seen = new Set(d.passes.map(at)), names = new Map(had.pilots.map(p => [p.seat, p])), by = new Map(had.rounds.map(r => [r.start, r]));
   const rounds = d.rounds.map(r => { const k = by.get(r.start); by.delete(r.start); return k ? {...r, end_ms: r.end_ms ?? k.end_ms, who: k.who, heat: k.heat, off: k.off} : r; });
-  return {...d, utcOff: d.utcOff ?? had.utcOff, rank: had.rank, out: {...d.out, ...had.out}, rounds: [...rounds, ...by.values()].sort((a, b) => a.start - b.start),
+  return {...d, ...(had.log && {log: had.log, names: had.names, stops: had.stops}), utcOff: d.utcOff ?? had.utcOff, rank: had.rank, out: {...d.out, ...had.out}, rounds: [...rounds, ...by.values()].sort((a, b) => a.start - b.start),
     passes: [...d.passes, ...had.passes.filter(x => !seen.has(at(x)))].sort((a, b) => a[1] - b[1]), pilots: [...had.pilots, ...d.pilots.filter(p => !names.has(p.seat))]};
 }
 const pastWhen = d => { const at = d.rounds[0]?.start ?? d.passes[0]?.[1]; return at != null && d.utcOff != null ? at + d.utcOff : d.saved ?? null; };   // null: nobody knows
@@ -2792,7 +2897,7 @@ function pastSessions() {
   const left = new Set(own), list = [];
   for (let d of savedSessions(past.recs || [], past.more)) {
     const starts = new Set(d.rounds.map(r => r.start)), at = new Set(d.passes.map(x => `${x[0]}:${x[1]}`));
-    for (const had of own) if (left.has(had) && +had.key.split(":")[0] === d.boot && (had.rounds.some(r => starts.has(r.start)) || had.passes.some(x => at.has(`${x[0]}:${x[1]}`)))) { left.delete(had); d = withKept(d, had); }
+    for (const had of own) if (left.has(had) && [d.boot, startNo(d.boot)].includes(+had.key.split(":")[0]) && (had.rounds.some(r => starts.has(r.start)) || had.passes.some(x => at.has(`${x[0]}:${x[1]}`)))) { left.delete(had); d = withKept(d, had); }
     const inside = ms => d.rounds.some((r, i) => ms >= r.start && ms <= (r.end_ms ?? d.rounds[i + 1]?.start ?? Infinity));
     if (d.rounds.length) d.loose = {...d, rounds: [], passes: d.passes.filter(x => !inside(x[1]))};
     if (d.rounds.some(r => !r.off) || practiceOf(d.rounds.length ? d.loose : d)) list.unshift(d);
@@ -2819,13 +2924,13 @@ function drawPast() {
   const all = pastOpen ? pastSessions() : [], list = all.slice(0, pastShow), s = past.saved, rests = pastRests(), reads = pastOpen && !rests && past.state !== "none" && past.state !== "broken" && (!past.recs?.length && s?.laps && !s.clearing || past.more && all.length < pastShow);
   const notes = [past.state === "broken" && "The laps saved on the timer cannot be read.", s && !s.all && !s.clearing && !direct() && "Not all of the timer's laps are here.", s?.lost > 0 && "Some laps could not be saved on the timer.", rests && past.more && all.length < pastShow && "The rest is read after the round."].filter(Boolean);
   morph(el, `<details class="deep" id="archbox" ${pastOpen ? "open" : ""}><summary>Earlier sessions</summary>${!pastOpen ? "" : `<ul class="arch">${list.map(pastItem).join("")}</ul>${notes.map(x => `<p class="pt-note">${x}</p>`).join("")}
-    ${pastAsk ? `<div class="pt-ask" role="alert"><p><b>Clear the laps saved on the timer?</b>${earlier().length ? "The sessions this browser has kept stay." : "They cannot be brought back."}</p><div><button class="btn danger" data-act="pastclear">Clear</button><button class="btn" data-act="pastkeep">Keep</button></div></div>`
+    ${pastAsk ? `<div class="pt-ask" role="alert"><p><b>Clear the laps saved on ${ties?.timers?.length > 1 && inUse() ? esc(tieName(inUse())) : "the timer"}?</b>${earlier().length ? "The sessions this browser has kept stay." : "They cannot be brought back."}</p><div><button class="btn danger" data-act="pastclear">Clear</button><button class="btn" data-act="pastkeep">Keep</button></div></div>`
       : `<div class="pt-foot">${reads ? `<span class="faint">Reading…</span>` : all.length > pastShow || past.more ? `<button class="btn" data-act="pastmore">Older</button>` : ""}${s?.clearing ? `<span class="faint">Clearing the timer's laps…</span>` : s?.laps ? `<button class="lnk" data-act="pastask">Clear the timer's laps</button>` : ""}</div>`}`}</details>`);
 }
 async function clearPast() {
   pastAsk = false; const newest = past.saved?.newest; if (newest == null) return drawPast();
-  const cut = pastCut = {area: past.saved.area, at: newest, sent: false}; past = {...past, saved: {...past.saved, clearing: true}}; drawPast();
-  try { await api("/api/laps", `clear=${newest}`); cut.sent = true; past.recs = []; past.more = false; pastSel = ""; } catch (e) { pastCut = null; past.saved.clearing = false; toast(unheard(e) ? "No answer: the laps may still be there" : e.message); }
+  const of = direct() ? "" : pastFor.split(":")[1], cut = pastCut = {area: past.saved.area, at: newest, sent: false}; past = {...past, saved: {...past.saved, clearing: true}}; drawPast();
+  try { await api("/api/laps", `clear=${newest}&area=${past.saved.area}${of && `&timer=${of}`}`); cut.sent = true; past.recs = []; past.more = false; pastSel = ""; } catch (e) { pastCut = null; past.saved.clearing = false; toast(unheard(e) ? "No answer: the laps may still be there" : e.message); }
   pastAt = performance.now(); drawPast();
 }
 function newSession() {
@@ -2959,35 +3064,38 @@ function syncRaceFlow(announceNow = true) {
 }
 // The timer started again and nobody asked it to, as when its power went: the round or the practice is gone from it. The
 // page starts anew as well, and says where the laps are. True when it started again.
+let seatedAt = null;   // the start that seatHere() was done for
 let bootWas = null, backAt = -Infinity, restartAt = -Infinity;   // backAt: a restart that was waited for; restartAt: one that was not
 const RESTART_SAY_MS = 600000;
 function noteRestart() {
   const b = boot(), was = bootWas; if (!b) return false;
   bootWas = {boot: b, off: !!power()?.turning_off};
   if (!was || was.boot === b) return false;
+  roundSel = sheetSeat = lapOpen = zoomed = ending = null; if (!sameTimer(was.boot, b)) return true;
   const asked = was.off || restarting || updating() || performance.now() - backAt < 20000;
   if (!asked && (lastSess?.race.rounds.length || passes.some(p => p.boot === was.boot))) restartAt = performance.now();
-  roundSel = sheetSeat = lapOpen = zoomed = ending = null; return true;
+  return true;
 }
 // Seen on each answer: the time of day, a session to keep before a timer restart or a new session loses it, and format/error updates.
 function watchSession() {
   utcOff = st?.timer?.utc != null ? st.timer.utc - st.timer.now : lastSess && lastSess.boot !== boot() ? null : utcOff;
   if (!listRead()) return;   // the rest sets the heat that is up: with the next answer
-  if (lastSess && lastSess.boot !== boot()) {   // the timer restarted: its session is gone, this page still has it
-    archiveSession(sessionData(lastSess.race, lastSess.boot, lastSess.pilots, lastSess.utcOff));
-    const cut = busyState(lastSess.state) && lineups[`${lastSess.boot}:${lastSess.race.session}`]?.r[lastSess.n]?.h;   // the heat that was up flies again
+  if (lastSess && lastSess.boot !== boot()) {   // the timer restarted: its session is gone, this page still has it. Or it is another timer
+    archiveSession(sessionData(lastSess.race, lastSess.boot, lastSess.pilots, lastSess.utcOff, lastSess.practice));
+    const cut = sameTimer(lastSess.boot, boot()) && busyState(lastSess.state) && lineups[`${lastSess.boot}:${lastSess.race.session}`]?.r[lastSess.n]?.h;   // the heat that was up flies again
     if (Number.isInteger(cut) && prefs.heats[cut]) { prefs.heatNext = cut; savePrefs(); }
     lastSess = null;
     prevEff = null;
   }
+  if (seatedAt !== boot()) { seatedAt = boot(); seatHere(); }
   const S = st?.race; if (!S) return;
   let newSess = false;
   if (lastSess && lastSess.race.session !== S.session) {   // the rounds were forgotten, from this phone or another
     const hadFinished = lastSess.race.rounds.some(r => r.end_ms != null);
-    archiveSession(sessionData(lastSess.race, lastSess.boot, lastSess.pilots, lastSess.utcOff));
+    archiveSession(sessionData(lastSess.race, lastSess.boot, lastSess.pilots, lastSess.utcOff, lastSess.practice));
     newSess = true;
     roundSel = null;
-    const kept = keepJson(LINEUPS, null), key = `${boot()}:${S.session}`; if (kept) takeLineups(kept);
+    const kept = keptLineups(), key = `${boot()}:${S.session}`; if (kept) takeLineups(kept);
     if (!lineups[key]) { lineups[key] = {at: Date.now(), r: {}}; saveLineups(); if (!Object.entries(roundsTold).some(([k, r]) => r?.b === boot() && +k.split(".")[0] === S.session)) prefs.heatNext = 0; }   // else another page saw it first, and may be some heats on
     savePrefs();
     if (raceSent?.act === "session") {
@@ -2998,7 +3106,7 @@ function watchSession() {
   const n = S.rounds.at(-1)?.n ?? 0;
   const prevFk = lastSess?.fk;
   const fk = JSON.stringify(S.format) + JSON.stringify(st.timer.laprf ?? null) + (st.cmd?.error || "") + waitSay("race") + waitSay("seat");   // changed by another phone, LiveTime came or went, a command was lost or takes long
-  lastSess = {boot: boot(), n, state: S.state, race: S, pilots: S.rounds.length ? racePilots() : seatsOn().map(i => seatPilot(i)), utcOff, fk};
+  lastSess = {boot: boot(), n, state: S.state, race: S, pilots: S.rounds.length ? racePilots() : seatsOn().map(i => seatPilot(i)), utcOff, fk, practice: practiceNow()};
   if (newSess || (prevFk && prevFk !== fk)) {
     if (view === "timing" && mode === "race") renderTiming();
     else if (view === "settings") renderRaceLocks();
@@ -3020,7 +3128,7 @@ function onPasses() {
 // made once and only its numbers change, so a round starting or a format set on another phone moves nothing.
 let racePop = null;     // what is unfolded from the bar: "format", "final" or null
 let boardKey = "";      // the round on the board, so picking another does not light its laps as new
-function renderTiming() { keepTyped(drawTiming); }
+function renderTiming() { if (!st?.slots && $("psheet")?.firstElementChild) closeSheet(); keepTyped(drawTiming); }   // its channels are gone, and so would be the way out of it
 // Drawn anew by itself, such as when another page changed something: a name being typed stays, and the place in it.
 function keepTyped(draw) {
   const find = () => document.querySelector("#pickform input"), was = find(), {value, selectionStart: a, selectionEnd: b} = was || {}, on = !!was && was === document.activeElement; draw();
@@ -3758,7 +3866,7 @@ function renderLink() {
       ["Radio", L.sf ? `${ties ? `${ties.khz / 1000} MHz, ` : ""}SF${L.sf}, ${L.bw_khz} kHz, a poll every ${msOrS(L.poll_ms)}${L.idle ? ", slower while nothing happens" : ""}` : "–"],
       ["Passes lost", L.lost_passes == null ? "–" : L.lost_passes ? `${L.lost_passes}, dropped by the timer before the dongle got them` : "none"],
       ["Polls answered", `${L.replies} of ${L.polls}`],
-      ["Timer", st.timer ? `boot ${st.timer.boot}, ${st.timer.seats != null ? pilots().length + " channels on" : "…"}` : "not heard yet"],
+      ["Timer", st.timer ? `boot ${startNo(boot())}, ${st.timer.seats != null ? pilots().length + " channels on" : "…"}` : "not heard yet"],
       ["Commands", st.cmd.pending ? `${st.cmd.pending} waiting` : st.cmd.error ? esc(st.cmd.error) : "none waiting"],
       ["Modem", esc(L.modem || "not heard yet")]];
   }
@@ -3823,6 +3931,7 @@ function alerts() {
   const pw = power(), name = server()[0].toUpperCase() + server().slice(1);
   if (keepBad) add("keep", "warn", keepBad === "full" ? "This browser's storage is full" : "This browser saves nothing", `${keepBad === "full" ? "Free some space" : "Allow site data"}, or new results are lost.`, {float: true, now: true});
   if (!reachable && (restarting || simWait) || reachable && flying()) return out;   // away on purpose
+  if (cutAt && cutAt === boot()) add("cut", "warn", "The first laps are no longer counted", "There are too many of them. Start a new session.", {float: true});
   if (fault) add("fault", "warn", "This page has a fault", "Load it again.", {float: true});
   if (!reachable) add("server", "bad", `${name} does not answer`, direct() ? "Check its cable and power." : "Check its cable.");
   else if (st) {
@@ -3931,19 +4040,19 @@ function levelVerdict(i, t) {
 const sigSeen = new Map();          // seat -> its last pass shown, to light the card on a new one
 const sigEdit = {};                  // seat -> trigger level set here, until the timer reports it
 const sigLost = {};                  // seat -> when a trigger set here was lost on the way, until it is set again
-const sigSend = {};                  // seat -> the pending send of a trigger set with + and −
+
 let sigDrag = null;                  // {i, lo, hi}: the trigger line being dragged, on a frozen scale
 const clampT = t => Math.max(0, Math.min(4096, Math.round(t)));
 function setTrigger(i, t, wait) {
-  sigEdit[i] = clampT(t); delete sigLost[i]; clearTimeout(sigSend[i]);
-  if (wait != null) sigSend[i] = setTimeout(() => sendTrigger(i), wait);
+  sigEdit[i] = clampT(t); delete sigLost[i];
+  if (wait != null) soon(`t${i}`, wait, () => sendTrigger(i)); else notSoon(`t${i}`);
   tickSignal();
 }
 async function sendTrigger(i) {
   const slot = st?.slots?.[i], t = sigEdit[i]; if (!slot || t == null) return;
   if (t === slot.t) { delete sigEdit[i]; return tickSignal(); }
   try { await command(`cmd=slot&seat=${i}&on=${slot.on ? 1 : 0}&mhz=${slot.mhz}&t=${t}`); }
-  catch (e) { delete sigEdit[i]; return tickSignal(); }   // command() said why; the line goes back to the timer's level
+  catch (e) { if (sigEdit[i] === t) delete sigEdit[i]; return tickSignal(); }   // command() said why; the line goes back to the timer's level, unless it was moved again meanwhile
   watch("seat", () => sigEdit[i] !== t || st.slots?.[i].t === t, good => { if (sigEdit[i] !== t || good && sigDrag?.i === i) return; delete sigEdit[i]; if (!good) sigLost[i] = true; tickSignal(); }, [i]);
 }
 function renderSignal() {
@@ -4940,15 +5049,15 @@ const midnight = (ms, days = 0) => { const d = new Date(ms); return new Date(d.g
 // Read back to the first item before `from`, which holds at midnight. What is known already is kept, unless something was missing in it.
 async function readModes(from) {
   if (modeLogBusy) return;
-  modeLogBusy = true;
+  modeLogBusy = true; let left = false;
   try {
     let items = [], before = 0, more = true;
-    const old = modeLog.items, whole = !old.some(x => x.gap);
+    const of = timerId(), old = modeLog.items, whole = !old.some(x => x.gap);
     while (more) {
       const r = await fetch(`/api/modes?before=${before}`, {cache: "no-store", signal: AbortSignal.timeout(READ_MS)});
       if (r.status === 404 || r.status === 400) { modeLog = {items: [], more: false, state: "none"}; return; }   // older firmware, or a timer that is lent
       if (!r.ok) throw Error(r.statusText);
-      const j = await r.json();
+      const j = await r.json(); if (of !== timerId() || (j.timer_id ?? null) !== of) return void (left = true);   // of the timer before a change
       if (!j.log?.works) { modeLog = {items: [], more: false, state: "broken"}; return; }
       items = items.concat(j.items); more = j.more;
       const last = items.findLast(x => !x.gap), i = whole && last ? old.findIndex(x => x.at === last.at && x.boot === last.boot && x.ms === last.ms) : -1;
@@ -4959,7 +5068,7 @@ async function readModes(from) {
     }
     modeLog = {items, more, state: "ok"};
   } catch (e) { if (!modeLog.state) modeLog.state = "broken"; }   // else the last ones stay
-  finally { modeLogAt = performance.now(); modeLogBusy = false; drawDay(); }
+  finally { modeLogAt = left ? -Infinity : performance.now(); modeLogBusy = false; drawDay(); }
   // The day before was empty, and the one shown instead is not read to its start yet.
   const first = modeLog.items.findLast(x => x.utc != null)?.utc; if (modeLog.more && dayStart != null && dayBox && dayBox.day < dayStart && first >= dayBox.day) readModes(dayBox.day);
 }
@@ -5347,7 +5456,7 @@ function raceSection() {
 // ---------- detection: when a pass counts (st.detect from newer firmware, else each trigger by hand) ----------
 const detEdit = {};   // "sens", "drop", "3.sens"…: a value set here until the timer reports it
 const detUnsent = new Set();   // the keys of detEdit still to send: kept even when the timer's last report has the same value
-let detSendT = 0, detFine = false;   // detFine: its fine tuning is unfolded
+let detFine = false;   // detFine: its fine tuning is unfolded
 const DET_STEP = {sens: DB, drop: DB / 2}, DET_RANGE = {sens: [64, 2560], drop: [16, 2048]};
 const detCalibrating = () => st?.detect?.mode === "tuned" && (st.slots || []).some((x, i) => x.on && st.detect.seats[i]?.cal === "fly");
 // A shared value (seat null) or a seat's own: the one set here, else the timer's.
@@ -5359,18 +5468,19 @@ function detVal(k, seat) {
 function detStep(k, seat, d) {
   const [lo, hi] = DET_RANGE[k], key = seat == null ? k : `${seat}.${k}`;
   detEdit[key] = Math.min(hi, Math.max(lo, detVal(k, seat) + d * DET_STEP[k]));
-  detUnsent.add(key); renderDetect(); clearTimeout(detSendT);
-  detSendT = setTimeout(async () => {   // one command for the steps taken in a row
+  detUnsent.add(key); renderDetect();
+  soon("detect", 600, async () => {   // one command for the steps taken in a row
+    const of = timerId();
     for (const key2 of [...detUnsent]) {
       const [a, b] = key2.split("."), v = detEdit[key2];
       detUnsent.delete(key2);
-      await sendDet(b ? `cmd=detect&seat=${a}&${b}=${v}` : `cmd=detect&${a}=${v}`, key2, v);
+      await sendDet(b ? `cmd=detect&seat=${a}&${b}=${v}` : `cmd=detect&${a}=${v}`, key2, v, of);
     }
-  }, 600);
+  });
 }
-async function sendDet(body, key, v) {
+async function sendDet(body, key, v, of) {
   const end = () => { if (detEdit[key] === v && !detUnsent.has(key)) delete detEdit[key]; renderDetect(); }, [a, b] = key.split(".");
-  try { await command(body); } catch (e) { return end(); }
+  try { await command(body, null, of); } catch (e) { return end(); }
   watch("detect", () => detEdit[key] !== v || (b ? st.detect?.seats[a][b] : st.detect?.[a]) === v, end);
 }
 function detFlip(k, seat, on) {   // a switch: sent at once, and shown as set until the timer reports it
@@ -5482,7 +5592,7 @@ function systemSection() {
 let ties = null, tiesAt = -Infinity, tiesBusy = null;   // ties: what /api/pair said; null not asked yet
 let tiesOut = false, tiesHeard = 0;   // the last ask had no answer; when there was one
 let rowFrom = null;   // {key, half, at}: when the timer began to show its row, on this page's clock, and how far off that can be
-let follows = 0;   // counts the changes of timer: an answer asked for before one is of the timer before it
+
 const tieStep = () => ties?.step || "", tieBusy = () => /finding|exchanging|row|adding|taking|forgetting/.test(tieStep());
 const tieOf = id => ties?.timers?.find(t => t.id === id), inUse = () => ties?.timers?.find(t => t.use);
 const lentTo = t => t.lent.to || "another dongle";
@@ -5506,7 +5616,7 @@ function askTies() {
     try {
       ties = await api("/api/pair"); tiesOut = false; tiesHeard = performance.now(); if (ties.row_ms) rowHeard((tiesHeard - from) / 2);
       if (course === null && view === "settings") askCourse();   // it could not be read, or a change to it did not arrive
-      if (was && !direct() && ties.id !== was.id) otherTimer(!!was.aside);
+      if (was && !direct() && ties.id !== was.id) otherTimer();
       else if (ties.timers?.some(t => was?.timers && !was.timers.some(x => x.id === t.id))) { joinAt = performance.now(); followedAt = -Infinity; }   // one more, which the dongle now begins to follow
       if (was?.aside && !ties.aside) asideOver(was.aside.id);
       if (was && direct() && ties.made > was.made) { toast(ties.lent ? `Lent to ${lentTo(ties)}` : `Paired with ${ties.owner ? `${ties.owner}'s dongle` : "the dongle"}`); tieSure = null; }
@@ -5524,9 +5634,15 @@ function rowHeard(half) {
 }
 const tiesNow = async () => { await tiesBusy; await askTies(); };   // asked after what was just done
 // The passes and rounds here stay with the timer they came from: each start of a timer has a number of its own.
-function otherTimer(back) {   // back: to the one that waited, and what was changed for it meanwhile goes to it
-  ++follows; if (st) st = {...st, timer: null, slots: null, detect: null, race: null, link: st.link && {...st.link, up: false}};
-  backAt = joinAt = performance.now(); followedAt = -Infinity; draft = slotsWas = null;
+function otherTimer() {
+  for (const {t, run} of later.values()) { clearTimeout(t); run(); } later.clear();
+  if (raceSent) { raceSent.end.abort(); raceSent = null; } startWait = null;
+  if (st) st = {...st, timer_id: ties.id, timer: null, slots: null, detect: null, race: null, link: st.link && {...st.link, up: false}};
+  joinAt = performance.now(); followedAt = -Infinity; draft = slotsWas = restarting = null;
+  for (const w of onWay.splice(0)) w.end(false);   // of the one before
+  modeLog = {items: [], more: false, state: ""}; modeLogAt = -Infinity; dayStart = null;
+  for (const k in sigEdit) delete sigEdit[k]; for (const k in sigLost) delete sigLost[k]; for (const k in notSaved) delete notSaved[k];
+  if ($("psheet")?.firstElementChild) closeSheets();
 }
 // The dongle greets a timer that it did not follow anew when it is chosen: not heard is no fault yet. Simulated, one of two was heard
 // after 1.5 to 7 s, and one of four within 10 s 19 times in 20. While the dongle still reads what it needs of it, the time starts over.
@@ -6101,7 +6217,8 @@ async function syncSplits(tag) {
   splitsBusy = true;
   try {
     for (let more = true; more;) {
-      const a = await api(`/api/splits?since=${splits.next}`), other = a.run !== splits.run || a.boot !== splits.boot;
+      const a = await api(`/api/splits?since=${splits.next}`); if ((a.timer_id ?? null) !== timerId()) return void (splitsBusy = false);   // it follows the change of timer a moment later: with the next answer
+      a.boot = startOf(a.timer_id, a.boot); const other = a.run !== splits.run || a.boot !== splits.boot;
       if (other || a.course !== splits.course) { const from0 = !splits.next; splits = {...noSplits(), run: a.run, boot: a.boot, course: a.course}; if (other) outTold = ""; if (!from0) continue; }
       if (course?.rev !== a.course || !course.timers.length || course.timers.some(t => t.heard == null)) { await readCourse(); drawCourse(); }
       for (const l of a.laps) {
@@ -6112,7 +6229,7 @@ async function syncSplits(tag) {
       announceSpeeds(a.laps); if (a.laps.length && mode === "race" && sheetSeat != null) renderSheet();   // Practice draws an open lap by itself
       splits.next = a.next; more = a.more;
     }
-    if (out() !== outTold) { const now = out(); await api("/api/splits", `boot=${boot()}&out=${now}`, AbortSignal.timeout(LOST_MS)); outTold = now; }
+    if (out() !== outTold) { const now = out(); await api("/api/splits", `boot=${startNo(boot())}&out=${now}`, AbortSignal.timeout(LOST_MS)); outTold = now; }
     splitTag = tag;
   } catch (e) { console.warn(e); }   // asked again with the next answer
   splitsBusy = false; drawSplits();
@@ -7107,7 +7224,7 @@ const postFile = (path, field, file, tell) => new Promise(done => {
 });
 async function upStart() {
   upBusy = {what: "start"}; upMsg = null; renderUpdate();
-  try { await api("/api/ota", "action=start"); } catch (e) {
+  try { await api("/api/ota", `action=start${ota.timer_id ? `&timer=${ota.timer_id}` : ""}`); } catch (e) {
     upBusy = null;
     const why = `${e.message.replace(/^./, c => c.toUpperCase())}.`;
     if (fwChain) chainAgain(why); else upMsg = {text: why, cls: "bad"};
@@ -7424,18 +7541,19 @@ async function upload() {
 // Over the gate link the base station goes on, so there it is the timer's boot that changes.
 const RESTART_MS = () => direct() ? 30000 : 45000;
 const canRestart = () => direct() || st?.timer?.resting != null;   // over the gate link once the timer's state is read
-const startOf = () => direct() ? run : boot();
+
+const startIs = () => direct() ? run : boot();
 let restarting = null, restartSay = {text: "", cls: ""};   // {was, at, failed}
 async function restartTimer() {
   const say = (text, cls = "") => { restartSay = {text, cls}; renderRestart(); };
   keepSession(true);
-  restarting = {was: startOf(), at: performance.now(), failed: st.cmd?.failed || 0}; say("Restarting the timer…");
+  restarting = {was: startIs(), at: performance.now(), failed: st.cmd?.failed || 0}; say("Restarting the timer…");
   try { await command("cmd=restart"); } catch (e) { restarting = null; say(`The timer did not restart: ${e.message}.`, "bad"); }
 }
 function checkRestart() {
   if (!restarting) return;
   const refused = (st?.cmd?.failed || 0) > restarting.failed ? lostError("restart") : "";
-  if (startOf() && startOf() !== restarting.was) {
+  if (startIs() && startIs() !== restarting.was) {
     restarting = null; hw = null;
     restartSay = safeMode() ? {text: "The timer is back, but still in safe mode. The log says why.", cls: "bad"} : {text: "The timer is back.", cls: "ok"};
     toast(restartSay.text, {ms: 5000});
@@ -7605,12 +7723,11 @@ document.addEventListener("click", e => {
     else if (a === "pstop") { unlockAudio(); stopSession(); }
     else if (a === "clear") {
       unlockAudio(); if (prefs.raced) toPractice();
-      const wasActive = practiceView().active, before = {boot: boot(), from: sessionFrom(), stops: stops()};
+      const wasActive = practiceView().active, b = boot(), {from, stops: were} = practiceIs();
       const lastBootMs = passes.reduce((m, p) => p.boot === boot() && p.ms > m ? p.ms : m, 0);
-      prefs.session = {boot: boot(), from: Math.max(1, Math.round(timerNow()), lastBootMs + 1), stops: [], out: takenOut()};
-      savePrefs(); gogDo.add("fresh"); renderTiming();
+      setPractice({from: Math.max(1, Math.round(timerNow()), lastBootMs + 1), stops: []}); gogDo.add("fresh"); renderTiming();
       const sb = $("psbar"); if (sb) { sb.classList.remove("fresh"); void sb.offsetWidth; sb.classList.add("fresh"); }
-      if (wasActive) toast("New practice session", {act: "Undo", ms: 10000, run: () => { prefs.session = {...before, out: takenOut()}; savePrefs(); gogDo.add("best"); if (view === "timing") renderTiming(); }});
+      if (wasActive) toast("New practice session", {act: "Undo", ms: 10000, run: () => { if (b !== boot()) return; setPractice({from, stops: were || []}); gogDo.add("best"); if (view === "timing") renderTiming(); }});
       else toast("Practice session started");
       playPracticeTone();
       if (prefs.callouts.on) say(wasActive ? "New session" : "Practice started", [wasActive ? "new_session" : "practice_started"]);

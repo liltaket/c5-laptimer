@@ -150,6 +150,8 @@ fails, and how long the row stands:
     curl -X POST 'http://localhost:8081/mock/pair?restart=1'
     curl -X POST 'http://localhost:8081/mock/pair?older=1'     # a timer from before pairing near by, told after a search
     curl -X POST 'http://localhost:8081/mock/pair?hear_s=30'   # how long another timer is not heard once it is chosen
+    curl -X POST 'http://localhost:8081/mock/pair?no_id=1'     # /api/state does not say which timer it is of, as before several timers
+    curl -X POST 'http://localhost:8080/mock/pass?seat=0&ms=90000,100000'   # or ?forget=1: the timer no longer has any
     curl -X POST 'http://localhost:8081/mock/pair?same_boot=1' # the next timer's start has the same number as this one's
     curl -X POST 'http://localhost:8081/mock/pair?aside_s=20'  # how long the timer in use waits for it (do=aside)
     curl -X POST 'http://localhost:8081/mock/pair?picture=0'   # the timer's picture cannot be loaded
@@ -626,7 +628,7 @@ class Board:
         self.polls += 5
         self.follow_course()
         seats = sum(1 << i for i, s in enumerate(self.slots) if s["on"])
-        out = {"via": "gate" if self.gate else "timer", **({"timer_id": self.pair.use} if self.gate else {}), "run": self.base_run, "link": None,
+        out = {"via": "gate" if self.gate else "timer", **({"timer_id": self.pair.use} if self.gate and not self.pair.no_id else {}), "run": self.base_run, "link": None,
                "timer": {"boot": self.run, "race": self.session.timer_race(), "now": now,
                          "start": self.session.rounds[-1]["start"] if self.session.rounds else 0, "seats": seats,
                          **self.time_of_day(), "laprf": dict(self.laprf),
@@ -961,7 +963,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, data, kind, cache="max-age=31536000, immutable")
         elif path == "/api/ota" and b.gate:
             with b.lock:
-                self.send(200, json.dumps(self.ota.state()))
+                self.send(200, json.dumps({**({"timer_id": b.pair.use} if b.gate else {}), **self.ota.state()}))
         elif path == "/update" and b.gate:
             self.send(302, "", "text/plain", [("Location", "/#update")])
         elif path == "/mock/page-version" and self.live:
@@ -1029,7 +1031,8 @@ class Handler(BaseHTTPRequestHandler):
             with b.lock:
                 self.send(200, json.dumps(b.pair.json()))
         elif path == "/api/modes" and b.modes.kind != "old":
-            self.send(*b.modes.answer(int(parse_qs(url.query).get("before", ["-1"])[0])))
+            code, text = b.modes.answer(int(parse_qs(url.query).get("before", ["-1"])[0]))
+            self.send(code, text.replace("{", f'{{"timer_id":{json.dumps(b.pair.use)},', 1) if b.gate and code == 200 else text)
         elif path == "/api/laps" and b.laps.kind != "old":
             code, text = b.laps.answer("GET", url.query)
             self.send(code, text.replace("{", f'{{"timer_id":{json.dumps(b.pair.use)},', 1) if b.gate and code == 200 else text)
@@ -1095,8 +1098,6 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/mock/modes":
             b.modes = mock_modes.Modes(parse_qs(url.query).get("kind", ["days"])[0], b.gate)
             return self.send(200, f"modes {b.modes.kind}\n", "text/plain")
-        if path == "/api/laps" and b.laps.kind != "old":
-            return self.send(*b.laps.answer("POST", self.body.decode()))
         if path == "/mock/laps":
             b.save_laps(parse_qs(url.query).get("kind", ["days"])[0])
             return self.send(200, f"laps {b.laps.kind}\n", "text/plain")
@@ -1184,6 +1185,8 @@ class Handler(BaseHTTPRequestHandler):
             f = self.form()
             with b.lock:
                 if path == "/api/splits":
+                    if f.get("timer", b.pair.use) != b.pair.use:
+                        return self.other_timer("another timer is in use")
                     if f.get("boot") != str(b.run):
                         return self.send(400, json.dumps({"ok": False, "error": "the timer has started again"}))
                     b.course.out = set(filter(None, f.get("out", "").split(",")))
@@ -1220,6 +1223,7 @@ class Handler(BaseHTTPRequestHandler):
                     for k in ("find_s", "key_s", "row_s", "add_s", "take_s", "aside_s", "hear_s"):
                         setattr(p, k, float(q.get(k, getattr(p, k))))
                     p.same_boot = q.get("same_boot", str(int(p.same_boot))) == "1"
+                    p.no_id = q.get("no_id", str(int(p.no_id))) == "1"
                 else:
                     if "owner" in q:
                         p.state, p.owner, p.kept, p.lent = "paired", q["owner"], q.get("kept") == "1", {"to": q["lent"]} if "lent" in q else None
@@ -1272,6 +1276,15 @@ class Handler(BaseHTTPRequestHandler):
             with b.lock:
                 b.held[int(q.get("seat", 0))] = (int(q.get("level", 3600)), b.sim_ms + 1000 * q.get("s", 8))
             return self.send(200, "held\n", "text/plain")
+        if path == "/mock/pass":   # ?seat=0&ms=90000,100000: flown over the timer in use at those times of its clock; ?forget=1: it no longer has those before
+            q = {k: v[0] for k, v in parse_qs(url.query).items()}
+            with b.lock:
+                if q.get("forget") == "1":
+                    b.passes = []
+                for ms in filter(None, q.get("ms", "").split(",")):
+                    b.passes.append({"boot": b.run, "id": b.next_id, "seat": int(q.get("seat", "0")), "ms": int(ms), "peak": 3000})
+                    b.next_id += 1
+            return self.send(200, f"{len(b.passes)} passes\n", "text/plain")
         if path == "/mock/air":
             with b.lock:
                 b.set_air(parse_qs(url.query))
@@ -1318,6 +1331,14 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return
         with b.lock:
+            of = self.form().get("timer") if b.gate and path in ("/api/laps", "/api/splits", "/api/ota", "/api/goggles", "/api/time") else None
+            if of and of != b.pair.use:
+                return self.other_timer("another timer is in use")
+            if path == "/api/laps" and b.laps.kind != "old":
+                f = self.form()
+                if b.gate and b.pair.use and not (of and f.get("area")):
+                    return self.ok(False, "need clear=, area= and timer=")
+                return self.send(*b.laps.answer("POST", self.body.decode()))
             if b.sim.on and path in ("/api/cmd", "/api/ota", "/api/ota/package", "/api/station/firmware"):
                 return self.sim_busy()
             if path == "/api/sim" and b.gate and not b.sim.old:
@@ -1328,10 +1349,14 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/cmd":
                 if b.gate and (b.pair.radio() or b.pair.step == "forgetting"):
                     return self.ok(False, "a timer is being paired" if b.pair.radio() else "a timer is being forgotten")
-                f, use = self.form(), b.pair.use
+                f = self.form()
+                if not b.gate:   # the timer's own page: there is no other
+                    f.pop("timer", None)
+                    return self.cmd(f)
+                use = b.pair.use
                 id = f.pop("timer", use)
                 if id != use and (id not in b.others or b.course.follow == "none"):
-                    return self.ok(False, "no such timer is followed now")
+                    return self.other_timer("no such timer is followed now")
                 if id == use:
                     return self.cmd(f)
                 b.swap(id, use)
@@ -1341,6 +1366,8 @@ class Handler(BaseHTTPRequestHandler):
                     b.swap(use, id)
             if path == "/api/ota" and b.gate:
                 f = self.form()
+                if f.get("action") == "start" and b.pair.use and not of:
+                    return self.ok(False, "need timer=")
                 if f.get("action") == "start":   # the timer refuses while a round or an auto-start countdown runs
                     st_ = b.session.state
                     why = ("auto-start is counting down to the next round: stop it first" if st_ == "waiting"
@@ -1471,6 +1498,9 @@ class Handler(BaseHTTPRequestHandler):
             return err is None, err or ""
         se.clear()
         return True, ""
+
+    def other_timer(self, why):
+        return self.send(400, json.dumps({"ok": False, "error": why, "other_timer": True, "timer_id": self.board.pair.use}))
 
     def cmd(self, f):
         """POST /api/cmd, checked like gate::setSlotArgs."""
