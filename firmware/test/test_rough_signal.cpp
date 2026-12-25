@@ -229,12 +229,15 @@ Flight straight(Random& r, double speed, double nearM, double peakDb, int laps, 
 }
 
 // Round and round a small room: the signal hardly falls between two laps.
-Flight room(Random& r, int laps, double lapS) {
+// uneven: not always as near.
+Flight room(Random& r, int laps, double lapS, bool uneven = false) {
     Flight f;
     flights::Fading fading;
     const double nearM = r.in(0.4, 0.8), farM = nearM * r.in(2.2, 3), peakDb = r.in(30, 40);
-    for (int ms = 0; ms < laps * lapS * 1000; ++ms) {
-        const double d = nearM + (farM - nearM) * (1 + cos(2 * M_PI * ms / 1e3 / lapS)) / 2;
+    double near = nearM;
+    for (int ms = 0, lap = 0; ms < laps * lapS * 1000; ++ms) {
+        if (uneven && ms >= lap * lapS * 1000) near = nearM * r.in(1, 1.7), ++lap;
+        const double d = near + (farM - near) * (1 + cos(2 * M_PI * ms / 1e3 / lapS)) / 2;
         f.db.push_back((float)(flights::levelAt(peakDb, d) + fading.next(r, 4, d)));
     }
     for (int k = 0; k < laps; ++k) f.gates.push_back((k + 0.5) * lapS);
@@ -297,6 +300,11 @@ const std::vector<Kind> kKinds = {
          t.seat(0, true, p[0].mhz, (float)(p[0].flight.gateDb + 10 - 4) * 64);   // Manual's pass end is 2.5 dB lower
          t.run(p[0].flight.db.size() / 1e3);
      }, {5, -1, -1}, {130, 30, 30}},   // Auto and Tuned need 10 dB between two passes
+    {"a small room, uneven laps", [](Random& r, std::vector<Pilot>& p, Rough&) { p.resize(1), p[0].mhz = kRaceband[0], p[0].flight = room(r, 15, r.in(1.2, 3), true); },
+     [](Timer& t, Random&, const std::vector<Pilot>& p, float (*)(const Pilot&)) {
+         t.seat(0, true, p[0].mhz, (float)(p[0].flight.gateDb + 10 - 6) * 64);
+         t.run(p[0].flight.db.size() / 1e3);
+     }, {30, -1, -1}, {450, 30, 30}},   // Auto and Tuned need 10 dB between two passes
     // The seat goes to the next pilot 50 to 600 ms after the last one's pass.
     {"next heat straight after", [](Random& r, std::vector<Pilot>& p, Rough&) { p = course(r, 1); },
      [](Timer& t, Random& r, const std::vector<Pilot>& p, float (*level)(const Pilot&)) {

@@ -57,9 +57,10 @@ constexpr uint64_t kSaveRetryUs = 5000000;
 // Unsure: this many laps in a row found otherwise than by the Auto finder.
 constexpr uint8_t kUnsureLaps = 2;
 constexpr uint64_t kSamePassUs = 1000000;
-// Manual: two crossings of one hump, farther apart than that, are two passes
-// when the later one's top is at most this much lower, wire units (3 dB). One
-// over the slope of the hump is lower.
+// Manual: a crossing shorter than this is a flutter over the threshold on the
+// way up to a top or down from it, and has that top's time. Not on the way
+// down when it is at most kAlikeTop under the top, wire units (3 dB): a pass.
+constexpr uint64_t kFlutterUs = 100000;
 constexpr int kAlikeTop = 3 * 64;
 // A pass held back from this long before a LiveTime race is not one of it.
 // The race state can reach the timer late, over the radio link.
@@ -206,6 +207,8 @@ private:
         uint64_t topFirstUs = 0, topLastUs = 0;
         uint64_t foundUs = 0;
         uint64_t waitUs = 0;   // Manual's pass that waits for its time: its highest reading
+        uint64_t crossUs = 0;  // when the crossing began
+        uint64_t waitFromUs = 0, waitForUs = 0;   // the crossing of the pass that waits, and how long it lasted
         uint64_t timedUs = 0;  // the top of the hump that gave a pass its time last
         uint64_t calStartUs = 0, calAtUs = 0;
         float threshold = 0;   // the LapRF threshold last seen
@@ -237,7 +240,9 @@ private:
     void trackFloor(Seat& s, uint32_t dtUs);
     uint16_t strongestOther(const Seat& s, uint64_t tUs) const;
     bool sampleManual(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFinder::Pass* out);
-    bool waiting(const Seat& s, uint64_t nowUs) const { return s.waits && nowUs - s.waitUs < kWaitUs; }
+    bool waiting(const Seat& s, uint64_t nowUs) const {
+        return s.waits && nowUs - s.waitUs < (s.waitForUs < kFlutterUs ? kWaitUs : kAfterTopUs);
+    }
     bool timed(Seat& s, uint64_t tUs, laprf::PassFinder::Pass* out);
     void handOver(Seat& s, laprf::PassFinder::Pass* out);
     bool sampleFinder(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFinder::Pass* out);
