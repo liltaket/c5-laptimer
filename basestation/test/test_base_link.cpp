@@ -143,6 +143,17 @@ static void testCommandExpires() {
     a.run(2000);
     CHECK(t.starts == 0 && a.link.failedCommands() == 1 && a.link.pendingCommands() == 0);
     CHECK(has(a.api("GET", "/api/state", ""), "\"error\":\"the timer did not confirm the race start\""));
+    // So with a stop, which is still good when it comes late: the round goes on, and that is what is told.
+    a.api("POST", "/api/cmd", "cmd=start&delay=0");
+    a.run(3000);
+    CHECK(t.starts == 1 && t.session.state() == racelogic::State::Running);
+    a.loseUp = true;
+    a.api("POST", "/api/cmd", "cmd=stop");
+    a.run(base::kCmdPatienceMs + 500);
+    a.loseUp = false;
+    a.run(3000);
+    CHECK(t.stops == 0 && t.session.state() == racelogic::State::Running && a.link.failedCommands() == 2 && a.link.pendingCommands() == 0);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"state\":\"running\"") && has(a.api("GET", "/api/state", ""), "\"error\":\"the timer did not confirm the race stop\""));
 }
 
 // Carried out, but every answer lost for longer than a command may take: it
