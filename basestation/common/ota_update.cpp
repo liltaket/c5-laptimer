@@ -489,6 +489,10 @@ void Updater::tick(uint32_t nowMs) {
                     log(nowMs, "timer in update mode");
                     updateBoot_ = link_.boot();
                     enter(Step::Prepare, nowMs);
+                } else if (link_.pendingCommands() || i.state == ota::State::Restarting) {
+                    // By itself, before it had the order to, which reaches it now.
+                    log(nowMs, "the timer restarted by itself: the update goes on");
+                    bootAtStep_ = link_.boot();
                 } else {
                     return fail(nowMs, "the timer restarted, but not into update mode");
                 }

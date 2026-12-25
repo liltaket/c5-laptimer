@@ -863,6 +863,40 @@ static void testTimerRestarts() {
     }
 }
 
+// The timer restarts by itself in the first moments of an update, when the
+// order to begin may be under way: the update goes on, and if it does not the
+// timer is not sent into update mode afterwards.
+static void testRestartsAtBegin() {
+    unsigned done = 0, n = 0;
+    uint32_t longest = 0;
+    for (Step s : {Step::Check, Step::Restart})
+        for (uint32_t after = 0; after <= 600; after += 20) {
+            Timer t((uint16_t)(3000 + after), otherImage(0x4B));
+            Air a(t);
+            loadAndStart(a);
+            if (s == Step::Restart) toStep(a, s);
+            a.run(after);
+            if (t.boots != 1) continue;   // told to already
+            t.flash.restartUpdate = false;
+            t.reboot(a.now);
+            a.runUpdate(400000);
+            ++n;
+            if (a.updater.step() == Step::Done) {
+                ++done;
+                continue;
+            }
+            const uint32_t from = a.now;
+            uint32_t since = 0;
+            for (uint32_t end = a.now + 180000; a.now < end; a.step()) {
+                if (t.device->updateMode()) since = a.now;
+            }
+            if (since && since - from > longest) longest = since - from;
+            printf("  %s + %lu ms: %s; in update mode until %ld ms after that\n", base::stepName(s), (unsigned long)after, a.updater.error(), since ? (long)(since - from) : 0L);
+            CHECK(!since);
+        }
+    printf("  paired %d, the timer restarts as an update begins: %u of %u done, in update mode for nothing at most %lu ms\n", paired, done, n, (unsigned long)longest);
+}
+
 // The link is gone for long in the middle: the update fails, and a start
 // again, also with the same package uploaded anew, goes on with the pieces
 // the timer still lacks. Another package starts from the beginning.
@@ -1406,6 +1440,7 @@ int main() {
         testLastAckLost();
         testRestartAnswerLost();
         testTimerRestarts();
+        testRestartsAtBegin();
         testGoesOn();
         testStationRestarts();
         testHoldEndsForRace();
