@@ -1808,7 +1808,8 @@ const avgOf = laps => laps.length ? laps.reduce((a, b) => a + b, 0) / laps.lengt
 // on the Race page changes them, but for somebody new in Practice, who gets a free place. Each round keeps a copy of who
 // flew it (LINEUPS). Laps go by the person's id, and the name is looked up when it is shown.
 const LINEUPS = "c5lineups";
-const keptLineups = () => { const all = keepJson(LINEUPS, null); return all && Object.fromEntries(Object.entries(all).filter(([, L]) => isObj(L?.r))); };
+const isLineup = r => isObj(r?.s) && Object.values(r.s).every(isObj);
+const keptLineups = () => { const all = keepJson(LINEUPS, null); return all && Object.fromEntries(Object.entries(all).filter(([, L]) => isObj(L?.r)).map(([k, L]) => [k, {...L, r: Object.fromEntries(Object.entries(L.r).filter(([, r]) => isLineup(r)))}])); };
 let lineups = keptLineups() || {};   // "boot:session": {at, plan: the round this browser asked for, {n, at, a final's laps and s}, r: {round n: {start, end, f: a final, h, l, ran, s: {seat: {id, name, mhz}}}}}
 let lineupsWas = copy(lineups);        // as last read or written here
 let roundSeen = null;   // {key, n}: the newest round when this page last looked
@@ -2353,7 +2354,7 @@ function askedFor(n) { const a = lineups[sessKey(st.race || {})]?.plan; return a
 // Another tab of this browser changed the pilots or saw a round.
 addEventListener("storage", e => {
   if (e.key === ARCHIVE && st) { recalled = older.is = ""; recall(); }
-  if (e.key === LINEUPS && e.newValue) takeLineups(JSON.parse(e.newValue));
+  if (e.key === LINEUPS && e.newValue) takeLineups(keptLineups() || {});
   if (e.key === "c5gate" && e.newValue) { takePrefs(JSON.parse(e.newValue)); arrange(); if (view === "timing") renderTiming(); else if (view === "settings") renderPilots(); }
 });
 
@@ -2752,7 +2753,7 @@ function archiveSession(data) {
 let arch = {text: "", list: []};
 function archived() {
   const text = keepRead(ARCHIVE) || "[]";
-  if (text !== arch.text) arch = {text, list: keepJson(ARCHIVE, []).filter(d => typeof d?.key === "string" && [d.rounds, d.passes, d.pilots].every(Array.isArray))};
+  if (text !== arch.text) arch = {text, list: keepJson(ARCHIVE, []).filter(d => typeof d?.key === "string" && [d.rounds, d.passes, d.pilots].every(Array.isArray) && [...d.rounds, ...d.pilots].every(isObj)).map(d => ({...d, passes: d.passes.filter(isKeptPass)}))};
   return arch.list;
 }
 // The session that goes on is kept too, but it is not earlier. A round that a restart of the timer cut short counts if
@@ -2774,9 +2775,10 @@ function practiceOf(d) {
 let keptAs = "";
 const KEPT = "c5passes";   // {start: list}: each timer's passes since it started, as the page was left, for Practice after a reload
 const KEPT_MOST = 1500000, ARCHIVE_MOST = 2500000;   // characters: a browser keeps some five million for a page
+const isKeptPass = x => Array.isArray(x) && Number.isFinite(x[0]) && Number.isFinite(x[1]);   // [seat, ms, id]
 function keptPasses() {   // an older page kept one start's: {boot, list}
   const all = keepJson(KEPT, {}), was = Array.isArray(all.list) ? {[all.boot]: all.list} : all, b = boot();
-  return Object.fromEntries(Object.entries(was).filter(([, l]) => Array.isArray(l)).map(([k, l]) => [+k === startNo(b) && !was[b] ? b : k, l]));
+  return Object.fromEntries(Object.entries(was).filter(([, l]) => Array.isArray(l)).map(([k, l]) => [+k === startNo(b) && !was[b] ? b : k, l.filter(isKeptPass)]));
 }
 function keepSession(leaving) {
   if (leaving && boot()) {
