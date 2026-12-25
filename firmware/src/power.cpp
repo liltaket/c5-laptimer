@@ -66,6 +66,7 @@ int missed = kMostMissed;      // in a row. poll() only
 struct Reading {
     bool valid = false;
     uint32_t missed = 0;       // since the start
+    uint32_t differing = 0;    // since the start: see differing below
     powerlogic::Registers regs;
     int poeMv = -1;   // -1: the sense does not work
 } last;
@@ -76,6 +77,8 @@ bool cutOffFailed;
 powerlogic::BatteryGauge gauge;   // poll() only
 int gaugePct = -1;                // its last answer, under lock
 
+uint32_t differing = 0;           // settings looked at whose reads did not agree. poll() only
+
 bool read(uint8_t reg, uint8_t* value) {
     return charger && i2c_master_transmit_receive(charger, &reg, 1, value, 1, 50) == ESP_OK;
 }
@@ -85,16 +88,22 @@ bool write(uint8_t reg, uint8_t value) {
     return charger && i2c_master_transmit(charger, data, 2, 50) == ESP_OK;
 }
 
-// Written only if it is not so already. The other bits go back as they were
-// read, and one read wrong would stay so for good: as two reads in a row agree
-// on. If none do it is written all the same, as the cut-off must not wait.
+// Written only if it is not so already. What it is, and the other bits, which
+// go back as they were read, is what two reads in a row agree on: one read
+// wrong would pass for done, or stay so for good. If none agree it is written
+// all the same, as the cut-off must not wait.
 bool update(uint8_t reg, uint8_t mask, uint8_t bits) {
     uint8_t v, again;
     if (!read(reg, &v)) return false;
-    if ((v & mask) == bits) return true;
-    for (int i = 0; i < 3; ++i, v = again)
+    for (int i = 0; i < 3; ++i, v = again) {
         if (!read(reg, &again)) return false;
-        else if (again == v) break;
+        if (again != v) {
+            if (!i) ++differing;
+            continue;
+        }
+        if ((v & mask) == bits) return true;
+        break;
+    }
     return write(reg, (uint8_t)((v & ~mask) | bits));
 }
 
@@ -261,6 +270,7 @@ void poll() {
     last.valid = missed < kMostMissed;
     if (ok) last.regs = r;
     else ++last.missed;
+    last.differing = differing;
     batfetOff = fetOff;
     offAsked |= offAgain;
     tempC = t;
@@ -401,16 +411,18 @@ size_t describe(char* out, size_t cap) {
     if (!lock) {
         n = snprintf(out, cap, "Power: not running (see /log)\n");
     } else if (!r.valid) {
-        n = snprintf(out, cap, "Power: PoE %.1f V, charger: no reading (%lu missed)\n", poe, (unsigned long)r.missed);
+        n = snprintf(out, cap, "Power: PoE %.1f V, charger: no reading (%lu missed, %lu differing)\n", poe,
+                     (unsigned long)r.missed, (unsigned long)r.differing);
     } else {
         const powerlogic::Registers& g = r.regs;
         static const char* const kBattery[] = {" (full, or no battery fitted)", " (no battery fitted)", ""};
         n = snprintf(out, cap,
                      "Power: PoE %.1f V; charger input %d mV (%s), system %d mV, battery %d mV%s, %s %d mA, faults 0x%02X, "
-                     "TS %.1f %%, %lu readings missed\n",
+                     "TS %.1f %%, %lu readings missed, %lu differing\n",
                      poe, powerlogic::busMv(g.bus), kSource[g.status >> 5], powerlogic::systemMv(g.sys),
                      powerlogic::batteryMv(g.bat), kBattery[(int)powerlogic::battery(g)], kCharge[(g.status >> 3) & 3],
-                     powerlogic::chargeMa(g.charge), g.faults, (double)powerlogic::tsPct(g.ts), (unsigned long)r.missed);
+                     powerlogic::chargeMa(g.charge), g.faults, (double)powerlogic::tsPct(g.ts), (unsigned long)r.missed,
+                     (unsigned long)r.differing);
     }
     return n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
 }
