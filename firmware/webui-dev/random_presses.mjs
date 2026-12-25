@@ -215,7 +215,7 @@ export function randomPresses({open, serve, until, sleep, lost, MOCK, PUB, chrom
       else if (what === "switch") await switchTo(x);
       else if (what === "dark") {   // the dongle is gone for longer than any command is waited for: nothing may still be on its way, or look live
         const how = x < .5 ? "refused" : "silent"; for (const t of tabs) net[t.no] = how; await sleep(16000);
-        for (const t of tabs) tellOf((await t.js("[...waits().filter(w => /onWay|start|race|seats|goggles|past|clock/.test(w)), ...online() ? ['still online'] : []]")).map(w => `16 s without the dongle: ${w}`), t, step);
+        for (const t of tabs) tellOf((await t.js("[...waits().filter(w => /onWay|start|race|seats|goggles|past|clock/.test(w)), ...online() ? [`still online, ${Math.round((performance.now() - gotAt) / 1000)} s after the last answer${updating() ? `, an update runs: ${JSON.stringify([ota?.step, ota?.active, ota?.resumable, upBusy?.what, stBusy, fwChain, Math.round(performance.now() - upSeen)])}` : ''}`] : []]")).map(w => `16 s without the dongle: ${w}`), t, step);
         for (const t of tabs) net[t.no] = 0;
       }
       else if (what === "clock") await t.js(`OFF = ${value}; 0`);
@@ -305,6 +305,7 @@ export function randomPresses({open, serve, until, sleep, lost, MOCK, PUB, chrom
   const judge = (seed, {found, trace, memory}) => {
     if (TRACE) { writeFileSync(join(TRACE, `random-${seed}.json`), JSON.stringify({seed, found, steps: trace}, null, 1)); }
     if (memory.length) console.log(`      seed ${seed}: ${memory.map(m => `${(m.heap / 1e6).toFixed(1)} MB ${m.nodes}`).join(", ")}`);
+    if (found.length) for (const s of trace.slice(Math.max(0, found[0].step - 25), found[0].step + 1)) console.log(`      ${JSON.stringify(s).slice(0, 220)}`);   // what was done before the first
     if (found.length) throw Error(found.map(f => `step ${f.step}, tab ${f.tab}: ${f.what}`).join("\n      "));
   };
   if (REPLAY) tests["random presses again"] = async () => {
