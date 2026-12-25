@@ -38,6 +38,7 @@ int testBind(int fd, const sockaddr* a, socklen_t n);
 #define ESP_LOGW ESP_LOGE
 
 typedef void* TaskHandle_t;
+#define pdPASS 1
 int xTaskCreate(void (*)(void*), const char*, int, void*, int, TaskHandle_t*);
 #define pdMS_TO_TICKS(x) (x)
 #define vTaskDelay taskWait
@@ -63,3 +64,4 @@ inline size_t xStreamBufferReceive(StreamBufferHandle_t b, uint8_t* out, size_t 
 #define MALLOC_CAP_8BIT 4
 #define MALLOC_CAP_RTCRAM 8
 inline void* heap_caps_calloc_prefer(size_t n, size_t size, int, ...) { return calloc(n, size); }
+#define heap_caps_free free

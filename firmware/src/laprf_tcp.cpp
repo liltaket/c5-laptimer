@@ -185,7 +185,12 @@ void begin(int priority) {
     }
     rx = xStreamBufferCreateStatic(kRxBytes, 1, m->rxBytes, &m->rxControl);
     outbox = new (&m->outbox) Outbox();
-    xTaskCreate(serverTask, "laprf_tcp", kStackBytes, nullptr, priority, nullptr);
+    if (xTaskCreate(serverTask, "laprf_tcp", kStackBytes, nullptr, priority, nullptr) == pdPASS) return;
+    ESP_LOGE(kTag, "no memory for the LapRF TCP server: LiveTime can only use USB");
+    // Nobody would take what is written.
+    rx = nullptr;
+    outbox = nullptr;
+    heap_caps_free(m);
 }
 
 bool write(const uint8_t* data, size_t size) {
