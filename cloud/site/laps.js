@@ -25,35 +25,38 @@ export function packStats(laps) {
 /** @typedef {import("../worker/wire").Session} Session */
 /** @typedef {import("../worker/wire").Round} Round */
 
+/** The best of some laps, 0 for none. One that the timer is not sure of is nobody's best, until somebody has kept it. @param {Lap[]} laps */
+export const bestOf = laps => laps.reduce((best, l) => l.unsure || best && best <= l.ms ? best : l.ms, 0);
+
 /** Where each pilot stands: in practice by the best lap, in a round by most laps and then who got there first.
  * @param {Session} set @param {Lap[]} laps all of the session @param {Round|null} round */
 export function standing(set, laps, round) {
   const mine = laps.filter(l => l.r === (round?.k ?? "")).sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1));
   const rows = set.pilots.map(pilot => {
-    const own = mine.filter(l => l.p === pilot.k), ms = own.map(l => l.ms), last = ms.at(-1) ?? 0, before = ms.slice(0, -1), prev = before.length ? Math.min(...before) : 0;
+    const own = mine.filter(l => l.p === pilot.k), ms = own.map(l => l.ms), last = ms.at(-1) ?? 0;
     let three = 0;   // three in a row, with no landing between
-    own.forEach((l, i) => { const a = own[i - 2], b = own[i - 1]; if (a && b && Math.abs(l.at - l.ms - b.at) < 50 && Math.abs(b.at - b.ms - a.at) < 50) { const t = a.ms + b.ms + l.ms; if (!three || t < three) three = t; } });
-    return {pilot, laps: own, n: ms.length, last, best: ms.length ? Math.min(...ms) : 0, avg: ms.length ? sum(ms) / ms.length : 0, three, at: own.at(-1)?.at ?? 0, prev, pos: 0, gap: "", isFast: false};
+    own.forEach((l, i) => { const a = own[i - 2], b = own[i - 1]; if (a && b && !a.unsure && !b.unsure && !l.unsure && Math.abs(l.at - l.ms - b.at) < 50 && Math.abs(b.at - b.ms - a.at) < 50) { const t = a.ms + b.ms + l.ms; if (!three || t < three) three = t; } });
+    return {pilot, laps: own, n: ms.length, last, unsure: !!own.at(-1)?.unsure, best: bestOf(own), avg: ms.length ? sum(ms) / ms.length : 0, three, at: own.at(-1)?.at ?? 0, prev: bestOf(own.slice(0, -1)), pos: 0, gap: "", isFast: false};
   }).filter(r => !round || r.n || round.who.includes(r.pilot.k));
   const fastest = Math.min(...rows.map(r => r.best || Infinity));
   rows.sort(round ? (a, b) => b.n - a.n || (a.n ? a.at - b.at : 0) || a.pilot.c - b.pilot.c : (a, b) => (a.best || Infinity) - (b.best || Infinity) || a.pilot.c - b.pilot.c);
   rows.forEach((r, i) => {
-    r.pos = r.n ? i + 1 : 0; r.isFast = r.best > 0 && r.best === fastest;
+    r.pos = (round ? r.n : r.best) ? i + 1 : 0; r.isFast = r.best > 0 && r.best === fastest;
     const lead = rows[0], d = lead.n - r.n;
-    r.gap = !r.n || !i ? "" : !round ? plus(r.best - lead.best) : d ? `+${d} lap${d > 1 ? "s" : ""}` : plus(r.at - lead.at);
+    r.gap = !r.pos || !i ? "" : !round ? plus(r.best - lead.best) : d ? `+${d} lap${d > 1 ? "s" : ""}` : plus(r.at - lead.at);
   });
   return rows;
 }
 /** @typedef {ReturnType<typeof standing>[number]} Row */
 
-/** The last lap in a word: the fastest of all, the pilot's best so far, or how far off that.
+/** The last lap in a word: the fastest of all, the pilot's best so far, or how far off that. "?" when the timer is not sure of it.
  * @param {Row} r @returns {[string, string]} */
-export const verdict = r => !r.last ? ["", ""] : r.isFast && r.last === r.best ? ["Fastest", "fast"] : !r.prev || r.last < r.prev ? ["Best", "pb"] : [plus(r.last - r.prev), ""];
+export const verdict = r => !r.last ? ["", ""] : r.unsure ? ["?", ""] : r.isFast && r.last === r.best ? ["Fastest", "fast"] : !r.prev || r.last < r.prev ? ["Best", "pb"] : [plus(r.last - r.prev), ""];
 
 /** Every lap of a pilot, the latest first, with the runs apart: laps that do not follow on each other had a landing between. @param {Lap[]} own */
 export function lapList(own) {
-  /** @type {({n: number, ms: number}|null)[]} */ const out = [];
-  own.forEach((l, i) => { if (i && Math.abs(l.at - l.ms - own[i - 1].at) >= 50) out.push(null); out.push({n: i + 1, ms: l.ms}); });
+  /** @type {({n: number, ms: number, unsure: boolean}|null)[]} */ const out = [];
+  own.forEach((l, i) => { if (i && Math.abs(l.at - l.ms - own[i - 1].at) >= 50) out.push(null); out.push({n: i + 1, ms: l.ms, unsure: !!l.unsure}); });
   return out.reverse();
 }
 
