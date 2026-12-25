@@ -373,6 +373,8 @@ A base station follows up to four of its own timers at once (`common/crew.h`).
   time. All go back to the usual speed when one loses its signal, when another
   set is heard, or when nobody flies. This part needs new firmware on the
   timers: with an older one among them all stay at the usual speed.
+  For now no timer offers it (`gateState()` in `firmware/src/lora.cpp`), as the
+  radio of one heard nothing more after it.
 - `/api/timers` lists them, with how much of each one's passes is here, its
   battery, its signal and how old that is.
 - Taking another one of them in use loses none of the links: both go on where
