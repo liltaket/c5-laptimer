@@ -1366,9 +1366,12 @@ void hardlyFalls() {
 }
 
 // Any signal, and modes, seats and thresholds changed at any time: the time of
-// a pass is that of a top as high as it says, heard since the last change. And
-// Manual loses no crossing that is no flutter.
+// a pass is that of a top as high as it says, never one from another channel
+// or long before another mode. And Manual loses no crossing that is no flutter
+// and far enough from any pass to be a lap.
 void ownTimes() {
+    // The middle of a broad top, and that of one which rose again soon after.
+    constexpr uint64_t kFar = (detect::kTopUs + detect::kAfterTopUs) / 1000;
     int crossings = 0, lost = 0, passes[3] = {}, strange = 0;
     for (uint64_t seed = 1; seed <= 300; ++seed) {
         Random r;
@@ -1380,11 +1383,12 @@ void ownTimes() {
         d.setMode((detect::Mode)mode);
         d.setPeak(0, 2800);
         std::vector<uint16_t> heard;   // one each millisecond
-        struct Crossing { uint64_t from, end; };
+        struct Crossing { uint64_t from, end, topUs, againUs; };   // againUs: as high again, the last time
         std::vector<Crossing> over;    // Manual's, by the threshold alone
         std::vector<laprf::PassFinder::Pass> got;
         double threshold = 2300, level = 1000, to = 1000;
-        uint64_t left = 0, changed = 0, from = 0;
+        uint64_t left = 0, changed = 0, from = 0, topUs = 0, againUs = 0;
+        uint16_t highest = 0;
         bool armed = false;
         const bool calm = seed % 2;    // nothing is changed
         for (uint64_t ms = 0; ms < 120000; ++ms) {
@@ -1398,26 +1402,29 @@ void ownTimes() {
                 if (what < 0.3) mode = (mode + 1 + (int)in(0, 1.999)) % 3, d.setMode((detect::Mode)mode);
                 else if (what < 0.6) d.retuned(0);
                 else d.stop(0, false), threshold = in(2000, 2700);
-                if (what < 0.6) changed = us;
+                if (what < 0.3) changed = us > detect::kTopUs ? us - detect::kTopUs : 0;   // a top goes on
+                else if (what < 0.6) changed = us;
                 from = 0, armed = false;
             }
             const uint16_t wire = (uint16_t)fmax(0, level + 8 * r.gauss());
             heard.push_back(wire);
             const int end = (int)(threshold - detect::kDefaultDrop);
             if (wire <= end) {
-                if (from && !mode) over.push_back({from, us});
+                if (from && !mode) over.push_back({from, us, topUs, againUs});
                 from = 0, armed = true;
             } else if (wire > (int)threshold) {
-                if (armed) from = us;
+                if (armed) from = us, highest = 0;
                 armed = false;
             }
+            if (from && wire > highest) highest = wire, topUs = us;
+            if (wire == highest) againUs = us;
             laprf::PassFinder::Pass p;
             if (!d.sample(0, wire, us, (float)threshold, &p)) continue;
             got.push_back(p);
             ++passes[mode];
             bool top = false;
             const uint64_t at = p.peakUs / 1000;
-            for (uint64_t k = at > 760 ? at - 760 : 0; k <= at + 760 && k <= ms; ++k) top |= heard[k] == p.peak;
+            for (uint64_t k = at > kFar ? at - kFar : 0; k <= at + kFar && k <= ms; ++k) top |= heard[k] == p.peak;
             for (uint64_t k = 0; k <= at && at + k <= ms && !top; ++k)   // or half way between two just as high
                 top = heard[at - k] == p.peak && (heard[at + k] == p.peak || (at + k < ms && heard[at + k + 1] == p.peak));
             strange += !top || p.peakUs > us || p.peakUs < changed;
@@ -1426,7 +1433,7 @@ void ownTimes() {
             if (c.end - c.from < detect::kFlutterUs + 5000 || c.end > 117000000) continue;
             ++crossings;
             bool there = false;
-            for (const auto& p : got) there |= p.peakUs + detect::kAfterTopUs >= c.from && p.peakUs <= c.end + detect::kAfterTopUs;
+            for (const auto& p : got) there |= p.peakUs + detect::kSamePassUs > c.topUs && p.peakUs < c.againUs + detect::kSamePassUs;
             lost += !there;
         }
     }
