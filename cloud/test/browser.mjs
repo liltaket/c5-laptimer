@@ -20,10 +20,10 @@ const browser = await browsers[kind].launch({env, ...(kind === "chromium" ? {exe
 async function part(nr, name, f) {
   if (only && !only.includes(nr)) return; ran++;
   const port = first + nr * 2, site = `http://${host}:${port}`, home = `http://${host}:${port + 1}`;
-  const proto = spawn("node", [new URL("../prototype/run.mjs", import.meta.url).pathname, host, String(port)], {stdio: ["ignore", "ignore", "ignore"]});
+  const proto = spawn("node", [new URL("../prototype/run.mjs", import.meta.url).pathname, host, String(port)], {stdio: ["ignore", "ignore", "ignore"]}), gone = new Promise(ok => proto.once("exit", ok)); let there = true; gone.then(() => { there = false; });
   const pages = [];
   try {
-    await until("the prototype starts", async () => (await fetch(`${home}/links`)).ok, 40000);
+    await until("the prototype starts", async () => !there || (await fetch(`${home}/links`)).ok, 40000); assert.ok(there, "the prototype stopped");
     const pilot = watch(await (await browser.newContext({viewport: {width: 1440, height: 900}})).newPage(), "pilot"); pages.push(pilot);
     await pilot.goto(`${home}/pilot`);
     const flying = () => until("the timer's page has laps", async () => +(await pilot.textContent("#p-laps")) >= 8);
@@ -44,7 +44,7 @@ async function part(nr, name, f) {
   } catch (e) {
     if (process.env.SHOTS) for (const [i, p] of pages.entries()) await p.screenshot({path: `${process.env.SHOTS}/failed-${nr}-${i}.png`});
     console.log("FAIL", name, "\n", e.message); process.exitCode = 1;
-  } finally { for (const p of pages) await p.context().close(); proto.kill("SIGTERM"); await new Promise(ok => proto.once("exit", ok)); rmSync(new URL(`../.wrangler/prototype-${port}`, import.meta.url), {recursive: true, force: true}); }
+  } finally { for (const p of pages) await p.context().close(); proto.kill("SIGTERM"); await gone; rmSync(new URL(`../.wrangler/prototype-${port}`, import.meta.url), {recursive: true, force: true}); }
 }
 
 await Promise.all([
@@ -58,8 +58,10 @@ await Promise.all([
   }),
   part(1, "a pass taken out on the timer's page changes the friend's laps too", async ({pilot, same}) => {
     await pilot.evaluate(() => document.querySelector(".t-open").click());
-    await pilot.locator(".tile .t-laps li button[data-lap]").nth(1).click();
-    await pilot.waitForTimeout(800);   // the page takes no click right after something has turned under the finger
+    // The page takes no click just after the choices have turned under the finger (TURN_MS), and a new lap of this pilot turns them: so Practice is
+    // stopped first, and the time is counted by the page itself, from when it has drawn them.
+    await pilot.click("#p-stop"); await pilot.locator(".tile .t-laps li button[data-lap]").nth(1).click();
+    await pilot.evaluate(() => new Promise(ok => setTimeout(() => setTimeout(ok, 750))));
     await pilot.locator("[data-join]").first().click();
     await until("one pass is out", () => pilot.evaluate(() => Object.values(JSON.parse(localStorage.c5gate).session).flatMap(s => Object.keys(s.out ?? {})).length === 1), 5000);
     await pilot.evaluate(() => document.querySelector(".t-open[aria-expanded=true]").click());   // back to all four
