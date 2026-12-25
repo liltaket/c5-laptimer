@@ -4223,6 +4223,52 @@ static void offAndOn() {
     }
 }
 
+// Passes at every timer more often than it is asked, and then one end starts
+// again: the base station still gets each one's status, without which it shows
+// neither the round nor the battery.
+static void statusBesidePasses() {
+    for (const bool base : {false, true})
+        for (unsigned n : {1u, 4u})
+            for (unsigned loss : {0u, 10u}) {
+                uint32_t most = 0;
+                size_t missing = 0;
+                for (int k = 0; k < 2; ++k) {
+                    Course c(std::vector<uint8_t>(n, 2), loss, -2);
+                    CHECK(c.allUp(60000));
+                    const uint32_t everyMs = n > 1 ? 700 : 200;
+                    uint32_t from = 0;
+                    const auto pass = [&](size_t i) {
+                        const uint32_t ms = c.w.now + (uint32_t)i;
+                        if (ms % everyMs) return;
+                        c.timers[i]->station->addPass(0, c.w.now, 900);
+                        if (from) c.made[i].passes[c.w.now] = c.w.now;
+                    };
+                    const auto run = [&](uint32_t ms, bool until) {
+                        for (const uint32_t end = c.w.now + ms; c.w.now < end;) {
+                            c.step();
+                            for (size_t i = 0; i < n; ++i) pass(i);
+                            bool all = until;
+                            for (size_t i = 0; i < n; ++i) all = all && c.link(i) && c.link(i)->haveStatus() && c.link(i)->boot() == c.timers[i]->boot;
+                            if (all) return true;
+                        }
+                        return false;
+                    };
+                    run(10000, false);
+                    if (base) c.s->start(c.w.now);
+                    else
+                        for (auto& t : c.timers) t->start(c.w.now);
+                    from = c.w.now;
+                    CHECK(run(60000, true));
+                    most = std::max(most, c.w.now - from);
+                    run(20000, false);
+                    for (const uint32_t end = c.w.now + 20000; c.w.now < end;) c.step();
+                    missing += c.missing();
+                }
+                printf("  passes for every poll and %s starts again, %u timers, %2u %% lost: every status after at most %.1f s\n", base ? "the base station" : "each timer", n, loss, most / 1000.);
+                CHECK(!missing);
+            }
+}
+
 // A request over USB: the fields of the address and of the body.
 static void overUsb() {
     const auto is = [](const char* line, const char* method, const char* path, const char* form) {
@@ -4663,7 +4709,8 @@ int main(int argc, char** argv) {
     notInUse(0);
     notInUse(15);
     roles();
-    chosenUnheard();   // last: some of those before have limits that fit their random numbers
+    chosenUnheard();   // these last: some of those before have limits that fit their random numbers
+    statusBesidePasses();
     printf("test_pairs: %d checks, %d failed\n", checks, fails);
     return fails != 0;
 }
