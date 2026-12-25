@@ -170,7 +170,9 @@ int main(int argc, char** argv) {
                 if (r.uniform() < 0.3) status();
                 taskWait(1);
                 laprftcp::drain([](uint8_t) { ++heard; });
-                c.read();
+                // The server's task goes first on the timer. A busy PC can hold
+                // it up until the output is too much for the queue.
+                CHECK(until([&] { return !c.read() || laprftcp::passingsWaiting() < 4; }));
             }
             CHECK(pushed == number - from);
             CHECK(until([&] { return c.read() && c.numbers().size() >= waited + pushed; }));
