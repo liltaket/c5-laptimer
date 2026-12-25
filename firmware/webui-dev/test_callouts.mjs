@@ -1109,7 +1109,7 @@ const TESTS = {
     same("places", await t.js(`(() => { for (let i = 0; i < 6; i++) archiveSession({key: "p" + i, saved: i, rank: "laps", rounds: [], pilots: [], passes: [[0, 1, 1]]}); return [archived().filter(d => !d.rounds.length).length, archived().filter(d => d.rounds.length).length]; })()`), [3, 1]);
   },
   async "earlier sessions: what the timer has saved, with the names this browser kept, and nothing of it on the board"() {
-    const i = serve("--gate"), kind = k => fetch(`http://127.0.0.1:${MOCK + i}/mock/laps?kind=${k}`, {method: "POST"}); await until("the mock", () => kind("days").catch(() => null));
+    const i = serve("--gate"), kind = k => fetch(`http://127.0.0.1:${MOCK + i}/mock/laps?kind=${k}`, {method: "POST"}); await until("the mock", () => kind("days").catch(() => null)); await fetch(`http://127.0.0.1:${MOCK + i}/mock/pair?scene=two`, {method: "POST"});
     const t = await open("saved", {mock: i, path: "?mode=practice&quiet"}), rows = () => t.js(`[...document.querySelectorAll(".pt-open > span:nth-child(2)")].map(e => e.textContent)`), note = () => t.js(`[...document.querySelectorAll(".pt-note")].map(e => e.textContent)`);
     const list = async n => { await until(`${n} sessions`, async () => (await rows()).length === n && !await t.js("pastBusy")); return rows(); }, fold = () => t.js(`document.querySelector("#archbox summary").click()`), anew = async k => { await kind(k); await t.js("pastFor = null"); };
     await until("folded", () => t.js(`!!$("archbox") && !$("archbox").open`)); same("not read before", await t.js("past.recs.length"), 0); await fold();
