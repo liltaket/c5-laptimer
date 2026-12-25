@@ -1746,7 +1746,8 @@ const TESTS = {
   },
   async "a lap's sheet closes when the page comes to a timer that is not heard"() {
     const w = await twoTimers("sheet"), [, B] = w.ids; await w.fly(0, 90000, 100000); await until("a lap", async () => (await w.laps()).length === 1); await w.t.js(`openLap(practiceView().rows[0].at.find(x => x.lap) && passId(practiceView().rows[0].at.find(x => x.lap)))`); await until("open", () => w.t.js(`!!$("psheet").firstElementChild && document.querySelector("header").inert`));
-    await w.set("pair?hear_s=60"); await fetch(`${w.at}/api/pair`, {method: "POST", body: `do=use&id=${B}`}); await until("the other", () => w.t.js(`inUse()?.id === "${B}" && !st.slots`), 20000); await sleep(500); same("the page can be used", await w.t.js(`[document.querySelector("header").inert, !!$("psheet")?.firstElementChild]`), [false, false]); same("no fault", w.t.errors, []);
+    await w.set("pair?hear_s=60"); await fetch(`${w.at}/api/pair`, {method: "POST", body: `do=use&id=${B}`}); await until("the other", () => w.t.js(`inUse()?.id === "${B}" && !st.slots`), 20000); await sleep(500); same("the page can be used", await w.t.js(`[document.querySelector("header").inert, !!$("psheet")?.firstElementChild]`), [false, false]);
+    await w.t.js(`openPick({seat: 0}); openPick({h: 0}); 0`); same("nor is a pilot chosen for a channel that is not there", await w.t.js(`[document.querySelector("header").inert, !!$("psheet")?.firstElementChild]`), [false, false]); same("no fault", w.t.errors, []);
   },
   async "a long practice: the best lap and the total never go back"() {
     const w = await twoTimers("long-6"), t = w.t; await t.stop(); const put = (from, n, gap) => t.js(`{ const b = boot(); addPasses(Array.from({length: ${n}}, (_, k) => ({boot: b, seat: 0, ms: ${from} + k * ${gap}, id: k, peak: 0}))); flownOf = null; const r = practiceView().rows.find(r => r.n); [r.n, r.best]; }`);
