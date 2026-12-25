@@ -49,6 +49,7 @@ it on every push.
 | `test_rough_signal.cpp` | the whole pass detection on bad signals: Wi-Fi, readings that jump, stick or are missing, neighbours, slow and very fast passes, seats changed in the middle; missed, false and double passes |
 | `test_rough_client.cpp` | LapRF clients that send rubbish, read nothing and vanish, against the core and its queue: each pass comes once or is counted |
 | `test_rough_race.cpp` | the race session with everything in any order, against a second count of the laps (`race_logic.h`) |
+| `test_rough_air.cpp` | the channel search and who flies on an air of anything, with starts and stops in the middle |
 | `test_rough_clock.cpp` | the time of day over weeks, with sources that come, go and lie (`wall_time.cpp`, `ntp_logic.cpp`) |
 | `test_rssi_record.py` | recording a timer's signal and replaying it (`tools/rssi_record.py`, `pass_replay.cpp`) |
 

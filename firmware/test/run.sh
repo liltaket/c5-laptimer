@@ -21,7 +21,7 @@ detect=(detect.cpp auto_finder.cpp pass_shape.cpp)
 tests=(test_meter test_scan_core test_scan_lend test_detect test_detect_modes test_detect_json test_channel_finder test_who_flies test_laprf_usb test_laprf_outbox test_laprf_tcp test_boot_policy test_direct_dhcp test_mdns
        test_lora test_seal test_pairing test_keeper test_pair_store test_pair_page test_lora_task test_gate_link test_gps test_power test_signals test_led_wire test_daylight test_hw test_eth_power test_rest test_power_plan
        test_ota test_race test_race_tasks test_wall_time test_ntp test_lap_store test_lap_saver test_mode_saver test_no_ethernet
-       test_rough_signal test_rough_client test_rough_race test_rough_clock)
+       test_rough_signal test_rough_client test_rough_race test_rough_clock test_rough_air)
 build test_meter meter.cpp
 build test_scan_core meter.cpp scan_core.cpp
 build test_detect "${detect[@]}" laprf_usb.cpp meter.cpp scan_core.cpp
@@ -57,6 +57,7 @@ build test_ntp ntp_logic.cpp
 build test_rough_signal "${detect[@]}" laprf_usb.cpp meter.cpp scan_core.cpp
 build test_rough_client laprf_usb.cpp laprf_outbox.cpp
 build test_rough_race
+build test_rough_air who_flies.cpp channel_finder.cpp form.cpp
 build test_rough_clock wall_time.cpp ntp_logic.cpp form.cpp
 # The update code against the ROM's inflater, here a copy of it (test/third_party/miniz).
 "$CXX" "${flags[@]}" -I test/third_party/miniz src/ota_manifest.cpp src/ota_proto.cpp src/ota_unpack.cpp \
