@@ -231,7 +231,7 @@ export function randomPresses({open, serve, until, sleep, lost, MOCK, PUB, chrom
     let step = 0; const began = Date.now();
     try {
       if (gate && seed % 2) await tell("pair?scene=many");
-      await tab(); await until("its first answer", () => tabs[0].js("!!st")); await tabs[0].tap();
+      await tab(); await until("its first answer", () => tabs[0].js("!!st")); await tabs[0].tap(); if (seed % 2) await tab();   // where timers are switched, two pages from the start: they write the same list
       for (const s of steps) {   // a step can take the page away under the question: it is then waited for
         await act(s, step).catch(async e => { if (!AWAY.test(e.message)) throw e; trace.push(s); for (const t of tabs) await ready(t); }); step++; if (step % 50 === 0) { await calm(step); await weigh(step); } }
       if (step % 50) { await calm(step); await weigh(step); }
