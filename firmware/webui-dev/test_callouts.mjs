@@ -452,16 +452,18 @@ const TESTS = {
     await t.js(`{ const now = JSON.parse(localStorage.getItem("c5gate")); now.heats = null; now.heatsSet = false; const text = JSON.stringify(now); localStorage.setItem("c5gate", text); dispatchEvent(new StorageEvent("storage", {key: "c5gate", newValue: text})); }`);
     same("faults", t.errors, []); same("heats", await t.js("Array.isArray(prefs.heats)"), true);
   },
-  async "a pass said while another tab was loading, or while the word of it is on its way, is not said there"() {
-    let hold = 0; const i = serve("--gate"), a = await open("loading", {mock: i}); lost[i] = (req, res, ask) => ask(r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }, req.url.includes("/?") ? hold : 0);
-    await a.tap(); await a.clear(); hold = 1500;
-    const opening = open("loading", {mock: i, ready: false}); await sleep(600); await a.js(`{ window.AT = Date.now(); callout({...${lap}, key: "one"}); }`); await until("said", async () => said(await a.heard()).length);
-    const b = await opening; await until("the page", () => b.js("!!st?.slots")); await b.js(LISTEN); await b.tap(); await b.js(`callout({...${lap}, key: "one"})`); await b.js(`callout({...${lap}, key: "two"})`);
-    same("while it loaded", [said(await a.heard()).length, said(await b.js("HEARD")).length], [1, 1]);
-    // Between two tabs of a busy computer a message takes a while.
-    for (const t of [a, b]) { await t.js("{ const post = chan.postMessage; chan.postMessage = m => setTimeout(() => post.call(chan, m), 40); }"); }
+  async "a pass said while another tab was loading is not said there, also when the first one does not answer"() {
+    let hold = 0; const path = "?mode=practice", i = serve("--gate"), a = await open("loading", {mock: i, path}), KEEP = "{ window.TOOK = []; const turn = myTurn; myTurn = async key => { const mine = await turn(key); if (mine) TOOK.push(key); return mine; }; } 0", fly = () => fetch(`http://127.0.0.1:${MOCK + i}/mock/flood?seat=0,1,3`, {method: "POST"});
+    lost[i] = (req, res, ask) => ask(r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }, req.url.includes("/?") ? hold : 0);
+    await a.tap(); await a.js(KEEP); hold = 1500; const opening = open("loading", {mock: i, path, ready: false, first: `addEventListener("DOMContentLoaded", () => window.X(${JSON.stringify(KEEP)}));`});
+    await sleep(700); await fly(); const early = await until("said by the first", async () => { const took = await a.js("TOOK"); return took.length && took; }); await a.js("chan.onmessage = null");
+    const b = await opening; await until("the page", () => b.js("!!st?.slots")); await b.tap(); await until("the same passes there", () => b.js(`${JSON.stringify(early)}.every(k => passes.some(p => k === p.boot + ":" + p.seat + ":" + p.ms))`)); await sleep(600);
+    await fly(); await until("said by the second", () => b.js("TOOK.length")); same("said again", (await b.js("TOOK")).filter(k => early.includes(k)), []);
+  },
+  async "a pass said just as another tab is tapped is said once"() {   // between two tabs of a busy computer a message takes a while
+    const [a, b] = [await open("both"), await open("both")]; for (const t of [a, b]) await t.js("{ const post = chan.postMessage; chan.postMessage = m => setTimeout(() => post.call(chan, m), 40); }");
     const took = []; for (let k = 0; k < 6; k++) { const [x, y] = k % 2 ? [a, b] : [b, a]; await sleep(300); took.push((await Promise.all([y.js(`myTurn("t${k}")`), x.js(`dispatchEvent(new PointerEvent("pointerdown")); myTurn("t${k}")`)])).filter(Boolean).length); }
-    same("tapped as it was said", took, [1, 1, 1, 1, 1, 1]);
+    same("tabs that said it", took, [1, 1, 1, 1, 1, 1]);
   },
   async "a voice that needs the internet, without it: the backup says each callout once, in time"() {
     const t = await open("offline", {kind: "silent"}); await t.tap(); await t.clear();
