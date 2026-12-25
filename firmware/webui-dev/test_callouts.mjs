@@ -49,9 +49,11 @@ mkdirSync(process.env.TMPDIR = join(profile, "tmp"));   // what the browsers put
 // lost: what becomes of a device's answers: "refused" (nobody there), "silent" (no word), "deaf" (done, but no word of it) or a number: so many ms there and as many back, or a function (request, answer, ask) that sees to it all.
 // holds: a function that is told of a question for the page itself, which then waits for its promise.
 const mocks = [], servers = [], tags = [], lost = [], holds = [];
+const opened = new AsyncLocalStorage();   // the pages of the test that runs, and its mocks
+let mostMocks = 0; const mocksUp = () => mocks.filter(m => end(0, m));   // with the programs that they started
 function serve(...args) {
   const i = mocks.length; if (i === ROOM) throw Error("No ports left: raise ROOM"); tags.push("one");
-  mocks.push(spawn("python3", ["-I", join(DIR, "mock_server.py"), "--port", String(MOCK + i), ...args], {stdio: "ignore"}));
+  mocks.push(spawn("python3", ["-I", join(DIR, "mock_server.py"), "--port", String(MOCK + i), ...args], {stdio: "ignore", detached: true})); opened.getStore()?.mocks.push(i); mostMocks = Math.max(mostMocks, mocksUp().length);
   servers.push(http.createServer((req, res) => {
     if (req.url.startsWith("/cloud/")) return clouds.get(i).answer(req, res);
     if (clouds.has(i) && /^\/($|\?)/.test(req.url)) return res.writeHead(200, {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache"}).end(clouds.page ??= shortPage(p => p.replace(`const CLOUD = "";`, `const CLOUD = "/cloud";`)));
@@ -60,6 +62,10 @@ function serve(...args) {
     ask(r => { if (how === "deaf") return r.resume(); setTimeout(() => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }, +how || 0); }, +how || 0);
   }).listen(PORT + i, "127.0.0.1"));
   return i;
+}
+async function stopMocks(which) {
+  for (const i of which) { servers[i].close(); servers[i].closeAllConnections(); end("SIGTERM", mocks[i]); }
+  for (let k = 0; which.some(i => end(0, mocks[i])); k++) { if (k === 50) which.forEach(i => end("SIGKILL", mocks[i])); if (k === 70) return; await sleep(100); }
 }
 execFileSync("python3", ["-I", join(DIR, "mock_host.py")], {stdio: "inherit"});   // once, before several mock servers want it
 serve();   // 0: for the tests that do not race
@@ -79,10 +85,10 @@ function firefox() {
 const proxy = (SAFARI || FIREFOX) && http.createServer((req, res) => { const {port, pathname, search} = new URL(req.url); req.pipe(http.request({port, host: "127.0.0.1", path: pathname + search, method: req.method, headers: req.headers}, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }).on("error", () => res.destroy())); }).listen(DEBUG, "127.0.0.1");
 const webkit = SAFARI && await createRequire(import.meta.url)("playwright").webkit.launch({env: SILENT, proxy: {server: `http://127.0.0.1:${DEBUG}`}});
 async function tidy() {   // every process of a browser writes to its profile, Chrome up to 170 MB, until it has ended
-  mocks.forEach(m => m.kill()); if (proxy) { proxy.close(); proxy.closeAllConnections(); } if (SAFARI) await webkit.close(); else { end("SIGTERM"); for (let i = 0; end(0); i++) { if (i === 50) end("SIGKILL"); await sleep(100); } }
+  mocks.forEach(m => end("SIGTERM", m)); if (proxy) { proxy.close(); proxy.closeAllConnections(); } if (SAFARI) await webkit.close(); else { end("SIGTERM"); for (let i = 0; end(0); i++) { if (i === 50) end("SIGKILL"); await sleep(100); } }
   rmSync(profile, {recursive: true, force: true}); if (existsSync(profile)) throw new Error(`Left behind: ${profile}`);
 }
-process.on("exit", () => { if (browser) end("SIGKILL"); mocks.forEach(m => m.kill()); });   // also after a crash
+process.on("exit", () => { if (browser) end("SIGKILL"); mocks.forEach(m => end("SIGKILL", m)); });   // also after a crash
 for (const [sig, n] of [["SIGINT", 2], ["SIGTERM", 15]]) process.on(sig, () => tidy().finally(() => process.exit(128 + n)));   // stopped halfway, as by timeout
 process.on("uncaughtException", e => { console.error(e); tidy().finally(() => process.exit(1)); });
 // Update packages as firmware/tools/ota_package.py makes them, but not signed: the mock does not look.
@@ -143,7 +149,6 @@ const LISTEN = `{
 }`;
 // Which callouts a tab takes, by key.
 const KEEP = "{ window.TOOK = []; const turn = myTurn; myTurn = async key => { const mine = await turn(key); if (mine) TOOK.push(key); return mine; }; } 0";
-const opened = new AsyncLocalStorage();   // the pages of the test that runs
 const TEST_MS = (+process.env.MINUTES || 5) * 60000;   // a test that has not ended by then has lost an answer: it is named, and the others go on
 // Chrome keeps a finger's events from a tab behind others, for over a minute if need be. A test with a finger has a window for each page.
 async function ownWindow() {
@@ -2647,14 +2652,17 @@ try {
   // seldom, so that a finger is heard late, and gives its page one timer a second. A window of its own is no help while other tests open tabs in it.
   const alone = left.filter(([name, test]) => /^the screen|^pairing: without|^pairing: the page's colours|^a dongle that keeps/.test(name) || /\.phone\(|stickAt|press\("add"\)|added\(\)/.test(test)), rest = left.filter(x => !alone.includes(x));
   for (const [list, n] of [[alone, 1], [rest, +process.env.LANES || 12]]) await Promise.all(Array.from({length: n}, async () => {
-    for (let next; (next = list.pop());) await opened.run(Object.assign([], {test: String(next[1]), alone: list === alone}), async () => {
+    for (let next; (next = list.pop());) await opened.run(Object.assign([], {test: String(next[1]), alone: list === alone, mocks: []}), async () => {
       const [name, test] = next;
       let late; const limit = new Promise((_, no) => { late = setTimeout(() => no(Error(`No end after ${TEST_MS / 60000} minutes. Asked last: ${opened.getStore().asked}${FIREFOX ? `. Not answered by Firefox: ${[...fox.waiting.values()].filter(x => x[3] === opened.getStore()).map(x => x[4]).join() || "nothing"}` : ""}`)), TEST_MS); });
       try { await Promise.race([test(), limit]); console.log(`ok    ${name}`); } catch (e) { failed++; console.log(`FAIL  ${name}\n      ${e.message}`); }
       clearTimeout(late);
       await Promise.race([sleep(10000), (async () => { await Promise.all(opened.getStore().map(t => t.close())); await (await opened.getStore().context)?.close(); if (opened.getStore().user) await fox.send("browser.removeUserContext", await opened.getStore().user); })()]);
+      await stopMocks(opened.getStore().mocks);
     });
   }));
+  const stay = mocksUp().length - 1; if (stay) { failed++; console.log(`FAIL  ${stay} mocks still run after their tests`); }   // all but the shared one
+  console.log(`${mocks.length} mocks, at most ${mostMocks} at the same time`);
 } finally {
   servers.forEach(s => { s.close(); s.closeAllConnections(); }); await tidy();
 }
