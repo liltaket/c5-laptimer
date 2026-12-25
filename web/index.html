@@ -984,6 +984,7 @@ b > i{font-style:normal;font-weight:450;color:var(--ink-3)}
 @media (hover:hover){.tile:hover,.mini:hover,.prow:hover{border-color:color-mix(in srgb,var(--ink-3) 50%,var(--line))}.prow:hover{background:var(--raise)}}
 .touch .tile:active{background:var(--raise)} .touch .prow:active{background:var(--raise)}
 /* little room: once a round is on the board, it comes before the heats */
+@media (max-width:720px) and (max-height:520px){.race .sb-acts > .main.go{position:static;width:100%;box-shadow:none}}   /* a low window: Start would cover the pilots. Stop stays in reach */
 @media (max-width:720px),(max-height:500px){.race.flown{display:flex;flex-direction:column} .race.flown > *{flex:none} .race.flown > #heats{order:1}}
 /* a course of several timers: the way round it in Settings, and what was flown on it */
 .beta{display:inline-block;margin-left:10px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);color:var(--ink-3);font-size:12px;font-weight:500;letter-spacing:0;vertical-align:middle}
@@ -5541,15 +5542,15 @@ function renderDetect() {
   const M = D ? detVal("mode") : "manual", tuned = M === "tuned", cal = detCalibrating(), calSeats = D && tuned ? on.filter(p => D.seats[p.seat].cal !== "idle") : [];   // M: as chosen here, also before the timer has it
   const nOwn = tuned ? on.filter(p => D.seats[p.seat].own).length : 0;
   const lastCal = D ? Math.max(0, ...on.map(p => D.seats[p.seat].cal_at || 0)) : 0;
-  const held = racing(), noCal = cal || held || D?.mode !== "tuned" ? "disabled" : "";   // new triggers in the middle of a round would change who is counted
+  const held = racing(), out = !online(), noCal = cal || held || out || D?.mode !== "tuned" ? "disabled" : "";   // new triggers in the middle of a round would change who is counted
   const missed = calSeats.some(p => D.seats[p.seat].cal === "failed");
   const steps = !cal && !missed ? "" : `<div class="calib"><b>Fly through the gate once</b><p>${cal ? "Each pilot, within three minutes, at race speed and height." : "Nobody was seen on some channels."}</p>
       <div class="calseats">${calSeats.map(p => { const c = D.seats[p.seat].cal; return `<span class="${c}" style="${hue(p.seat)}"><i></i>${esc(p.name)}<em>${CAL_WORD[c]}</em></span>`; }).join("")}</div>
       <div class="btns">${cal ? `<button class="btn" data-act="calcancel">Cancel</button>` : `<button class="btn" data-act="calfly" ${noCal}>Try those again</button>`}</div></div>`;
   const modes = !D ? "" : `<div class="card" role="group" aria-label="Pass detection">${Object.entries(MODES).map(([k, [name, note]]) =>
-    `<button class="srow pick" data-detmode="${k}" aria-pressed="${M === k}" ${held ? "disabled" : ""}><span><b>${name}</b><small>${note}</small></span><i></i></button>`).join("")}</div>${held ? `<p class="note">Change this when the race is over.</p>` : ""}`;
+    `<button class="srow pick" data-detmode="${k}" aria-pressed="${M === k}" ${held || out ? "disabled" : ""}><span><b>${name}</b><small>${note}</small></span><i></i></button>`).join("")}</div>${held ? `<p class="note">Change this when the race is over.</p>` : ""}`;
   const calRow = !tuned ? "" : `<div class="card">${steps || srow("Fly-through", held ? "Wait until the race is over." : lastCal ? `Last done ${ago(lastCal)}. Don't carry a drone close to the timer now: it can count as a pass.` : "Each pilot flies through the gate once, so the timer knows their signal at once.", `<button class="btn dark" data-act="calall" ${on.length && !noCal ? "" : "disabled"}>Start</button>`)}
-    ${srow("Follow the passes", "Keeps up when a pilot flies higher or a battery runs down.", sw(detVal("adapt"), 'data-det="adapt"', "Follow the passes"))}</div>`;
+    ${srow("Follow the passes", "Keeps up when a pilot flies higher or a battery runs down.", sw(detVal("adapt"), `data-det="adapt" ${out ? "disabled" : ""}`, "Follow the passes"))}</div>`;
   const fine = !D || M === "auto" ? "" : `<details class="deep" id="detfine" ${detFine ? "open" : ""}><summary>Fine tuning</summary><div class="card" style="margin-top:8px">
     ${tuned ? srow("Weakest pass", "How far under a pilot's usual pass one still counts. More catches wide and high passes, but also flying near the gate.", stepper('data-dstep="sens"', dB(detVal("sens")), "weakest pass"))
       : srow("Pass end", "How far the signal must fall before the next pass can start. More counts a wobbling signal as one pass.", stepper('data-dstep="drop"', dB(detVal("drop")), "pass end"))}</div></details>`;
