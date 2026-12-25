@@ -170,12 +170,14 @@ async function ownWindow() {
   const id = await new Promise(r => { ws.onmessage = ({data}) => { const m = JSON.parse(data); if (m.id) r(m.result.targetId); }; ws.send(JSON.stringify({id: 1, method: "Target.createTarget", params: {url: "about:blank", newWindow: true}})); }); ws.close();
   return until("its window", () => fetch(`http://127.0.0.1:${DEBUG}/json`).then(r => r.json()).then(all => all.find(x => x.id === id)));
 }
+const GONE = "the line to the browser is closed";   // what is sent on it then is dropped without a word: Node 22.24 closes one after 4096 messages
 // A tab in either browser: js, go, tap, size, insets, finger, close, and the errors of its page. first: a script before the page's own.
 async function chromeTab(first, finger) {
   const target = await (finger ? ownWindow() : until("Chrome", () => fetch(`http://127.0.0.1:${DEBUG}/json/new?about:blank`, {method: "PUT"}).then(r => r.json())));
   const ws = new WebSocket(target.webSocketDebuggerUrl); await new Promise(r => ws.onopen = r);
   let id = 0; const waiting = new Map(), errors = [];
-  const cdp = (method, params = {}) => new Promise(r => { waiting.set(++id, r); ws.send(JSON.stringify({id, method, params})); });
+  const cdp = (method, params = {}) => new Promise((r, no) => { if (ws.readyState > 1) return no(Error(GONE)); waiting.set(++id, m => m ? r(m) : no(Error(GONE))); ws.send(JSON.stringify({id, method, params})); });
+  ws.onclose = () => waiting.forEach(r => r());
   ws.onmessage = ({data}) => {
     const m = JSON.parse(data);
     if (m.id) waiting.get(m.id)(m);
@@ -195,12 +197,13 @@ async function chromeTab(first, finger) {
     weigh: async () => { await cdp("HeapProfiler.collectGarbage"); const {nodes, jsEventListeners} = (await cdp("Memory.getDOMCounters")).result; return {heap: (await cdp("Runtime.getHeapUsage")).result.usedSize, nodes, listeners: jsEventListeners}; },   // after a round of cleaning
     insets: insets => cdp("Emulation.setSafeAreaInsetsOverride", {insets}),
     finger: async (at, ms) => { await cdp("Input.dispatchTouchEvent", {type: "touchStart", touchPoints: [at]}); await sleep(ms); await cdp("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []}); },
-    close: () => { ws.close(); return fetch(`http://127.0.0.1:${DEBUG}/json/close/${target.id}`); }};
+    close: () => { waiting.clear(); ws.close(); return fetch(`http://127.0.0.1:${DEBUG}/json/close/${target.id}`); }};
 }
 // Firefox, through WebDriver BiDi: one connection for all windows.
-const fox = {id: 0, waiting: new Map(), errors: new Map(), send: (method, params = {}) => new Promise((r, no) => { fox.waiting.set(++fox.id, [r, no, params.context || params.target?.context, opened.getStore(), method]); fox.ws.send(JSON.stringify({id: fox.id, method, params})); })};
+const fox = {id: 0, waiting: new Map(), errors: new Map(), send: (method, params = {}) => new Promise((r, no) => { if (fox.ws.readyState > 1) return no(Error(GONE)); fox.waiting.set(++fox.id, [r, no, params.context || params.target?.context, opened.getStore(), method]); fox.ws.send(JSON.stringify({id: fox.id, method, params})); })};
 async function foxStart() {
   fox.ws = await until("Firefox", () => new Promise((r, no) => { const ws = new WebSocket(`ws://127.0.0.1:${DEBUG + 1}/session`); ws.onopen = () => r(ws); ws.onerror = () => no(Error("does not listen")); }), 40000);
+  fox.ws.onclose = () => { for (const [, no] of fox.waiting.values()) no(Error(GONE)); fox.waiting.clear(); };
   fox.ws.onmessage = ({data}) => {
     const m = JSON.parse(data), [r, no, context] = fox.waiting.get(m.id) || [];
     if (m.error === "no such frame" && !fox.errors.has(context)) return;   // asked of a page that its test has closed: Chrome says nothing then. Of an open one it is a fault.
