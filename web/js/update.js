@@ -551,6 +551,7 @@ function tickChain() {
     saveChain(null); upMsg = both ? {text: `Both the dongle and the timer now run ${c.version}.`, cls: "ok"} : {text: c.tmFirst ? "The update was interrupted. Look for the older timer again." : `Dongle updated to ${c.stationVersion}. Look for the older timer again to update it.`, cls: ""};
     return renderUpdate();
   }
+  if (!c.of && ota?.timer_id) return saveChain({...c, of: ota.timer_id});
   if (leftTimer(c.of)) return chainStop(OTHER);
   if (pub?.id !== c.timerId && Date.now() - pubAt > CHAIN_AGAIN_MS) lookPublished();
   if (t && t.id === c.timerId && !t.on_trial && !ota.active) {
@@ -589,7 +590,7 @@ function chainStop(why, cls = "", held = false) {
 }
 // A step failed in a way that can pass: the chain waits and tries it again.
 const chainAgain = why => saveChain({...fwChain, step: "wait", began: false, why, againAt: performance.now() + CHAIN_AGAIN_MS});
-const newChain = (step, tmFirst) => ({tmFirst, step, aside: !!ties?.aside, version: vShort(pub.version), timerId: pub.id, of: ota?.timer_id, stationVersion: vShort(pub.station.version),   // timerId: the firmware the timer is to run; of: which timer
+const newChain = (step, tmFirst) => ({tmFirst, step, aside: !!ties?.aside, version: vShort(pub.version), timerId: pub.id, of: ota?.timer_id || undefined, stationVersion: vShort(pub.station.version),   // timerId: the firmware the timer is to run; of: which timer, the first one in use if there was none
   stS: tmFirst ? stAfterS() : stEstS(), tmS: tmEstS(), pub, resumedAt: Date.now(), waitAt: performance.now(), againAt: 0});
 function fwBoth() {
   if (stationFirst()) return stGet(true);
@@ -600,7 +601,7 @@ function fwBoth() {
 function chainStation() { saveChain({...fwChain, step: "station"}); stGet(true); }
 function chainGo() {
   upMsg = null;
-  saveChain({...fwRest, step: "wait", waitAt: performance.now(), againAt: 0, resumedAt: Date.now()});
+  saveChain({...fwRest, of: ota?.timer_id || undefined, step: "wait", waitAt: performance.now(), againAt: 0, resumedAt: Date.now()});
   tickChain(); renderUpdate(); otaPoll();
 }
 // GET /api/ota. Until the modem has answered after a start, modem_ok is false and its text is empty: not known, not too old.
@@ -689,8 +690,8 @@ const postFile = (path, field, file, tell) => new Promise(done => {
   x.onloadend = () => { let j = null; try { j = JSON.parse(x.responseText); } catch (e) { /* no answer */ } if (j?.sim) j.error = SIM_ON; done(j); };
   x.send(fd);
 });
-// of: the timer that the button was pressed for. Another page can choose another one before the update begins.
-const OTHER = "Another timer is in use now.", leftTimer = of => of !== undefined && !!ota && ota.timer_id !== of;
+// of: the timer that the button was pressed for, if one was in use. Another page can choose another one before the update begins.
+const OTHER = "Another timer is in use now.", leftTimer = of => !!of && !!ota && ota.timer_id !== of;
 async function upStart(of = ota.timer_id) {
   upBusy = {what: "start"}; upMsg = null; renderUpdate();
   try { await api("/api/ota", `action=start${of ? `&timer=${of}` : ""}`); } catch (e) {
@@ -731,7 +732,7 @@ async function upGet(of = ota?.timer_id) {
     else chainAgain(e.message);
     renderUpdate(); return;
   }
-  upStart(of);
+  upStart(of || ota.timer_id);
 }
 async function upFile(file) {
   if (!file) return;

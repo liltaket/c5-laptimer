@@ -631,15 +631,25 @@ const TESTS = {
   },
   // Another page chooses another timer while the package is on its way: from GitHub, or while the dongle's image goes first.
   async "firmware: an update is only for the timer it was pressed for"() {
-    const [A, B] = ["1A2B3C4D", "5D5D5D5D"], use = u => u.t.js(`fetch("/api/pair", {method: "POST", body: "do=use&id=${B}"}).then(r => r.status)`), none = async u => { same("no update has begun", [(await u.ota()).active, await u.t.js("window.STARTS")], [false, []]); same("no fault", u.t.errors, []); };
+    const [A, B] = ["1A2B3C4D", "5D5D5D5D"], use = u => u.t.js(`fetch("/api/pair", {method: "POST", body: "do=use&id=${B}"}).then(r => r.status)`), none = async u => { same("no update has begun", [(await u.ota()).active, await u.t.js("window.BEGUN")], [false, []]); same("no fault", u.t.errors, []); };
     const two = async name => { const u = await updater(name); await u.mock("pair?scene=two&hear_s=0"); await until("the first timer", () => u.t.js(`ota?.timer_id === "${A}" && !!ota.timer`)); await u.t.js(`{ const get = getPackage, post = api; window.HOLD = new Promise(go => window.GIVE = go); getPackage = async x => { window.ASKED = 1; await HOLD; return get(x); };
-      window.STARTS = []; api = (p, body, ...a) => { if (/action=start/.test(body)) STARTS.push(body); return post(p, body, ...a); }; 0; }`); return u; };
+      window.BEGUN = []; api = (p, body, ...a) => { if (/action=start/.test(body)) window.BEGUN.push(body); return post(p, body, ...a); }; 0; }`); return u; };
     await Promise.all([
       (async () => { const u = await two("other-1"); await until("the button", () => u.t.js(`!!document.querySelector("[data-act=upget]:enabled")`)); await u.t.js(`document.querySelector("[data-act=upget]").click()`); await until("on its way", () => u.t.js("window.ASKED === 1"));
         await use(u); await until("the other one", () => u.t.js(`ota?.timer_id === "${B}"`)); await u.t.js("GIVE(); 0"); await until("it says why", async () => /Another timer is in use now/.test(await u.t.js(`upMsg?.text || ""`)), 15000); await none(u); })(),
       (async () => { const u = await two("other-2"); await u.press(); await until("on its way", () => u.t.js("window.ASKED === 1"), 30000); await use(u); await until("the other one", () => u.t.js(`ota?.timer_id === "${B}"`)); await u.t.js("GIVE(); 0");
         await until("it says why", async () => /Another timer is in use now/.test(await u.t.js(`upMsg?.text || ""`)), 15000); await sleep(1500); await none(u); same("the chain has ended", await u.t.js("fwChain"), null); })(),
     ]);
+  },
+  // Pressed with none in use yet, and one is by the time the package is there. And one that stopped for another timer goes on with the one in use when its button is pressed.
+  async "firmware: an update pressed before a timer is in use goes on with the first one that is, and a new press with the one in use then"() {
+    const A = "1A2B3C4D", listen = u => u.t.js(`{ const get = getPackage, post = api; window.HOLD = new Promise(go => window.GIVE = go); getPackage = async x => { window.ASKED = 1; await HOLD; return get(x); };
+      window.BEGUN = []; api = (p, body, ...a) => { if (/action=start/.test(body)) window.BEGUN.push(body); return post(p, body, ...a); }; 0; }`), begun = async u => { await until("it begins, for that timer", () => u.t.js("window.BEGUN.length > 0"), 20000); same("named", await u.t.js("window.BEGUN"), [`action=start&timer=${A}`]); same("no fault", u.t.errors, []); };
+    const none = async (name, act) => { const u = await updater(name); await u.mock("pair?scene=new"); await until("none in use", () => u.t.js("ota?.timer_id === null && !!ota.timer")); await listen(u); await until("the button", () => u.t.js(`!!document.querySelector("[data-act=${act}]:enabled")`)); await u.t.js(`document.querySelector("[data-act=${act}]").click()`);
+      await until("on its way", () => u.t.js("window.ASKED === 1"), 30000); await u.mock("pair?scene=two&hear_s=0"); await until("one in use", () => u.t.js(`ota?.timer_id === "${A}" && !!ota.timer`)); await u.t.js("GIVE(); 0"); await begun(u); };
+    await Promise.all([none("none-1", "upget"), none("none-2", "fwboth"),
+      (async () => { const u = await updater("again"); await u.mock("pair?scene=two&hear_s=0"); await until("the first timer", () => u.t.js(`ota?.timer_id === "${A}" && !!ota.timer && !!pub`)); await listen(u); await u.t.js("GIVE(); fwChain = {...newChain('wait', false), of: '5D5D5D5D'}; tickChain(); 0");
+        await until("the button", () => u.t.js(`/Another timer is in use now/.test(upMsg?.text) && !!document.querySelector("[data-act=fwgo]:enabled")`)); same("not by itself", await u.t.js("window.BEGUN"), []); await u.t.js(`document.querySelector("[data-act=fwgo]").click()`); await begun(u); })()]);
   },
   async "a tab left open over a firmware update takes the new page"() {
     const mock = serve(), t = await open("update", {mock}); await t.js("window.before = 1; typeof openedTag === 'undefined' || openedTag"); await sleep(600);
