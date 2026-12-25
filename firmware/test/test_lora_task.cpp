@@ -3,9 +3,11 @@
 // with the reason, a chip that stops receiving, and an update with no radio.
 #include "lora.cpp"
 
+#include <setjmp.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -61,7 +63,16 @@ struct Chip {
         }
     }
 } chip;
+// The task watchdog: when the LoRa task was last alive, and a transfer that
+// never ends, as the driver waits for ever.
+static int watched = 0;
+static int64_t aliveUs = 0;
+int esp_task_wdt_add(TaskHandle_t) { ++watched, aliveUs = nowUs; return ESP_OK; }
+int esp_task_wdt_reset() { CHECK(watched); aliveUs = nowUs; return ESP_OK; }   // ESP-IDF logs an error without the first
+static bool hangs = false;
+static jmp_buf hung;
 int spi_device_transmit(spi_device_handle_t, spi_transaction_t* t) {
+    if (hangs) longjmp(hung, 1);
     chip.transfer((const uint8_t*)t->tx_buffer, (uint8_t*)t->rx_buffer, t->length / 8);
     return ESP_OK;
 }
@@ -503,6 +514,43 @@ static void deafInReceive() {
     }
 }
 
+// A task that hangs is not alive for the watchdog, which restarts the timer
+// after 5 s; one that waits for the chip or has none is.
+static void watchdog() {
+    run(1000);
+    CHECK(!watched);   // not before the scan runs: the start holds the task up
+    lora::watch();
+    CHECK(watched == 1);
+    auto alive = [](uint32_t forMs) {
+        int64_t longest = 0;
+        for (int64_t end = nowUs + (int64_t)forMs * 1000; nowUs < end; run(100)) longest = std::max(longest, nowUs - aliveUs);
+        return longest < 1000000;
+    };
+    CHECK(alive(20000));
+    chip.dead = true;
+    CHECK(alive(130000));
+    chip.dead = false;
+    run(61000);
+    CHECK(alive(5000) && chip.mode == Chip::kRx);
+    // Another task keeps the radio.
+    int64_t before = aliveUs;
+    taken = true;
+    run(6000);
+    CHECK(aliveUs == before);
+    taken = false;
+    run(100);
+    CHECK(alive(3000));
+    // In a child: the task does not come back from this.
+    const pid_t child = fork();
+    if (!child) {
+        hangs = true;
+        if (!setjmp(hung)) run(6000), _exit(1);   // no transfer at all
+        _exit(aliveUs < nowUs ? 0 : 1);   // the round that hung did not count
+    }
+    int status;
+    CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status));
+}
+
 // Paired by a base station through the radio, then answers that one only, on
 // the pair's channel, and the rest of the task as before.
 static void hello(seal::Base& end) {
@@ -738,7 +786,9 @@ static void updateMode() {
     }
     int status;
     CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status));
+    watched = 0;
     CHECK(lora::beginUpdate(manifest));
+    CHECK(watched == 1);   // nothing else ends update mode if the task hangs
     run(2000);
     CHECK(chip.khz() == 2482000 && lora::keeper->is() == pairing::Keeper::Is::Owned);   // the pair, on everybody's channel
     hello(*pairedBase);
@@ -774,6 +824,7 @@ int main() {
     startsInRace();
     deafChip();
     deafInReceive();
+    watchdog();
     paired();
     updateMode();
     printf("test_lora_task: %d checks, %d failed\n", checks, fails);

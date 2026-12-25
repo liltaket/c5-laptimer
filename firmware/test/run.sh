@@ -72,7 +72,7 @@ done
 "$CXX" "${flags[@]}" -I "$out/lend" -I test src/lend.cpp test/test_lend.cpp -o "$out/test_lend"
 # The LoRa task with ESP-IDF's headers replaced (test/esp_idf_stub.h).
 for h in driver/gpio.h driver/spi_master.h esp_heap_caps.h esp_http_server.h esp_log.h esp_rom_gpio.h esp_rom_sys.h \
-         esp_system.h esp_timer.h freertos/FreeRTOS.h freertos/semphr.h freertos/task.h; do
+         esp_system.h esp_task_wdt.h esp_timer.h freertos/FreeRTOS.h freertos/semphr.h freertos/task.h; do
     mkdir -p "$(dirname "$out/stub/$h")"
     echo '#include "esp_idf_stub.h"' > "$out/stub/$h"
 done
