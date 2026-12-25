@@ -42,12 +42,17 @@ class Station:
         self.port = port
         self.lock = threading.Lock()
         self.link = None
+        self.behind = False   # an answer never came whole: its rest may still come
 
     def _open(self):
         if self.link is None:
             self.link = serial.Serial(self.port, 115200, timeout=1.0)
             time.sleep(0.2)
             self.link.reset_input_buffer()
+        elif self.behind:
+            time.sleep(0.2)
+            self.link.reset_input_buffer()
+        self.behind = False
         return self.link
 
     def request(self, line):
@@ -56,13 +61,18 @@ class Station:
                 link = self._open()
                 link.write(line.encode() + b"\n")
                 deadline = time.time() + 2.0
+                part = b""
                 while time.time() < deadline:
-                    got = link.readline().decode(errors="replace").rstrip("\r\n")
+                    part += link.readline()   # what has come within a second, also half a line
+                    if not part.endswith(b"\n"):
+                        continue
+                    got, part = part.decode(errors="replace").rstrip("\r\n"), b""
                     if got.startswith("@"):
                         status, _, body = got[1:].partition(" ")
                         return int(status), body
                     if got.startswith("#"):
                         print("station:", got[1:].strip(), file=sys.stderr)
+                self.behind = True
                 return 504, '{"ok":false,"error":"the base station did not answer"}'
             except (OSError, serial.SerialException) as e:
                 if self.link is not None:
