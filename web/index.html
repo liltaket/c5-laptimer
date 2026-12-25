@@ -257,7 +257,7 @@ header{position:fixed;left:0;top:0;bottom:0;z-index:20;width:var(--nav-w);displa
 .pr .v{color:var(--ink-2)} .pr .v svg{display:block} .pr .ok{color:var(--go)} .pr .warn{color:var(--warn)} .pr .bad{color:var(--stop)} .pr .off{color:var(--ink-3)}
 .lv{display:flex;gap:4px;align-items:flex-end;height:22px}
 .lv span{width:8px;height:100%;border-radius:2px;background:var(--line-2);display:flex;align-items:flex-end;overflow:hidden}
-.lv i{width:100%;border-radius:2px;background:var(--c);transition:height .25s linear}
+.lv i{width:100%;height:100%;border-radius:2px;background:var(--c);transition:transform .25s linear}   /* moved, not made taller: that costs no layout */
 /* what needs attention: the same card above the status button and at the top of its panel */
 .wc{display:grid;grid-template-columns:18px minmax(0,1fr);gap:10px;padding:11px 13px;border:1px solid color-mix(in srgb,var(--k) 55%,var(--line));border-radius:12px;background:color-mix(in srgb,var(--k) 7%,var(--bg));font-size:13px;line-height:1.4;color:var(--ink-2);--k:var(--warn)}
 .wc.bad{--k:var(--stop)}
@@ -1145,7 +1145,7 @@ button.tm{width:100%;border-radius:0;text-align:left} .tm .r > svg:last-child:no
 .gg{display:block;flex:none;width:var(--z,30px);height:auto;color:var(--tone)} .gg circle,.gg path{fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round} .gg .bk{stroke:color-mix(in srgb,var(--ink) 15%,transparent)} .unk .gg .bk{stroke:var(--off);stroke-linecap:butt} .gg .sol{fill:currentColor;stroke:none} .gg text{fill:currentColor;font-weight:700;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
 /* each moves for a fifth of the time: one that never rests keeps a phone drawing 60 times a second for as long as the page is open */
 .gg .mv1{animation:pmwave 12s ease-in-out infinite} .gg .mv2{animation:pmbreathe 25s ease-in-out infinite} @keyframes pmwave{0%,20%,100%{opacity:1}10%{opacity:.25}} @keyframes pmbreathe{0%,20%,100%{opacity:1}10%{opacity:.5}}
-.gg .flow{stroke:var(--bg);stroke-linecap:butt;animation:pmflow 11s linear infinite} @keyframes pmflow{0%{stroke-dashoffset:0;opacity:0}3%,16%{opacity:.75}20%,100%{stroke-dashoffset:var(--to);opacity:0}}
+.gg .flow{stroke:var(--bg);stroke-linecap:butt;transform-origin:20px 20px;animation:pmflow 11s linear infinite} @keyframes pmflow{0%{transform:rotate(136.8deg);opacity:0}3%,16%{opacity:.75}20%,100%{transform:rotate(var(--to));opacity:0}}
 [data-si=batt] > span{height:auto} [data-si=batt] small{margin-top:-4px} @media (min-width:1100px){.dock .stat{align-items:flex-end;padding-bottom:6px}}
 .pmrow{--z:44px;display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:12px;padding:9px 14px 8px;color:inherit;text-decoration:none} .pmrow b{font-size:15px;font-weight:600;line-height:1.2} .pmrow.low b{color:var(--stop)} .pmrow.held b{color:var(--warn)} .pmrow .v{font-size:13px;color:var(--ink-2)} .spop section:has(> .pmrow){padding:0} @media (hover:hover){.pmrow:hover{background:var(--line-2)}}
 .pmcard{display:grid;grid-template-columns:minmax(250px,41%) 1fr} .pmcard .hero{display:grid;align-content:center;padding:14px 18px 12px} .pmbig{--z:98px;display:flex;align-items:center;gap:16px} .pmbig b{white-space:nowrap;font-size:21px;font-weight:600;letter-spacing:-.025em;line-height:1.15} .pmbig.low b{color:var(--stop)} .pmbig.held b{color:var(--warn)} .pmbig.unk b,.pmbig.off b{color:var(--ink-2)}
@@ -3807,7 +3807,7 @@ function rxRow() {
   if (!st.slots) return "";   // the timer has not told its channels yet
   const on = pilots(), down = receiverDown(), works = direct() ? st.scanning : st.timer?.receiver_stopped === false, n = `${on.length} ${on.length > 1 ? "channels" : "channel"}`;
   const bars = on.map(p => { const lo = floorOf(p.seat), v = st.timer?.levels?.[p.seat], hi = Math.max(peakOf(p.seat) ?? 0, (lo ?? 0) + 12 * DB);
-    return `<span style="${hue(p.seat)}"><i style="height:${lo == null || v == null ? 8 : Math.round(8 + 92 * Math.min(1, Math.max(0, (v - lo) / (hi - lo))))}%"></i></span>`; }).join("");
+    return `<span style="${hue(p.seat)}"><i style="transform:translateY(${lo == null || v == null ? 92 : Math.round(92 - 92 * Math.min(1, Math.max(0, (v - lo) / (hi - lo))))}%)"></i></span>`; }).join("");
   const say = safeMode() ? "Safe mode" : down ? "Stopped" : !on.length ? "No channel" : resting() ? "Resting" : "";
   return sysRow("rx", down ? "bad" : works && !say ? "ok" : "", icon(SYS.rx), "5.8 GHz", say || `<span class="lv">${bars}</span>`, down ? "bad" : say && "off",
     `5.8 GHz receiver: ${say || (works ? `scanning ${n}` : `${n} on`)}`, !online());   // an older timer does not say that it scans
@@ -5021,7 +5021,7 @@ const RING_R = 18, RING_C = 2 * Math.PI * RING_R, RING_LEN = RING_C * .74;
 function modeRing(p) {
   const m = powerMode(p) || "unk", n = battShown(p) ? Math.max(0, Math.min(100, p.bat_pct)) : null, k = modeFull(p) ? "full" : modeLow(p) ? "low" : m, on = m === "unk" || m === "off" ? 0 : RING_LEN * (n ?? 0) / 100, part = RING_LEN / 13;
   const arc = (cls, dash, more = "") => `<circle class="${cls}" cx="20" cy="20" r="${RING_R}" stroke-width="3.500" stroke-dasharray="${dash}" transform="rotate(136.800 20 20)" ${more}/>`, r1 = x => +x.toFixed(2);
-  return `<svg class="gg" viewBox="0 0 40 44" role="img" aria-label="${n == null ? "" : `${n} %, `}${battWords(p).word}" data-mark="${k}">${arc("bk", m === "unk" ? `${Array(13).fill(`${r1(part * .5)} ${r1(part * .5)}`).join(" ")} 0 ${r1(RING_C)}` : `${r1(RING_LEN)} ${r1(RING_C)}`)}${on ? arc("", `${r1(on)} ${r1(RING_C)}`) : ""}${modeFills(p) && n > 12 ? arc("flow", `${r1(RING_C * .06)} ${r1(RING_C)}`, `style="--to:${r1(RING_C * .06 - on)}px"`) : ""}`
+  return `<svg class="gg" viewBox="0 0 40 44" role="img" aria-label="${n == null ? "" : `${n} %, `}${battWords(p).word}" data-mark="${k}">${arc("bk", m === "unk" ? `${Array(13).fill(`${r1(part * .5)} ${r1(part * .5)}`).join(" ")} 0 ${r1(RING_C)}` : `${r1(RING_LEN)} ${r1(RING_C)}`)}${on ? arc("", `${r1(on)} ${r1(RING_C)}`) : ""}${modeFills(p) && n > 12 ? arc("flow", `${r1(RING_C * .06)} ${r1(RING_C)}`, `style="--to:${r1(136.8 + (on - RING_C * .06) / RING_C * 360)}deg"`) : ""}`
     + `<text x="20" y="19.500" text-anchor="middle" dominant-baseline="central" font-size="${n > 99 ? 14.500 : 17.500}">${n ?? "–"}</text><g transform="translate(20 35.400) scale(.8)" stroke-width="3.400">${MODE_MARK[k]}</g></svg>`;
 }
 // The battery in words: the level, what it is doing, and that in one word for the status button.
