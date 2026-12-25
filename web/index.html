@@ -1298,7 +1298,7 @@ const COLORS = ["#DC3329", "#F27B16", "#EDBB0C", "#35AE55", "#14ABA6", "#2590F2"
 // The same colours for the timer's lamps, which need them purer to look alike.
 const LAMPS = ["#FF0000", "#FF5000", "#FFB000", "#00FF00", "#00FFA0", "#0050FF", "#6E00FF", "#FF0078"];
 const hue = seat => `--c:${COLORS[seat]};--on:${seat === 0 || seat === 6 ? "#fff" : "#111"}`;
-const label = mhz => { for (const [b, f] of Object.entries(BANDS)) { const i = f.indexOf(mhz); if (i >= 0) return `${b}${i + 1}`; } return `${mhz}`; };
+const label = mhz => { for (const [b, f] of Object.entries(BANDS)) { const i = f.indexOf(mhz); if (i >= 0) return `${b}${i + 1}`; } return mhz ? `${mhz}` : "?"; };
 const DEFAULTS = {minLap: 4000, maxLap: 60000,
                   race: {mins: 2}, session: {}, flew: {},   // the two of each timer, by its start (startOf)
                   profiles: [], seated: Array(8).fill(""), clipAt: Array(8).fill(""),   // see pilots, channels and heats
@@ -2383,7 +2383,7 @@ function upNow() { const S = session(), L = busyState(S.state) ? lineupOf(S.roun
 // Every place that says who is up.
 function heatsMoved() { if (view === "timing" && mode === "race") { renderPanel(); renderBoard(); } }
 // The race's setup and its heats, above the board: how many, on which channels, who flies in which, and who is next.
-const chip = (seat, mhz) => `<small class="chip t" style="${hue(seat)}">${label(mhz)}</small>`;
+const chip = (seat, mhz) => `<small class="chip t" style="${hue(seat)}">${mhz ? label(mhz) : `Ch ${seat + 1}`}</small>`;
 let moving = null;      // the pilot picked up in the heats: the next tap is their new place
 function renderHeats() {
   const box = $("heats"); if (!box) return;
@@ -2740,7 +2740,9 @@ function stopRace(act = "stop") {
 const practiceNow = () => ({log: flewLog(), stops: stops(), out: takenOut()});
 // The same of a start that has ended: as it is kept, or as it was at the last answer if another tab has put the next one in its place.
 const practiceLast = ({boot, practice: was}) => ({log: prefs.flew[boot] || was.log, stops: prefs.session[boot]?.stops || was.stops, out: prefs.session[boot]?.out || was.out});
-function sessionData(S = session(), b = boot(), ps = racePilots(), utc = utcOff, P = practiceNow()) {
+// Of Practice: whoever has a channel that is on, and the channels that somebody flew on before they were turned off.
+const flownPilots = () => { const on = new Set(seatsOn()), flew = new Set(passes.filter(p => p.boot === boot()).map(p => p.seat)); return slotsNow().flatMap((_, i) => on.has(i) || flew.has(i) ? [seatPilot(i)] : []); };
+function sessionData(S = session(), b = boot(), ps = S.rounds.length ? racePilots() : flownPilots(), utc = utcOff, P = practiceNow()) {
   const first = S.rounds[0]?.start ?? 0, L = lineups[sessKey(S, b)]?.r || {}, off = lineups[sessKey(S, b)]?.off || {};
   return {key: `${b}:${S.session}`, saved: Date.now(), utcOff: utc, rank: S.format.rank, rounds: S.rounds.filter(r => !r.pending).map(r => ({...r, off: undefined, ...(L[r.n] ? {who: L[r.n].s, heat: L[r.n].l} : {}), ...(off[r.n] ?? r.off ? {off: true} : {}), short: isShort(r, b)})),
     pilots: ps.map(p => ({seat: p.seat, name: p.name, mhz: p.mhz, id: p.id, key: p.key})),
@@ -2757,7 +2759,7 @@ function archiveSession(data) {
       if (!now) { if (r.end_ms != null) by.set(r.n, r); }   // the timer keeps the last 32 rounds
       else if (now.start === r.start) by.set(r.n, {...(r.who ? {who: r.who, heat: r.heat} : {}), ...now, end_ms: now.end_ms ?? r.end_ms, short: now.short && (r.end_ms == null || !!r.short)});
     }
-    data = {...data, utcOff: data.utcOff ?? had.utcOff, out: data.out ?? had.out, log: joinFlew(had.log || [], data.log), names: {...had.names, ...data.names}, stops: data.stops.length < had.stops?.length ? had.stops : data.stops, rounds: [...by.values()].sort((a, b) => a.n - b.n), passes: [...data.passes, ...had.passes.filter(x => !seen.has(at(x)))].sort((a, b) => a[1] - b[1])};
+    data = {...data, pilots: [...data.pilots, ...data.rounds.length ? [] : had.pilots.filter(p => !data.pilots.some(x => x.seat === p.seat))], utcOff: data.utcOff ?? had.utcOff, out: data.out ?? had.out, log: joinFlew(had.log || [], data.log), names: {...had.names, ...data.names}, stops: data.stops.length < had.stops?.length ? had.stops : data.stops, rounds: [...by.values()].sort((a, b) => a.n - b.n), passes: [...data.passes, ...had.passes.filter(x => !seen.has(at(x)))].sort((a, b) => a[1] - b[1])};
     if (alike({...data, saved: 0}, {...had, saved: 0})) return;
   }
   let n = 0;   // a practice takes no more than three of the places
@@ -2781,7 +2783,7 @@ function practiceOf(d) {
   if (practices.has(d)) return practices.get(d);
   const by = countLaps(d.passes.map(([seat, ms]) => ({seat, ms})), {cuts: d.stops || [], out: d.out || {}, min: d.minLap || 0, max: d.maxLap || Infinity}, x => d.log ? satBy(x, d.log) : "");   // log: not kept by an older page
   const rows = [...by].map(([key, at]) => {
-    const {seat} = at.at(-1) || {}, had = d.pilots.find(p => p.seat === seat), mhz = had?.mhz ?? slotsNow()[seat]?.mhz, mine = key === `s${seat}`;
+    const {seat} = at.at(-1) || {}, had = d.pilots.find(p => p.seat === seat), mhz = had?.mhz, mine = key === `s${seat}`;
     return {p: {seat, mhz, id: "", name: "", ...(mine ? d.log ? {name: label(mhz)} : had : {id: key, name: d.names?.[key] || nameOf(key) || label(mhz)}), key}, lapAt: at.flatMap(x => x.lap ? {ms: x.lap, at: x.ms} : [])};
   }).filter(r => r.p.seat != null).sort((a, b) => b.lapAt.length - a.lapAt.length || a.p.seat - b.p.seat), laps = rows.reduce((n, r) => n + r.lapAt.length, 0);
   practices.set(d, laps ? {rd: {n: 0, final: false}, rows, laps} : null); return practices.get(d);
@@ -2831,7 +2833,7 @@ function sessionCsv(d) {
   const lines = ["round,final,pilot,channel,lap,lap_s,pass_utc,pass_timer_ms,heat,passes_missing"];
   const views = d.rounds.length ? d.rounds.filter(rd => !rd.off).map(rd => roundView(rd, ctx)) : [];
   views.push(...[practiceOf(d.rounds.length ? d.loose : d)].filter(Boolean));
-  for (const {rd, rows} of views) for (const r of rows) r.lapAt.forEach((l, i) => lines.push([rd.n || "practice", rd.final ? 1 : 0, q(r.p.name), label(r.p.mhz), i + 1,
+  for (const {rd, rows} of views) for (const r of rows) r.lapAt.forEach((l, i) => lines.push([rd.n || "practice", rd.final ? 1 : 0, q(r.p.mhz || r.p.id ? r.p.name : `Channel ${r.p.seat + 1}`), r.p.mhz ? label(r.p.mhz) : "", i + 1,
     (l.ms / 1000).toFixed(3), d.utcOff != null ? new Date(l.at + d.utcOff).toISOString() : "", l.at, rd.heat || "", rd.short ? 1 : 0].join(",")));
   return "\ufeff" + lines.join("\n") + "\n";   // the mark tells Excel that names are in UTF-8
 }
@@ -3129,7 +3131,7 @@ function watchSession() {
   const n = S.rounds.at(-1)?.n ?? 0;
   const prevFk = lastSess?.fk;
   const fk = JSON.stringify(S.format) + JSON.stringify(st.timer.laprf ?? null) + (st.cmd?.error || "") + waitSay("race") + waitSay("seat");   // changed by another phone, LiveTime came or went, a command was lost or takes long
-  lastSess = {boot: boot(), n, state: S.state, race: S, pilots: S.rounds.length ? racePilots() : seatsOn().map(i => seatPilot(i)), utcOff, fk, practice: practiceNow()};
+  lastSess = {boot: boot(), n, state: S.state, race: S, pilots: S.rounds.length ? racePilots() : flownPilots(), utcOff, fk, practice: practiceNow()};
   if (newSess || (prevFk && prevFk !== fk)) {
     if (view === "timing" && mode === "race") renderTiming();
     else if (view === "settings") renderRaceLocks();
@@ -7810,7 +7812,7 @@ const PRESS = {   // the first of them that is there: (its value, the element, t
   calseat: v => calibrate(v, "fly"),
   test: v => hwTest(v),
   call(v, el) { if (v === "on") return flipCallouts(); prefs.callouts[v] = !prefs.callouts[v]; savePrefs(); el.setAttribute("aria-checked", prefs.callouts[v]); $("lapnote").textContent = sampleNote(); },
-  tstep: (v, el) => setTrigger(+v, (sigEdit[v] ?? st.slots[v].t) + DB * +el.dataset.d, 700),
+  tstep(v, el) { const t = sigEdit[v] ?? slotsNow()[v]?.t; if (t != null) setTrigger(+v, t + DB * +el.dataset.d, 700); },
   fix(v, el) { setTrigger(+v, +el.dataset.val, 0); renderDetect(); },
   rank(v) { rankBy = v; renderTiming(); },
   fmt: v => setEnd(v),

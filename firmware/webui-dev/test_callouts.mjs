@@ -1799,6 +1799,16 @@ const TESTS = {
       const rest = x => Object.fromEntries(Object.entries(x).filter(([k]) => !/^(flew|session)/.test(k)).sort()); same(`people and settings, ${at}`, rest(got), rest(now)); same(`earlier practice, ${at}`, own, {flew: now.flew, session: now.session}); same("no fault", t.errors, []);
     }
   },
+  async "earlier sessions: the channel somebody flew on is known also when it was turned off, and is never today's"() {
+    const w = await twoTimers("offseat"), t = w.t, [, B] = w.ids; await w.sit("Anna", 0); await w.fly(0, 90000, 100000); await w.fly(1, 91000, 103000); await until("two laps", async () => (await w.laps()).length === 2); const mhz = await t.js("st.slots[1].mhz");
+    await t.js(`command("cmd=slot&seat=1&on=0&mhz=${mhz}&t=90").then(() => 1)`); await until("off", () => t.js("!st.slots[1].on")); await sleep(600); await w.use(B); await until("kept", () => t.js("earlier().length === 1"));
+    const row = () => t.js(`{ pastOpen = true; mode = "practice"; view = "timing"; renderTiming(); pastSel = earlier()[0].key; drawPast(); [...document.querySelectorAll("#past ol li")].map(e => e.querySelector(".chip").textContent + " " + e.querySelector("b").textContent); }`), csv = () => t.js(`sessionCsv(earlier()[0]).trim().split("\\n").slice(1).map(l => l.split(",").slice(2, 4).join())`), name = await t.js(`label(${mhz})`);
+    same("its channel", (await row())[1], `${name} Unknown pilot`); same("in the CSV", (await csv())[1], `${name},${name}`);
+    // One kept by a page that left the channel out.
+    await t.js(`keepWrite(ARCHIVE, JSON.stringify(archived().map(d => ({...d, pilots: d.pilots.filter(p => p.seat === 0)})))); older.is = ""; 0`); same("not said as today's", (await row())[1], "Ch 2 Unknown pilot"); same("nor in the CSV", (await csv())[1], "Channel 2,");
+    // A step of a trigger level that is still on the page when the timer is not heard.
+    await t.js(`{ st = {...st, slots: null}; PRESS.tstep("1", {dataset: {d: "1"}}); }`); same("no fault", t.errors, []);
+  },
   async "kept: two pages with a full list of who flew come to the same, and stop writing"() {
     const i = serve("--gate"), at = `http://127.0.0.1:${MOCK + i}`, path = "?mode=practice&quiet"; await until("the mock", () => fetch(`${at}/mock/pair?scene=two&hear_s=0`, {method: "POST"}).catch(() => null)); const [a, b] = await Promise.all(["full-a", "full-b"].map(n => open(n, {mock: i, path}))), both = f => Promise.all([a, b].map(f));
     await both(t => until("read", () => t.js("!!kept && listRead() && !!ties?.timers"))); await a.js(`{ addPerson("Anna"); addPerson("Bo"); }`); await until("both know them", () => b.js(`!!pilotNamed("Bo")`));
