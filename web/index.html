@@ -1605,7 +1605,7 @@ const READ_MS = 4000;   // a read that takes longer counts as no answer, so a si
 const unheard = e => e.name === "TypeError" || e.message === "No answer";   // nothing came back: it can have been done even so
 const TO_TIMER = ["/api/cmd", "/api/laps", "/api/splits", "/api/ota", "/api/goggles", "/api/time"];   // for one timer: named, so that the dongle never gives it to another
 // The firmware says "base station" and "gate link" in what went wrong; the page has one word for each.
-const inOurWords = text => /base station|gate link/i.test(text) ? text.replace(/"(error|why|refused)":"[^"]*"/g, x => x.replace(/base station/g, "dongle").replace(/gate link/g, "link")) : text;
+const inOurWords = text => /base station|gate link/i.test(text) ? text.replace(/"(error|why|refused|text)": ?"[^"]*"/g, x => x.replace(/base station/g, "dongle").replace(/gate link/g, "link")) : text;
 async function api(path, body, signal) {
   const late = e => { throw /^(Timeout|Abort)Error$/.test(e.name) ? new Error("No answer") : e; };   // Safari calls its own time limit an abort
   if (typeof body === "string" && TO_TIMER.includes(path) && !/(^|&)timer=/.test(body) && timerId()) body += `${body && "&"}timer=${timerId()}`;
@@ -3801,7 +3801,7 @@ const TICK = `<span class="ok">${icon(`<path d="m5 12.5 4.5 4.5L19 7.5"/>`, 18)}
 function linkRow(L, q) {   // up to 3 % lost is as good as none, as in dirQuality()
   const cls = q.cls === "good" ? "ok" : q.cls === "bad" ? "bad" : q.cls === "check" ? "warn" : "", ms = L.rtt_ms != null ? `${L.rtt_ms} ms` : "", lost = L.loss ? `${L.loss} % lost` : "";
   return sysRow("link", cls, barsIcon(L.up ? Math.min(q.to, q.from) : 0), "Timer", !L.up ? q.word : L.loss > 3 ? lost : (cls === "warn" ? q.word : ms || q.word), cls === "ok" ? "" : cls || "off",
-    `Gate link: ${q.word}${L.up ? `, ${lost || "no loss"}${ms && `, ${ms}`}` : q.cls === "bad" && L.age != null ? `, last heard ${heardAgo()}` : ""}`);
+    `Link: ${q.word}${L.up ? `, ${lost || "no loss"}${ms && `, ${ms}`}` : q.cls === "bad" && L.age != null ? `, last heard ${heardAgo()}` : ""}`);
 }
 function rxRow() {
   if (!st.slots) return "";   // the timer has not told its channels yet

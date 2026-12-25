@@ -481,7 +481,7 @@ class Board:
         if "empty" in q:
             self.advance()
             self.passes.clear()
-            self.next_id = self.first_n = 1
+            self.first_n = self.next_id   # it goes on counting: only a restart begins anew
             for i, s in enumerate(self.slots):
                 s["on"] = int(i == 0)
         for mhz in q.get("land", []):
