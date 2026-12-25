@@ -194,7 +194,10 @@ bool Detector::apply(const Change& c, uint64_t nowUs) {
 void Detector::tick(uint64_t nowUs, bool maySave, bool liveTime) {
     if (liveTime && !liveTime_) liveTimeUs_ = nowUs;
     liveTime_ = liveTime;
-    round_ = liveTime || !maySave;
+    const bool round = liveTime || !maySave;
+    if (round && !round_)
+        for (auto& s : seats_) s.judge.round();
+    round_ = round;
     for (auto& s : seats_)
         if (s.cal == Cal::Fly && nowUs > s.calStartUs + kFlyCalUs) s.cal = Cal::Failed;
     // A failed save stays due and is tried again kSaveRetryUs later.
@@ -290,17 +293,18 @@ bool Detector::sample(unsigned seat, uint16_t wire, uint64_t tUs, float threshol
             s.waitTop = out->peak;
             s.waitFromUs = s.crossUs;
             s.waitForUs = tUs - s.crossUs;
+            s.waitFresh = s.fresh;
         }
     }
     AutoFinder::Hump hump;
     s.finder.sample(wire, tUs, strongestOther(s, tUs), &s.shape, &hump);
     AutoFinder::Pass seen;
     if (s.finder.next(&seen)) agree(s, seen);
-    if (timed(s, tUs, out)) s.judge.add({out->peakUs, out->peak}, (int)threshold);
+    if (timed(s, tUs, out)) s.judge.add({out->peakUs, out->peak, s.waitFresh, s.finder.stoodOut()}, (int)threshold);
     PassJudge::Pass told;
     if (!s.judge.next(tUs, s.crossing || s.waits, &told) || fromBefore(told.us)) return false;
     out->peakUs = told.us;
-    out->peak = told.top;
+    out->peak = told.doubt ? told.top | laprf::kDoubt : told.top;
     return true;
 }
 
@@ -341,18 +345,19 @@ bool Detector::last(unsigned seat, laprf::PassFinder::Pass* out) {
     Seat& s = seats_[seat];
     if (waiting(s, s.lastUs)) {
         handOver(s, out);
-        s.judge.add({out->peakUs, out->peak}, (int)s.threshold);
+        s.judge.add({out->peakUs, out->peak, s.waitFresh, s.finder.stoodOut()}, (int)s.threshold);
     }
     PassJudge::Pass told;
     if (!s.judge.last(&told)) return false;
     out->peakUs = told.us;
-    out->peak = told.top;
+    out->peak = told.doubt ? told.top | laprf::kDoubt : told.top;
     return true;
 }
 
 bool Detector::sampleManual(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFinder::Pass* out) {
     // Whole numbers are over a level when they are over its whole part.
     const int start = (int)s.threshold, end = (int)exitFor(s.threshold);
+    s.judge.hears(wire > end, tUs);
     if (s.crossing) {
         if (wire > s.top) {
             s.top = wire;
@@ -373,6 +378,7 @@ bool Detector::sampleManual(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFin
         if (s.armed) {
             s.crossing = true;
             s.crossUs = tUs;
+            s.fresh = s.judge.arrived();
             s.top = wire;
             s.topFirstUs = s.topLastUs = tUs;
         }

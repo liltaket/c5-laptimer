@@ -11,7 +11,8 @@
 //   way to the top, or at a fade: so it is handed over kAfterTopUs after the
 //   top, or once the signal is gone, with the time of the whole top
 //   (pass_shape.h). More of them until then are the same pass. One much weaker
-//   than the seat's usual ones waits for a stronger one (pass_judge.h).
+//   than the seat's usual ones waits for a stronger one, and a drone that
+//   stays by the gate gives one, not many (pass_judge.h).
 // - Auto: no setting at all (auto_finder.h). The first passes of a seat are
 //   handed over late, once a later one shows that they were passes.
 // - Tuned: as Auto, but the passes' usual top is known from the start, from a
@@ -226,6 +227,7 @@ private:
         Cal cal = Cal::Idle;
         bool own = false, sampled = false, hasFloor = false, hasCalAt = false;
         bool crossing = false, armed = true, waits = false;   // Manual
+        bool fresh = false, waitFresh = false;   // the drone came from away: for the crossing, and the pass that waits
     };
 
     Store* store_;

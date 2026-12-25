@@ -402,9 +402,9 @@ esp_err_t state(httpd_req_t* req) {
     }
     portEXIT_CRITICAL(&lock);
     for (unsigned i = 0; i < count; ++i)
-        out.add("%s{\"n\":%lu,\"boot\":%u,\"id\":%lu,\"seat\":%u,\"ms\":%lu,\"peak\":%u}",
+        out.add("%s{\"n\":%lu,\"boot\":%u,\"id\":%lu,\"seat\":%u,\"ms\":%lu,\"peak\":%u%s}",
                 i ? "," : "", (unsigned long)list[i].id, boot, (unsigned long)list[i].id, list[i].slot,
-                (unsigned long)list[i].atMs, list[i].peak);
+                (unsigned long)list[i].atMs, laprf::levelOf(list[i].peak), list[i].peak & laprf::kDoubt ? ",\"doubt\":1" : "");
     out.add("],\"next\":%lu}", (unsigned long)last);
     return out.finish();
 }

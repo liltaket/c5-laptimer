@@ -524,7 +524,7 @@ bool Core::sendPassing(uint8_t slot, uint64_t peakMonoUs, uint16_t peak) {
         !out.add64(2, protocolTimeUs(peakMonoUs)) ||
         !out.add32(0x20, decoderId_) ||
         !out.add32(0x21, sequence_) ||
-        !out.add16(0x22, peak) ||
+        !out.add16(0x22, levelOf(peak)) ||
         !out.add16(0x23, 0)) return false;
     return sendFrame(kTypePassing, out.bytes, out.size);
 }

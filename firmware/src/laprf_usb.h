@@ -76,6 +76,12 @@ size_t rfSetupFrame(uint8_t slot1Based, bool enabled, uint16_t mhz, float thresh
 // Saves the RF settings, like LiveTime's Save (settings record, tag 0x25).
 size_t saveFrame(uint8_t* out, size_t cap);
 
+// Set in a pass's peak: perhaps no lap. The readings are multiples of 4, so it
+// fits wherever the peak goes, over the radio link and into the saved laps too.
+// The pass counts as any other; LiveTime is given its peak without it.
+constexpr uint16_t kDoubt = 1;
+constexpr uint16_t levelOf(uint16_t peak) { return peak & (uint16_t)~kDoubt; }
+
 // Finds passes in the seats' signal (detect.h on the timer). The core hands
 // it every reading of an enabled seat and reports what it finds; without
 // one the core finds no passes itself (a base station, whose passes come
@@ -84,7 +90,7 @@ class PassFinder {
 public:
     struct Pass {
         uint64_t peakUs;   // monotonic
-        uint16_t peak;     // wire units
+        uint16_t peak;     // wire units, with kDoubt
     };
     virtual ~PassFinder() {}
     // One reading (wire units) at tUs; threshold: the seat's LapRF threshold.
