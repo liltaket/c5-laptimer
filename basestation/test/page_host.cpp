@@ -423,7 +423,7 @@ static std::string friendDoes(const std::string& what, Flyer& t) {
     aheadMs += d.w.now - was;
     return ok ? "ok" : "refused";
 }
-// ?run=ms, pair=<n>, use=<n>, pass=<seat>&timer=<n>[&ago=ms], boot=<number>&timer=<n>, there=0|1&timer=<n>, flies=0|1, restart=1, sim=0|1, friend=<what>[&timer=<n>]
+// ?run=ms, pair=<n>, use=<n>, pass=<seat>&timer=<n>[&ago=ms][&doubt=1], boot=<number>&timer=<n>, there=0|1&timer=<n>, flies=0|1, restart=1, sim=0|1, friend=<what>[&timer=<n>]
 static void restartNow() {   // as esp_restart() does
     saveKept();
     ownNumber::number = ownNumber::stored;
@@ -487,7 +487,7 @@ static void control() {
     if (web.hasArg("boot")) t.again(d.w.now, (uint16_t)num("boot"));
     if (web.hasArg("there")) t.there = num("there"), d.here();
     if (web.hasArg("flies")) for (auto& f : d.all) f->flies = num("flies");
-    if (web.hasArg("pass")) t.pass((unsigned)num("pass"), d.w.now - (uint32_t)num("ago"));
+    if (web.hasArg("pass")) t.pass((unsigned)num("pass"), d.w.now - (uint32_t)num("ago"), web.hasArg("doubt") ? 3000 | laprf::kDoubt : 3000);
     if (web.hasArg("sim")) simWanted = num("sim"), simFollows();
     if (web.hasArg("trial")) s.trial = num("trial");
     if (web.hasArg("lights")) t.noLights = num("lights");

@@ -99,7 +99,8 @@ void begin() {
         nvs_close(h);
     }
     if (!valid(name)) strcpy(name, kDefault);
-    xTaskCreate(task, "mdns", 3072, nullptr, c5lt::kWebPriority, nullptr);
+    if (xTaskCreate(task, "mdns", 3072, nullptr, c5lt::kWebPriority, nullptr) != pdPASS)
+        ESP_LOGE(kTag, "no memory for the name task: only found by its address");
 }
 
 void get(char* out) { copyName(out); }

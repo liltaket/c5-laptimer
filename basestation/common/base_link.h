@@ -124,7 +124,7 @@ constexpr uint32_t kGuestGapMs = 5000;   // from one word about a guest to the n
 constexpr uint32_t kBesideGapMs = 15000, kBesideUseMs = 1500;
 constexpr uint32_t kBesideSetsMs = 5000;
 constexpr unsigned kBesideTries = 15;
-constexpr uint32_t kTellMs = 3000;      // from a pass until the timer has told it, unless it is unsure of it
+constexpr uint32_t kTellMs = 7000;      // from a pass until the timer has told it: it may wait for a stronger one first
 constexpr uint32_t kReplyTurnMs = 60;   // from a poll's end to its reply's start, at most: UARTs, the timer's work
 constexpr uint32_t kCmdExpireMs = 5000;  // a start that comes later than this is worse than none
 constexpr uint32_t kCmdPatienceMs = 15000;   // a page's other commands, as on a crowded channel (not the end of a pair: keeper.h, kLeaveMs)
