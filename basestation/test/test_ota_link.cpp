@@ -71,11 +71,11 @@ static const Bytes& theRecord() {
     return b;
 }
 struct NoStore : pairing::Store {   // an update stores nothing of a pair
-    bool save(pairing::Slot, const uint8_t*, size_t) override { return false; }
-    bool saveName(pairing::Slot, const char*) override { return true; }
-    bool keep() override { return false; }
+    bool save(const uint8_t*, size_t) override { return false; }
+    bool saveName(const char*) override { return true; }
     bool move(const uint8_t*, size_t) override { return false; }
-    bool erase(pairing::Slot) override { return true; }
+    bool saveOnlyOwn(bool) override { return false; }
+    bool erase() override { return true; }
 };
 struct OnePair : base::Pairs::Keep {   // if the test is of a paired set
     size_t load(unsigned place, uint8_t (&out)[base::Pairs::kStored]) override {
@@ -88,6 +88,8 @@ struct OnePair : base::Pairs::Keep {   // if the test is of a paired set
     bool saveUse(uint8_t) override { return true; }
     void loadOwner(char (&name)[pairing::kOwnerBytes + 1]) override { name[0] = 0; }
     bool saveOwner(const char*) override { return false; }
+    bool loadOnlyOwn() override { return false; }
+    bool saveOnlyOwn(bool) override { return false; }
 };
 static void random(uint8_t* out, size_t n) {
     while (n--) *out++ = (uint8_t)(rnd() >> 11);
@@ -226,6 +228,8 @@ struct Timer : TimerEnd::Rest {
     bool racing() override { return flash.racing; }
     uint8_t round() override { return flash.racing ? gate::kRaceRunning : gate::kRaceStopped; }
     bool raceFrom(uint32_t*) override { return false; }
+    void stopRound() override {}   // no guest here
+    bool guest(bool) override { return true; }
     bool dark() override { return false; }
 };
 

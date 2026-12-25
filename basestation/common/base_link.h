@@ -209,14 +209,27 @@ public:
         bool round = false;   // one is staged or runs there
         char by[gate::kLentName + 1] = "";
         uint32_t atMs = 0;
+        bool other = false;   // to a guest: another guest has it, not its owner
+        bool stays = false;   // until its owner takes it back. Older firmware goes back by itself
+        bool offKnown = false;   // which of the owner's channels are off meanwhile
+        uint8_t offs = 0;
+        uint16_t off[gate::kSeats] = {};   // MHz
     };
     const Guest& guest() const { return guest_; }
-    static constexpr char kGuestThere[] = "a friend uses the timer: it is back once their round is over", kOwners[] = "only its owner may";
-    // From now on every poll ends the guest's round and takes the timer back,
-    // without a pause: it listens here for a moment now and then (keeper.h:
+    static constexpr char kGuestThere[] = "a friend uses the timer: take it back first", kOwners[] = "only its owner may";
+    // From now on every poll takes the timer back from its guest, now, which
+    // ends their round, or when that is over. Without a pause, but while it
+    // waits for a round: it listens here for a moment now and then (keeper.h:
     // kCallEveryMs). Over once it answers as one without a guest.
-    void takeBack(bool on) { taking_ = on; }
-    bool taking() const { return taking_; }
+    enum class Take : uint8_t { No, AfterRound, Now };
+    void takeBack(Take how) { taking_ = how; }
+    Take taking() const { return taking_; }
+    // Whether the timer has said that nobody but its owner may use it, and
+    // whether it is one that can (kCmdOnlyOwn).
+    bool canOnlyOwn() const { return seal_.said() & seal::kCanOnlyOwn; }
+    bool onlyOwn() const { return seal_.said() & seal::kOnlyOwn; }
+    // To a guest: the seats that are its owner's, a bit each. -1: not known yet.
+    int ownerSeats() const;
     // For the update, whose packets go beside the polls (ota_update.h):
     // sealed in place, its size or 0; opened into out.
     size_t close(uint8_t* packet, size_t n, size_t cap);
@@ -577,7 +590,10 @@ private:
     unsigned timerNo_ = 0;
     uint32_t timerId_ = 0;   // 0: not known, or none
     Guest guest_;
-    bool taking_ = false;
+    Take taking_ = Take::No;
+    bool calls() const { return taking_ == Take::Now || (taking_ == Take::AfterRound && !guest_.round); }
+    uint16_t seatMhz_[gate::kSeats] = {};   // those that were on before the guest, or 0
+    bool seatsWere_ = false;
     uint32_t quietMs_ = 0, quietFromMs_ = 0;   // answers to another base station's pairing are due
     uint32_t searchMs_ = kSearchGapMs;  // the gap while it searches: random, and longer beside others
     Turns own_;

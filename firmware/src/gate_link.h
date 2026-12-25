@@ -77,7 +77,7 @@
 //                their name, up to kLentName bytes with 0 and the seats of
 //                its owner's that are not on now (1) after it. cmdAck is 0:
 //                the commands are theirs. The same to a guest whose time is
-//                over, with its owner's name
+//                over, with its owner's name, or with none and kLentOther
 //   kTypeGateOta: the update state (ota_proto.h), the reply to any kCmdOta*
 //   kTypeGateRace: the reply to kCmdGetRace: first, then for first 0xFF
 //                the session's number, state (racelogic::State), format
@@ -317,6 +317,7 @@ uint32_t heardSince(uint32_t sent, uint32_t nowMs);
 
 // The name in a kTypeGateLent, at most (pairing::kOwnerBytes).
 constexpr size_t kLentName = 24;
+constexpr uint8_t kLentOther = 1;   // instead of those seats, to a guest: another guest has it, not its owner
 
 // What the timer reports; filled by the caller for each reply.
 struct State {

@@ -64,6 +64,7 @@ constexpr unsigned kFound = 8;             // timers in one search
 constexpr unsigned kAnswers = 5;           // rooms for answers after one kTypePairFind
 constexpr uint32_t kAnswerMs = 190;        // one answer's, longer than it takes with the longest name
 constexpr uint32_t kHereMs = 2000;         // from one answer of a timer to the next
+constexpr uint32_t kHushMs = 3000;         // of an exchange, the timer answers nobody else: their base station fills the channel
 constexpr uint32_t kFindMs = 30000;        // a search ends by itself: the link is silent meanwhile
 constexpr uint32_t kFindOlderMs = 8000;    // at most, after it: are there timers from before pairing
 constexpr unsigned kChannels = 4;          // 0: everybody's (pair_record.h)
@@ -112,6 +113,7 @@ struct Use {
     bool guest = false;        // somebody uses it now who is not its owner
     bool hadGuest = false;     // or has, since it started
     uint16_t flewS = kNotFlown;   // since the last pass on its owner's channels
+    uint16_t net = 0;          // the guest's pair (seal::Pair): they know themselves by it
 };
 
 // What an exchange gives both ends.
@@ -159,6 +161,9 @@ public:
         return step_ == Step::Shown && nowMs - shownMs_ < kRowMs ? kRowMs - (nowMs - shownMs_) : 0;
     }
     bool waits() const { return answerLen_; }   // an answer is still to go
+    // The air is kept free for the one that asks: whoever else polls it gets
+    // no answer, waits for it, and is silent meanwhile.
+    bool hush(uint32_t nowMs) const { return answerLen_ || (step_ != Step::Idle && nowMs - startMs_ < kHushMs); }
     // An exchange going on is over and its key gone.
     void forget();
 
@@ -227,6 +232,8 @@ public:
     size_t poll(uint32_t nowMs, uint8_t* out, size_t cap);
     void sendDone(uint32_t nowMs) { sentMs_ = nowMs, left_ = true; }
     void received(const lorapkt::Packet& p, float rssi, uint32_t nowMs);
+    // Somebody else's packet, which may be sealed.
+    void overheard(uint32_t nowMs);
     // The timer is still being told that the last exchange is given up.
     bool leaving() const { return leaving_; }
     // Where to send and listen now, as channels go (pair_record.h). Unpaired
@@ -257,6 +264,12 @@ public:
 private:
     static constexpr unsigned kAddTurns = 3;
     static constexpr uint32_t kReplyMs = 260;   // for an answer after a packet has left
+    // On a channel that a base station and its timer fill, a packet meets one
+    // of theirs. That one gets no answer then and waits for it, so the same
+    // again so soon finds the air free. A search does so only where somebody
+    // is, and any other question after the longest answer to the first.
+    static constexpr uint32_t kTwiceMs = 100, kAnswerIsMs = 230;
+    static constexpr uint32_t kYieldMs = 800;    // longer than kReplyMs with its spread
     static constexpr uint32_t kLeaveMs = 1000;  // for a packet to leave, if the modem does not say
     static constexpr unsigned kCancels = 3;
     // Older timers are asked for after the search: it has no time to spare for
@@ -276,19 +289,24 @@ private:
     uint8_t on_ = 0;        // the exchange, or a search there only
     uint8_t channel_ = 0;   // the pair, once it is made
     bool keyed_ = false;    // the timer's key is here
+    bool yielded_ = false;  // to another one that asks for it
     bool sending_ = false, left_ = false;   // a packet waits for its answer; it has left
     uint8_t secret_[32] = {}, public_[32] = {}, theirs_[32] = {};
     Result result_;
     uint32_t startMs_ = 0, sentMs_ = 0, waitMs_ = 0, rowMs_ = 0, rowForMs_ = 0;
     unsigned sends_ = 0;
+    uint8_t busy_ = 0;      // channels somebody else was heard on, a bit each
+    bool twice_ = false;    // the next one is the second of two
+    bool second_ = false;   // the last one was, or two follow it
     uint8_t at_ = 0;        // the channel the last one went out on
     uint8_t cancel_[12];    // what to say kCancels times
     unsigned cancels_ = 0;
     bool leaving_ = false;
     // The last packet's answer may still come.
     bool awaits(uint32_t nowMs) const { return sending_ && nowMs - sentMs_ < (left_ ? 0 : kLeaveMs) + waitMs_; }
-    void sent(uint32_t nowMs, uint32_t waitMs);   // a packet, whose answer may take so long
-    void to(State s) { state_ = s, sending_ = asksOlder_ = false, sends_ = 0; }
+    void sent(uint32_t nowMs, uint32_t waitMs, bool again = false);   // a packet, whose answer may take so long
+    void to(State s) { state_ = s, sending_ = asksOlder_ = false, sends_ = 0, twice_ = yielded_ = false; }
+    bool twice(uint8_t on) const { return !twice_ && (state_ != State::Finding || busy_ >> on & 1); }
     void fail(Why why);
     void leave();
     void adding();

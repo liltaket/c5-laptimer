@@ -74,7 +74,7 @@ uint8_t TimerEnd::channel(uint32_t nowMs) {
     settle();
     if (keeper_.guestOver(nowMs) && !rest_.racing()) {
         rest_.note(keeper_.back() ? "its owner has it back" : "its guest is gone");
-        keeper_.endGuest();
+        keeper_.endGuest(nowMs);
         follow(nowMs);
     }
     return keeper_.channel(device_.updateMode() || device_.onTrial(), nowMs);
@@ -106,6 +106,7 @@ TimerEnd::Heard TimerEnd::hears(const uint8_t* air, size_t n, uint8_t (&out)[sx:
     const pairing::Keeper::Got got = keeper_.open(air, n, out, &m, now(nowMs), nowMs);
     follow(nowMs);   // that packet may have made a pair
     if (got == pairing::Keeper::Got::Send) {
+        if (keeper_.hush(nowMs)) return h;
         h.n = m;
         h.poll = true;
         return h;
@@ -121,6 +122,7 @@ TimerEnd::Heard TimerEnd::hears(const uint8_t* air, size_t n, uint8_t (&out)[sx:
     gate::Poll q;
     uint8_t reply[sx::kMaxPayload];
     const bool polled = gate::decodePoll(d, q) && q.net == station_.net();
+    if (polled && keeper_.hush(nowMs)) return h;
     // A poll of its owner's while there is a guest: they hear who has it. Asked
     // for, they have it back once the guest's round is over, or has been
     // stopped by them, and the guest has its passes.
@@ -136,6 +138,13 @@ TimerEnd::Heard TimerEnd::hears(const uint8_t* air, size_t n, uint8_t (&out)[sx:
         h.n = keeper_.close(reply, m, out, sizeof out);
         return h;
     }
+    if (got == pairing::Keeper::Got::Was) {
+        if (!polled) return h;
+        h.poll = true;
+        m = gate::encodeLent(q.net, station_.boot(), rest_.round(), keeper_.wasOther() ? "" : keeper_.owner(), keeper_.wasOther() ? gate::kLentOther : 0, seq_++, reply, sizeof reply);
+        h.n = keeper_.close(reply, m, out, sizeof out);
+        return h;
+    }
     // The guest has every pass, and this is the last it hears.
     if (polled && keeper_.back()) {
         rest_.guard(true);
@@ -147,7 +156,7 @@ TimerEnd::Heard TimerEnd::hears(const uint8_t* air, size_t n, uint8_t (&out)[sx:
             m = gate::encodeLent(q.net, station_.boot(), gate::kRaceStopped, keeper_.owner(), 0, seq_++, reply, sizeof reply);
             h.n = keeper_.close(reply, m, out, sizeof out);
             rest_.note("its owner has it back");
-            keeper_.endGuest();
+            keeper_.endGuest(nowMs);
             follow(nowMs);
             return h;
         }

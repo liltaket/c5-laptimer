@@ -60,10 +60,10 @@ static Bytes say(Keeper& k, const uint8_t* d, size_t n, No no = No::None) {   //
 static bool toRow(Keeper& k, Base& b, uint32_t id, No no = No::None) {
     now += pairing::kEveryMs;
     b.start(id, k.channel(false, now), now);
-    for (int i = 0; i < 4 && b.state() == Base::State::Exchanging; ++i) {
+    for (int i = 0; i < 16 && b.state() == Base::State::Exchanging; ++i) {
         uint8_t out[sx::kMaxPayload];
-        size_t n = b.poll(now, out, sizeof out);
-        b.sendDone(now);
+        const size_t n = b.poll(now, out, sizeof out);
+        if (n) b.sendDone(now);
         Bytes back = say(k, out, n, no);
         now += 300;
         lorapkt::Packet p;
@@ -252,7 +252,7 @@ static void openToAll() {
         CHECK(g->setName(name));
         seen = found(*g);
         const size_t n = strlen(seen.owner);
-        CHECK(seen.guests && seen.no == No::None && n >= 19 && n <= 20 && !strncmp(seen.owner, name, n) && ((uint8_t)name[n] & 0xC0) != 0x80 && !strcmp(g->owner(), name));
+        CHECK(seen.guests && seen.no == No::None && n >= 17 && n <= 18 && !strncmp(seen.owner, name, n) && ((uint8_t)name[n] & 0xC0) != 0x80 && !strcmp(g->owner(), name));
     }
 }
 
@@ -279,7 +279,7 @@ static void onlyItsOwner() {
     // Not for a guest to say, and not in the middle of one's turn.
     f.guest(2);
     CHECK(!f->setOnlyOwn(true) && !f->onlyOwn());
-    f->endGuest();
+    f->endGuest(now);
     // It ends with its owner.
     CHECK(f->setOnlyOwn(true) && f->remove() && !f->onlyOwn() && !f.store.owner.onlyOwn);
     f.paired();
@@ -358,17 +358,37 @@ static void visits() {
     CHECK(!f->guestOver(now) && f->channel(false, now) == 3 && guest.begins(*f) && takes(*f, guest.polls()));
     ++now;
     CHECK(f->guestOver(now));
-    f->endGuest(), f->endGuest();
+    f->endGuest(now), f->endGuest(now);
     CHECK(!f->guest() && !f->back() && !f->guestOver(now) && f->channel(false, now) == 1 && !*f->guestName());
-    CHECK(!guest.begins(*f) && !takes(*f, guest.polls()) && owner.begins(*f) && takes(*f, owner.polls()) && f.store.writes == writes);
+    CHECK(guest.begins(*f) && !takes(*f, guest.polls()) && !f->wasOther() && owner.begins(*f) && takes(*f, owner.polls()) && f.store.writes == writes);
     f->ownerBack(now);   // nobody to end
     CHECK(!f->back() && !f->backFor(0, now) && !found(*f).use.guest && found(*f).use.hadGuest);
 
-    // The next one takes it from the first, who can no longer disturb.
+    // The next one takes it from the first, who is only told so for a while.
+    auto told = [&](Station& s) {
+        const Bytes q = s.polls();
+        return f->open(q.data(), q.size(), out, &n, with(No::None), now) == Keeper::Got::Was;
+    };
+    f.passes(pairing::kWasMs);
+    CHECK(!guest.begins(*f));
     Station first(f.guest(3));
     CHECK(first.begins(*f) && takes(*f, first.polls()) && f->setName("Alex"));
+    const pairing::Found firsts = found(*f);
     Station second(f.guest(2));
-    CHECK(f->guest() && !first.begins(*f) && !takes(*f, first.polls()) && second.begins(*f) && takes(*f, second.polls()) && !*f->guestName());
+    CHECK(firsts.use.net && found(*f).use.net && found(*f).use.net != firsts.use.net);   // whose turn it is
+    CHECK(f->guest() && first.begins(*f) && told(first) && f->wasOther() && answers(first, second));
+    CHECK(second.begins(*f) && takes(*f, second.polls()) && answers(second, first) && !*f->guestName());
+    f.passes(pairing::kWasMs);
+    CHECK(!first.begins(*f) && !told(first) && second.begins(*f) && takes(*f, second.polls()));
+    // One nobody heard since it came has not so long.
+    f.guest(3);
+    f.passes(pairing::kMeetMs - 500);   // it came a moment ago
+    CHECK(!f->guestOver(now));
+    f.passes(500);
+    CHECK(f->guestOver(now));
+    f->endGuest(now);
+    second = Station(f.guest(2));
+    CHECK(second.begins(*f) && takes(*f, second.polls()));
     // After ten minutes there is none, however the clock goes on.
     f.passes(pairing::kGuestGoneMs - 20);   // say() looks 10 ms ahead
     CHECK(!f->guestOver(now) && second.begins(*f) && takes(*f, second.polls()));   // heard: from there again
@@ -378,7 +398,7 @@ static void visits() {
     CHECK(f->guestOver(now));
     now += 0x80000000, say(*f, nullptr, 0);
     CHECK(f->guestOver(now));
-    f->endGuest();
+    f->endGuest(now);
     // A start ends it.
     Station third(f.guest(3));
     CHECK(third.begins(*f));
@@ -485,7 +505,7 @@ static void moved() {
     // Not while there is a guest, nor once the pair is over.
     f.guest();
     CHECK(!f->move(from));
-    f->endGuest();
+    f->endGuest(now);
     CHECK(f->channel(false, now) == to && f->move(from));
     CHECK(f->leave(now) && !f->move(to) && f.store.owner.record.empty());
 }

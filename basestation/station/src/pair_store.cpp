@@ -5,7 +5,7 @@
 #include "nvs.h"
 
 namespace {
-constexpr char kSpace[] = "gate", kOwner[] = "owner", kUse[] = "pairuse";   // the station's Preferences are there too
+constexpr char kSpace[] = "gate", kOwner[] = "owner", kUse[] = "pairuse", kOnlyOwn[] = "onlyown";   // the station's Preferences are there too
 
 struct Key {
     char text[8];
@@ -66,4 +66,13 @@ void PairStore::loadOwner(char (&name)[pairing::kOwnerBytes + 1]) {
 
 bool PairStore::saveOwner(const char* name) {
     return stored([&](nvs_handle_t h) { return *name ? nvs_set_str(h, kOwner, name) : nvs_erase_key(h, kOwner); });
+}
+
+bool PairStore::loadOnlyOwn() {
+    uint8_t on;
+    return loaded([&](nvs_handle_t h) { return nvs_get_u8(h, kOnlyOwn, &on); }) == ESP_OK && on;
+}
+
+bool PairStore::saveOnlyOwn(bool on) {
+    return stored([&](nvs_handle_t h) { return on ? nvs_set_u8(h, kOnlyOwn, 1) : nvs_erase_key(h, kOnlyOwn); });
 }

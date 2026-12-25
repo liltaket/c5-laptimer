@@ -94,8 +94,8 @@ in [`common/modem_frame.h`](common/modem_frame.h).
 A timer fresh from the bench answers every base station, and anyone near can
 start its races. Paired, it hears one base station only, and that one only
 the timers it is paired with. The first base station a timer is paired with
-owns it. With any other it is borrowed, until its owner takes it back or it is
-given back.
+owns it. Any other uses it as a guest, until its owner takes it back or somebody
+else takes it over.
 
 - **The first pairing.** Plug the timer's cable in, for its lights.
   `POST /api/pair do=find` lists the timers near, for 30 s. `do=blink&id=`
@@ -104,28 +104,31 @@ given back.
   two a pair, but not before the ring has shown all four once, 5 s. Somebody
   in between would show as other colours, all but 1 time in 256. A try that
   nobody could compare holds the next one off for 90 s.
-- **Keep this owner.** The timer cannot tell its owner from somebody else who
-  pairs first. So its own page can remove the owner (`POST /api/pair
-  do=remove` on the timer) until it has once been told `do=keep`. After that
-  only the owner's base station can, which shows it as `kept`.
-- **Lending it.** `do=open` on the timer's own page opens it for one more
-  pairing, for ten minutes at most. The page shows the colours too, for 60 s,
-  so it works with dark lights. That base station then runs races and
-  changes settings as the owner's does, but does not update the timer. It
-  takes the place of a borrower before it.
-- **Taking it back.** `do=take` on the owner's base station, also during a
-  round. A lent timer listens there for 0.8 s in every ten, so it takes about
-  10 s, up to a minute on a poor link. Meanwhile `lent` says who has it.
-  `do=forget` on the borrower's gives it back.
-  A borrower gets the laps and rounds flown since the loan began, not those
-  from before it. The owner gets all that the timer still keeps afterwards.
+- **A friend uses it.** `GET /api/timers` lists the timers of others near, and
+  `do=guest&id=` uses one at once, without colours. It goes to whoever asked
+  last: also while its owner's base station is there, and from one friend to
+  the next. Only a round, an update, or an owner who keeps it to themselves
+  stands in the way. A guest runs rounds and sets free seats. The name,
+  updates, power, detection and clearing laps stay the owner's.
+- **Taking it back.** `do=take` on the owner's base station takes it back, or
+  waits for the friend's round to end. `do=stop` ends that round. Meanwhile
+  `guest` says who has it. A timer with a guest listens for its owner 0.8 s in
+  every ten, so it takes about 10 s, up to a few minutes on a poor link. It also
+  goes back when it starts again, or ten minutes after the last word from its
+  guest. Nothing of a guest is stored at either end.
+- **Whose laps.** The owner's seats stay on, and their passes are kept: the
+  owner gets the newest 256 that the timer holds once it is back. A guest gets
+  the laps and rounds flown since they took it.
+- **Only my own timers.** `do=only&on=1` keeps a base station to its own timers,
+  and these to it: they are told so when they answer, and one that has a guest
+  is taken back after the round.
 - **Over USB only.** So is everything else here: the base station has no
   network of its own and joins none, so only the computer it is plugged into
   reaches it.
 - **The timer's cable is its whole network.** Whoever can open the timer's own page
-  can lend it out, and remove an owner who is not kept. On a shared network
-  that is everybody on it.
-- **Several timers.** A base station holds eight, its own and borrowed, and
+  can remove its owner (`POST /api/pair do=remove` on the timer). On a shared
+  network that is everybody on it.
+- **Several timers.** A base station holds eight, its own and friends', and
   follows the one chosen with `do=use&id=`. `do=name&id=&name=` says what it
   calls one. `take` and `forget` also take an `id`: the first goes on with
   that timer, the second goes back to the one before. A new timer becomes the
@@ -153,15 +156,13 @@ given back.
   bytes, "" for none. It is sent openly: whoever searches sees whose timer it is.
 - `do=forget` ends the pair at both ends. `alone=1` ends it here only, for a
   timer that is gone.
-- **A base station that is gone.** An owner who is not kept is removed on the
-  timer's page. A kept one stays until the timer's storage is erased over the
-  USB plug inside the case, but the timer can be lent to the new base station.
+- **A base station that is gone.** Its owner is removed on the timer's own page.
 - **Add without an answer.** The base station keeps the key as `pending`,
   since the timer may have stored it, and nobody else has it. No timer is
   paired meanwhile. `do=add` tries again, and `do=cancel&alone=1` gives it
   up. The same if the base station could not store the pair at the end.
 - **Pairing one again.** A new pair would take the place of the old key, so one
-  that is held is refused, own or borrowed: forget it here first, with
+  that is held is refused: forget it here first, with
   `do=forget&id=&alone=1`. That goes for a timer whose storage was erased too.
   The search may well list it as free, but anybody near could have said so.
 - **Older firmware.** A timer from before pairing, or one that went back to
@@ -178,8 +179,10 @@ given back.
   that one is updated.
 - No pairing during a round, during an update (or for two minutes after a
   timer fell silent in one) or while either end's new
-  image is on trial. A timer whose base station polls it without pause may not
-  be found by another one.
+  image is on trial.
+- A search beside a base station that polls its timer without pause, as for five
+  minutes after a pass, costs that one some polls: the timer answers the search
+  instead. Laps come up to a few seconds later meanwhile.
 
 Tested on a PC with the code of both ends, not on the hardware yet.
 
@@ -311,7 +314,8 @@ the newest of them, at least 1,250, so they are there when the timer is not
   timer in use by then nothing is forgotten.
 - A saved lap never comes as a new one: not in `/api/state`, not to LiveTime
   and not to the voice.
-- A borrowed timer's laps are its owner's: they are neither given nor cleared.
+- The laps saved on a friend's timer are its owner's: they are neither given nor
+  cleared.
 
 ## Power modes
 
@@ -339,7 +343,7 @@ at the pace and in the moments of the saved laps and after them.
 - The last item has `seen_ms`: how long it is known to have gone on. The base
   station asks for newer ones once a minute, and when the timer's status shows
   a change.
-- A borrowed timer's log is its owner's.
+- The log of a friend's timer is its owner's.
 
 The copy lies in the last 16 KiB of the S3's `coredump` partition
 (`0x3FC000..0x400000`). A crash record that is so long that it needs them
@@ -359,9 +363,9 @@ A base station follows up to four of its own timers at once (`common/crew.h`).
   hour. With three or more, use each one that is alone for a moment.
   One that has been silent for long is looked for on every channel of a pair,
   and its channel is stored where it answers. An older timer cannot be
-  moved: update it, or forget it and add it again. Nor is a borrowed one, whose
-  owner's base station has the last word: give it back and borrow it again, then
-  it gets the channel of the others.
+  moved: update it, or forget it and add it again. Nor is a friend's, whose
+  owner's base station has the last word: use it anew, then it gets the channel
+  of the others.
 - More can be held than there is room for. One that is off gives its place to
   the next, and is asked again when it is its turn.
 - One that is off is asked seldom, so that it takes little time from the others:

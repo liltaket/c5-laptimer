@@ -16,7 +16,7 @@ using namespace bytes;
 
 constexpr size_t kId = 4, kKey = 32, kTag = 8;
 constexpr uint8_t kOwned = 0x80;   // beside the No in kTypePairHere
-constexpr size_t kMore = 4;        // after the name in it: 0, the No with these two (Use), and Use::flewS
+constexpr size_t kMore = 6;        // after the name in it: 0, the No with these two (Use), Use::flewS and Use::net
 constexpr uint8_t kGuestNow = 0x80, kGuestBefore = 0x40;
 constexpr uint32_t kReplyMs = 8;   // the base station's modem listens again
 // A timer shows its row as it answers; the base station has the answer so much later.
@@ -154,6 +154,7 @@ Timer::Event Timer::hear(const lorapkt::Packet& p, const Asked& asked, uint32_t 
         uint8_t* more = body + kId + 1 + name;
         more[0] = 0, more[1] = (uint8_t)no | (asked.use.guest ? kGuestNow : 0) | (asked.use.hadGuest ? kGuestBefore : 0);
         more[2] = (uint8_t)asked.use.flewS, more[3] = (uint8_t)(asked.use.flewS >> 8);
+        more[4] = (uint8_t)asked.use.net, more[5] = (uint8_t)(asked.use.net >> 8);
         say(lorapkt::kTypePairHere, body, kId + 1 + name + kMore, nowMs + kReplyMs + r % (p.body[0] < kAnswers ? p.body[0] : kAnswers) * kAnswerMs);
         return Event::None;
     }
@@ -312,7 +313,8 @@ void Base::adding() {
     to(State::Adding);
 }
 
-// So that these never keep in step with somebody's polls and meet them all.
+// So that these never keep in step with somebody's polls, or with another one
+// that asks for the same timer, and meet them all.
 uint32_t Base::spread() {
     uint8_t more;
     random_(&more, 1);
@@ -346,11 +348,21 @@ uint8_t Base::channel(uint32_t nowMs) const {
     return sends_ % 2 ? (uint8_t)(1 + sends_ / 2 % (kChannels - 1)) : 0;
 }
 
-void Base::sent(uint32_t nowMs, uint32_t waitMs) {
+void Base::overheard(uint32_t nowMs) {
+    busy_ |= (uint8_t)(1u << channel(nowMs));
+    // On a pair's channel, and asked once only: twice then, before the others.
+    if (state_ != State::Finding || !awaits(nowMs) || !at_ || twice_ || second_) return;
+    --sends_;
+    second_ = true;
+}
+
+void Base::sent(uint32_t nowMs, uint32_t waitMs, bool again) {
     at_ = channel(nowMs);
     sending_ = true, left_ = false;
     sentMs_ = nowMs, waitMs_ = waitMs;
-    sends_ += !leaving_;
+    sends_ += !leaving_ && !again;
+    second_ = twice_;
+    twice_ = again;
 }
 
 size_t Base::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
@@ -414,7 +426,11 @@ size_t Base::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
         n += kKey;
     }
     const size_t size = lorapkt::encode(type, 0, body, n, out, cap);
-    if (size) sent(nowMs, waitMs);
+    const uint8_t on = channel(nowMs);
+    const bool again = twice(on);
+    if (!again && state_ == State::Finding) busy_ &= (uint8_t)~(1u << on);   // heard anew
+    if (state_ == State::Exchanging) waitMs += spread();
+    if (size) sent(nowMs, !again ? waitMs : state_ == State::Finding ? kTwiceMs : kAnswerIsMs, again);
     return size;
 }
 
@@ -452,18 +468,29 @@ void Base::received(const lorapkt::Packet& p, float rssi, uint32_t nowMs) {
         if (found_[at].guests) {
             const uint8_t is = text[name + 1];
             found_[at].no = noOf(is & (uint8_t)~(kGuestNow | kGuestBefore));
-            found_[at].use = {(is & kGuestNow) != 0, (is & kGuestBefore) != 0, (uint16_t)(text[name + 2] | text[name + 3] << 8)};
+            found_[at].use = {(is & kGuestNow) != 0, (is & kGuestBefore) != 0, (uint16_t)(text[name + 2] | text[name + 3] << 8), (uint16_t)(text[name + 4] | text[name + 5] << 8)};
         }
         if (!goodName(found_[at].owner)) found_[at].owner[0] = 0;
         return;
     }
     if (state_ != State::Exchanging && state_ != State::Adding) return;
     if (isFor(p, lorapkt::kTypePairNo, kId + 1, id_)) {
-        no_ = noOf(p.body[kId]);
+        // It does not say to whom. Of two that ask at the same time the one
+        // whose exchange goes on is told the same as the other: only that one
+        // hears it again.
+        const No no = noOf(p.body[kId]);
+        if (state_ == State::Exchanging && no == No::Busy && (keyed_ || !yielded_)) {
+            yielded_ = true;
+            waitMs_ += kYieldMs + spread();
+            return;
+        }
+        no_ = no;
         if (state_ == State::Exchanging) fail(Why::Refused);
         return;   // a pair to add stays pending: a round ends
     }
     if (state_ == State::Exchanging) {
+        // Another one asks for it too: that one goes on first.
+        if (p.len >= kId && get32(p.body) == id_ && (p.type == lorapkt::kTypePairStart || p.type == lorapkt::kTypePairOpen) && waitMs_ < kYieldMs) waitMs_ += kYieldMs + spread();
         if (isFor(p, lorapkt::kTypePairKey, kId + kKey, id_)) {
             if (keyed_) {
                 // One key for one hash. A second one is somebody else's.
@@ -473,13 +500,18 @@ void Base::received(const lorapkt::Packet& p, float rssi, uint32_t nowMs) {
             memcpy(theirs_, p.body + kId, kKey);
             if (!agree(id_, secret_, theirs_, public_, theirs_, result_)) return fail(Why::Changed);
             keyed_ = true;
-            sending_ = false;
+            sending_ = twice_ = false;
         } else if (keyed_ && isFor(p, lorapkt::kTypePairRow, kId + 1 + kTag, id_)) {
             uint8_t tag[kTag];
             tagOf(p.type, id_, p.body[kId], result_.pair.key, tag);
             // With somebody in between both ends still show rows, to be
             // compared; this only tells that the timer shows its own.
-            if (!same(tag, p.body + kId + 1, kTag)) return;
+            if (!same(tag, p.body + kId + 1, kTag)) {
+                // Another one's, who asked at the same time: so was the key taken for this one's.
+                keyed_ = false;   // nothing to cancel
+                no_ = No::Busy;
+                return fail(Why::Refused);
+            }
             crypto_wipe(secret_, sizeof secret_);
             rowMs_ = nowMs - rowHeardMs();
             rowForMs_ = p.body[kId] * 1000u;

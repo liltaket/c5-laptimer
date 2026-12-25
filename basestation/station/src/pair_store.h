@@ -1,5 +1,5 @@
-// The base station's pairs, which of them is in use, and its owner's name
-// (common/pairs.h), in the settings storage. NVS itself and not Preferences,
+// The base station's pairs, which of them is in use, its owner's name and
+// whether it is its owner's timers only (common/pairs.h), in the settings storage. NVS itself and not Preferences,
 // whose isKey() is false for a storage error too: a pair that cannot be read
 // is damaged, not gone.
 #pragma once
@@ -15,4 +15,6 @@ public:
     bool saveUse(uint8_t place) override;
     void loadOwner(char (&name)[pairing::kOwnerBytes + 1]) override;
     bool saveOwner(const char* name) override;
+    bool loadOnlyOwn() override;
+    bool saveOnlyOwn(bool on) override;
 };

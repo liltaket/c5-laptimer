@@ -806,10 +806,8 @@ bool timeArgs(const Poll& p, laps::Record* date) {
 }
 
 void Station::addPass(uint8_t seat, uint32_t ms, uint16_t peak, uint16_t mhz) {
-    if (waiting() == kKept) {
-        if ((int16_t)(first_ - confirmed_) > 0) ++dropped_;
-        ++first_;
-    }
+    if (full_ && (int16_t)(oldest() - (guest_ ? ownerHas_ : confirmed_)) > 0) ++dropped_;
+    if (waiting() == kKept) ++first_;
     Pass& p = kept_[next_ % kKept];
     p.id = next_++;
     if (next_ == kKept + 1) full_ = true;

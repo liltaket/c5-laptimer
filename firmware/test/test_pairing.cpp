@@ -223,7 +223,7 @@ static void finds(unsigned count) {
             CHECK(by.count(f.id));
             if (!by.count(f.id)) continue;
             CHECK(f.rssi == by[f.id]->rssi && (f.no == No::Round) == (f.id == 106) && (f.no == No::Paired) == (f.id == 103) && f.owned == (f.id == 103));
-            CHECK(f.guests && !f.use.guest && f.use.flewS == pairing::kNotFlown && !strcmp(f.owner, !*by[f.id]->owner ? "" : round % 2 ? "Kim" : "abcdefghijklmnopqrst"));   // a long name cut
+            CHECK(f.guests && !f.use.guest && f.use.flewS == pairing::kNotFlown && !strcmp(f.owner, !*by[f.id]->owner ? "" : round % 2 ? "Kim" : "abcdefghijklmnopqr"));   // a long name cut
             CHECK(!i || w.base->at(i - 1).rssi >= f.rssi);
         }
     }

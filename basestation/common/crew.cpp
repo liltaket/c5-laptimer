@@ -150,7 +150,7 @@ Crew::Fit Crew::fit(uint32_t nowMs) {
         }
         ++n;
         busy |= l.busyItself(nowMs);
-        all &= l.goesNear() && !l.taking() && l.snr(&db);
+        all &= l.goesNear() && l.taking() == Link::Take::No && l.snr(&db);
         weak |= l.silent() >= kLostPolls || (l.snr(&db) && db < (up ? kDownDb : kUpDb));
     });
     return n < 2 || !busy || !all ? Fit::Not : weak ? Fit::Weak : Fit::Good;
@@ -337,14 +337,12 @@ int Crew::api(char* out, size_t cap, size_t* len, uint32_t nowMs) const {
         sep = ",";
         const bool up = link && link->linkUp(nowMs);
         const char* not_ = t.guest ? "guest" : !up ? "link" : link->raceHold() || link->roundOn() ? "round" : nullptr;
-        j.add(",\"mine\":%s,\"owner\":\"%s\",\"guest\":", t.mine ? "true" : "false", t.owner);
-        if (t.guest) j.add("{\"by\":\"%s\",\"round\":%s,\"age_s\":%lu}", pairing::goodName(t.guest->by) ? t.guest->by : "", t.guest->round ? "true" : "false",
-                           (unsigned long)((nowMs - t.guest->atMs) / 1000));
-        else j.add("null");
+        j.add(",\"mine\":%s,\"owner\":\"%s\",", t.mine ? "true" : "false", t.owner);
+        Pairs::guestOf(j, t, nowMs);
         j.add(",\"start\":%s,\"start_why\":", not_ ? "false" : "true");
         if (not_) j.add("\"%s\"", not_);
         else j.add("null");
-        j.add(",\"start_wait_s\":null,\"board\":null");   // no wait is known here, and no timer says its board yet
+        j.add(",\"board\":null");   // no timer says its board yet
         if (link) {
             uint32_t ms;
             j.add(",\"up\":%s,\"boot\":%u,\"run\":%lu,\"next\":%lu,\"sent_to\":", up ? "true" : "false", link->boot(), (unsigned long)link->passRun(),

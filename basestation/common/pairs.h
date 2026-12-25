@@ -3,14 +3,21 @@
 //
 // It holds kTimers at most and follows one of them, the one in use. Most are
 // its own. While one of them has a guest (keeper.h) it is only told who that
-// is, until the timer is back: by itself, or sooner with do=stop.
+// is, until it takes the timer back: do=take or do=stop.
 //
-// A friend's is one this base station is the guest of, as its owner is away.
-// It is asked for without colours, held in memory only, and gone when its owner
-// is back, when it has been silent for as long as the timer waits for a guest,
-// or when this one starts again. Which of them are near is looked for by itself
-// while somebody wants to know (around) and no timer held here answers: a
-// search makes the link silent. They are remembered for kNearMs.
+// A friend's is one this base station is the guest of. It is asked for without
+// colours, whether its owner is there or not, held in memory only, and gone
+// when somebody else has it: its owner, or the next guest. So it is when it has
+// been silent for as long as the timer waits for a guest, or this one starts
+// again. Which of them are near is looked for by itself while somebody wants to
+// know (around) and no timer held here answers: a search makes the link silent.
+// They are remembered for kNearMs. A friend's that has fallen silent is looked
+// for too, as nobody tells this one when the timer has started again or has
+// another guest.
+//
+// This one can keep to its own timers (do=only): they are told to let nobody
+// else use them, one that has a guest is taken back, and no friends' are
+// looked for.
 //
 // The channels are the timer's (firmware/src/pair_record.h). Everybody's is
 // where unpaired timers are, and where updates run. A pair has one of the
@@ -41,10 +48,11 @@
 //          "owner":"Kim","pending":"1A2B3C4D" or null,"damaged":0,
 //          "step":"idle|finding|exchanging|row|adding|added|joining|stopping|forgetting|failed",
 //          "step_id":"1A2B3C4D" or null,"why":null or a text,
-//          "timers":[{"id":"1A2B3C4D","name":"Back field","use":true,"mine":true,"owner":"","guest":null or {"by":"Alex","round":false,"age_s":3}}],
+//          "timers":[{"id":"1A2B3C4D","name":"Back field","use":true,"mine":true,"owner":"","only_own":null,"owner_seats":null,
+//                     "guest":null or {"by":"Alex","round":false,"age_s":3,"back":false,"off":[5800]}}],
 //          "found":[{"id":"1A2B3C4D","rssi":-60,"state":"free|mine|alone|busy","no":null or a text,"owner":""}],
 //          "older":false,"row":["red","blue","white","blue"] or null,"row_ms":4210,"left_s":15,
-//          "aside":null or {"id":"1A2B3C4D","left_s":300}}
+//          "aside":null or {"id":"1A2B3C4D","left_s":300},"only_own":false}
 //         row_ms: how long the timer has shown its row, for a page that blinks in
 //         step with it (kRowLeadMs in signals.h), 0 without one;
 //         older: there may be a timer near with firmware from before pairing, which
@@ -55,9 +63,13 @@
 //         step_id: the timer the step is about;
 //         owner: this base station's; a timer's owner: a friend's one's;
 //         name: given here, for this end only; guest: as the timer last said, age_s
-//         ago; pending: a timer that may have
+//         ago; back: it has been asked for; off: the channels of the owner's that
+//         are not on meanwhile, null: not known; owner_seats: of a friend's, a
+//         bit for each seat that is its owner's, null until it has said so;
+//         only_own: whether that timer keeps to its owner, null: it has not said.
+//         pending: a timer that may have
 //         been added; a found one's state: without an owner, held here already,
-//         left alone by its owner so that do=guest may have it, or not now
+//         do=guest may have it, or not now
 //         aside: the timer that waits, see do=aside. Meanwhile none is in use, and
 //         state, id and khz say so; left_s: until it is in use again by itself
 //   POST  only the computer with the cable reaches this:
@@ -66,7 +78,7 @@
 //         do=blink&id=1A2B3C4D     that one, which has no owner, shows a row of colours, and so does the page.
 //                                  Not one that is held here, nor with one pending: forget that or give it up first
 //         do=add                   the rows are the same; or asks the pending one again
-//         do=guest&id=             use a friend's that is left alone, now: "joining", then it is in use
+//         do=guest&id=             use a friend's, now: "joining", then it is in use
 //         do=cancel                nothing of it, nor of do=stop; &alone=1: also
 //                                  gives up a pending pair
 //         do=use&id=               follow that one
@@ -74,8 +86,10 @@
 //                                  channel: for a timer with firmware from before pairing, to
 //                                  update it. Until that is done, another one is in use, kAsideMs
 //                                  without an update or a pairing, or a start of this one
-//         do=stop[&id=]            ends the round of that one's guest, and it is back: kStopMs at most. It is then
-//                                  the one in use, as without id
+//         do=take[&id=]            takes that one back from its guest: kStopMs at most, or once their round
+//                                  is over, and then it says "back". It is the one in use, as without id
+//         do=stop[&id=]            the same, and ends their round
+//         do=only&on=1             keeps to its own timers, 0: does not. Stored here, and at each of them
 //         do=forget[&id=]          both ends forget the pair; a friend's is theirs again, whether it answers or not. One that is
 //                                  not in use is so until it has answered; &alone=1: this end only;
 //                                  &damaged=1: those that cannot be read
@@ -115,6 +129,8 @@ public:
         virtual bool saveUse(uint8_t place) = 0;
         virtual void loadOwner(char (&name)[pairing::kOwnerBytes + 1]) = 0;   // or ""
         virtual bool saveOwner(const char* name) = 0;
+        virtual bool loadOnlyOwn() = 0;
+        virtual bool saveOnlyOwn(bool on) = 0;
     };
     // Those that follow the other timers held here (crew.h).
     class Others {
@@ -139,7 +155,7 @@ public:
     // A timer is being forgotten, maybe not the one in use: it has the link
     // meanwhile, and would get what is meant for the other.
     bool forgetting() const { return forgetting_; }
-    // The round of a guest of the timer in use is being stopped.
+    // The timer in use is being taken back from its guest.
     bool stopping() const { return stopping_; }
     // The id of the one in use, 0: none.
     uint32_t inUse() const { return paired() ? held_[use_].record.id : 0; }
@@ -153,6 +169,8 @@ public:
         bool mine = true;
         const char* owner = "";             // a friend's
         const Link::Guest* guest = nullptr;
+        bool back = false;                  // that one has been asked for
+        int ownerSeats = -1;                // Link::ownerSeats
     };
     bool timer(unsigned place, Timer* t) const;
     // All of them, the pending one too. -1: one cannot be read (LapCopy).
@@ -187,15 +205,21 @@ public:
     // done and kept. The end of what do=aside began.
     void updating(bool active, bool done, uint32_t nowMs);
 
-    // ,"others":[{"id":"1A2B3C4D","owner":"Kim","alone":true,"why":null,"wait_s":null,"rssi":-70,"age_s":5}],
-    //  "back":null or {"id":"1A2B3C4D","owner":"Kim"}
+    // ,"others":[{"id":"1A2B3C4D","owner":"Kim","alone":true,"why":null,"guest":false,"flew_s":61,"rssi":-70,"age_s":5}],
+    //  "back":null or {"id":"1A2B3C4D","owner":"Kim","why":"taken"}
     // for GET /api/timers (crew.h): friends' timers near that are not held here,
-    // why one is not to be used now and in how long it is if nothing happens; and
-    // one that was, for kToldMs from when its owner had it back. Who asks wants to
-    // go on knowing.
-    //  why: "owner" is here, somebody "flew" just now, a "guest" has it, a "round"
-    //  is on, or it is "old": its firmware knows no guests.
+    // whether one can be used now (alone) or why not, whether somebody uses it who
+    // is not its owner, and when somebody last flew on its owner's channels, null:
+    // not known; and one that was held here, for kToldMs from when it was gone, or until
+    // a friend's is held again.
+    // Who asks wants to go on knowing.
+    //  why not: a "round" is on, an "update", its owner keeps it to themselves
+    //  ("own"), or it is "old": its firmware knows no guests.
+    //  why gone: its owner has "taken" it back, somebody "other" has it, it has
+    //  had a "restart", or was "silent" for too long.
     void around(TextOut& j, uint32_t nowMs);
+    // "guest":...,"owner_seats":... of a timer, as in /api/pair.
+    static void guestOf(TextOut& j, const Timer& t, uint32_t nowMs);
 
     // hold: why there is no pairing now (an
     // update), or null.
@@ -208,8 +232,11 @@ private:
     static constexpr uint32_t kNearMs = 2 * 60000;   // a friend's that was found is remembered
     static constexpr uint32_t kLookEveryMs = 10000, kLookAfterMs = 5000;   // from one look around to the next, and once none has answered for so long
     static constexpr uint32_t kWantedMs = 60000;  // after the last question
-    static constexpr uint32_t kToldMs = 60000;    // that an owner is back
-    static constexpr unsigned kStrays = 2;        // so often found by a look and not answering: it is this one's no more
+    static constexpr uint32_t kToldMs = 60000;    // that a friend's is gone
+    // A friend's that has not answered for so long is looked for, in so many
+    // looks in a row and then one each kWantedMs. The timer says who its guest is.
+    static constexpr uint32_t kFriendLostMs = 15000;
+    static constexpr unsigned kLostFriendLooks = 6;
     // One that says for so long that it has a guest without a round is from before
     // they left by themselves, and has to be told.
     static constexpr uint32_t kOlderMs = 15000;
@@ -245,7 +272,12 @@ private:
         char name[pairing::kOwnerBytes + 1] = "";
         Link::Guest guest;    // of its own, as it last said
         uint32_t idleMs = 0;  // since then without a round there
-        unsigned strays = 0;
+        Link::Take take = Link::Take::No;   // its guest's time is to end
+        int8_t onlyOwn = -1;  // as it said; -1: it has not
+        uint32_t onlyMs = 0;  // told it, at
+        bool onlySent = false;
+        uint8_t on = 0;       // a friend's: where it was found
+        int ownerSeats = -1;
         bool ownerDue = true, ownerSent = false;   // it does not have the owner's name yet; it was told, at ownerMs
         uint32_t ownerMs = 0;
         void clear();
@@ -274,6 +306,7 @@ private:
     // friends' timers
     bool joining_ = false;        // one is asked for, and pending until it has said yes. Never stored
     uint8_t joinOn_ = 0;          // and answers there
+    unsigned lostLooks_ = 0;      // in a row, for one that is silent
     uint32_t before_ = 0;         // its own that was in use before a friend's
     unsigned noted_ = 0;          // of those exchange_ found
     pairing::Base around_;        // looks for them, from aroundMs_ on
@@ -286,12 +319,14 @@ private:
         uint32_t id = 0;          // 0: none
         uint32_t atMs = 0;
         pairing::Found is;
-        bool alone(uint32_t nowMs) const;
+        bool alone() const;
     } near_[pairing::kFound];
     struct {
         uint32_t id = 0, atMs = 0;
+        const char* why = "";
         char owner[pairing::kOwnerBytes + 1] = "";
-    } returned_;                  // to its owner
+    } gone_;                      // a friend's
+    bool onlyOwn_ = false;
     char owner_[pairing::kOwnerBytes + 1] = "";
     const char* why_ = nullptr;   // of a step that failed here
     // choosing a channel, while the row is on the page
@@ -339,7 +374,9 @@ private:
     void lookAround(uint32_t nowMs);
     void note(const pairing::Found& f, uint32_t nowMs);
     const Near* nearOf(uint32_t id, uint32_t nowMs) const;
-    void goneBack(unsigned place, const char* owner, uint32_t nowMs);
+    void gone(unsigned place, const char* why, const char* owner, uint32_t nowMs);
+    unsigned lostFriend(uint32_t nowMs) const;   // kTimers: none
+    void tellOnlyOwn(Held& h, Link& link, uint32_t nowMs);
     void followForgetting(uint32_t nowMs);
     void endForgetting(const char* why);
     uint8_t ownChannel() const;
@@ -351,7 +388,7 @@ private:
     bool drop(unsigned place);
     void tellOwner(Held& h, Link& link, uint32_t nowMs);
     const char* forget(const char* form, uint32_t nowMs);
-    const char* stop(const char* form, uint32_t nowMs);
+    const char* take(const char* form, Link::Take how, uint32_t nowMs);
     const char* visit(uint32_t id, uint32_t nowMs);
     const char* name(const char* form);
     const char* blink(uint32_t id, uint32_t nowMs);

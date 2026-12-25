@@ -34,11 +34,13 @@ Keeper::Got Keeper::Holder::open(const uint8_t* in, size_t n, uint8_t* out, size
 
 void Keeper::hold(bool guest, const Record& r, uint32_t nowMs) {
     Holder& h = holders_[guest];
+    if (!guest) forgetWas();
+    else if (guest_) keepWas(true, nowMs);
     h.clear();
     h.record = r;
     h.heardMs = nowMs;
     h.sealed.pair(r.pair, random_, guest ? seal::kBorrowed : saysOwner());
-    if (guest) guest_ = hadGuest_ = true, back_ = gone_ = false, callForMs_ = 0;
+    if (guest) guest_ = hadGuest_ = true, back_ = gone_ = met_ = false, callForMs_ = 0;
     else is_ = Is::Owned;
     leaving_ = false;
 }
@@ -71,7 +73,7 @@ void Keeper::pairing(const lorapkt::Packet& p, const Now& now, uint32_t nowMs) {
     if (owned && now.no == No::Round) return;
     Timer::Asked asked;
     asked.no = against(now);
-    asked.use = {guest_, hadGuest_, now.flewS};
+    asked.use = {guest_, hadGuest_, now.flewS, guest_ ? holders_[1].record.pair.net : (uint16_t)0};
     asked.owned = owned;
     asked.owner = owned ? holders_[0].name : "";
     const Holder& h = user();
@@ -113,21 +115,26 @@ Keeper::Got Keeper::open(const uint8_t* in, size_t n, uint8_t* out, size_t* m, c
         *m = n;
         return Got::Packet;
     }
-    toOwner_ = false;
+    from_ = guest_;
     Got got = user().open(in, n, out, m, now.updating, nowMs);
-    if (guest_ && user().heardMs == nowMs && got != Got::Nothing) gone_ = false;
-    if (got != Got::Nothing || !guest_) return got;
-    got = holders_[0].open(in, n, out, m, now.updating, nowMs);
-    if (got == Got::Nothing) return got;
-    toOwner_ = true;
-    if (got == Got::Packet) return Got::Call;
-    if (in[2] == lorapkt::kTypeHello && callForMs_ == kCallMs) callForMs_ = nowMs - callMs_ + kCallMoreMs;
+    if (guest_ && user().heardMs == nowMs && got != Got::Nothing) gone_ = false, met_ = true;
+    if (got != Got::Nothing) return got;
+    if (guest_ && (got = holders_[0].open(in, n, out, m, now.updating, nowMs)) != Got::Nothing) {
+        from_ = 0;
+        if (got == Got::Packet) return Got::Call;
+        if (in[2] == lorapkt::kTypeHello && callForMs_ == kCallMs) callForMs_ = nowMs - callMs_ + kCallMoreMs;
+        return got;
+    }
+    if (was_ && (got = holders_[2].open(in, n, out, m, now.updating, nowMs)) != Got::Nothing) {
+        from_ = 2;
+        if (got == Got::Packet) return Got::Was;
+    }
     return got;
 }
 
 size_t Keeper::close(const uint8_t* in, size_t n, uint8_t* out, size_t cap) {
-    if (toOwner_) callForMs_ = 0;   // told
-    if (paired()) return (toOwner_ ? holders_[0] : user()).sealed.close(in, n, out, cap);
+    if (!from_) callForMs_ = 0;   // told
+    if (paired()) return holders_[from_].sealed.close(in, n, out, cap);
     if (is_ == Is::Damaged || n > cap) return 0;
     memcpy(out, in, n);
     return n;
@@ -136,7 +143,8 @@ size_t Keeper::close(const uint8_t* in, size_t n, uint8_t* out, size_t cap) {
 size_t Keeper::send(uint32_t nowMs, uint8_t* out, size_t cap) {
     Timer::Event e;
     if (leaving_ && nowMs - leaveMs_ >= kLeaveMs) drop();
-    if (guest_ && nowMs - holders_[1].heardMs >= kGuestGoneMs) gone_ = true;
+    if (was_ && nowMs - wasMs_ >= kWasMs) forgetWas();
+    if (guest_ && nowMs - holders_[1].heardMs >= (met_ ? kGuestGoneMs : kMeetMs)) gone_ = true;
     const size_t n = exchange_.send(nowMs, out, cap, &e);
     if (e == Timer::Event::Abandoned) tried_ = is_ == Is::Unowned, triedMs_ = nowMs;
     if (tried_ && nowMs - triedMs_ >= kTriedMs) tried_ = false;
@@ -159,7 +167,7 @@ void Keeper::drop() {
     if (guest_) guest_ = back_ = false;
     else is_ = Is::Unowned, onlyOwn_ = false;
     exchange_.forget();
-    leaving_ = toOwner_ = false;
+    leaving_ = false, from_ = 0;
 }
 
 bool Keeper::leave(uint32_t nowMs) {
@@ -193,7 +201,8 @@ bool Keeper::setOnlyOwn(bool on) {
 
 bool Keeper::remove() {
     if (is_ == Is::Unowned || !store_.erase()) return false;
-    endGuest();
+    if (guest_) drop();
+    forgetWas();
     drop();
     return true;
 }
