@@ -931,6 +931,85 @@ void manualWaits() {
     }
 }
 
+// A pass that has ended, and only waits for the rest of its top, when its seat
+// is turned off or given another channel: it was flown there.
+void seatGivenAway() {
+    Pilot p;
+    p.laps = 2;
+    for (int off = 0; off < 2; ++off) {
+        Timer t(1, 2000);
+        t.detector.setMode(detect::Mode::Manual);
+        t.radio.pilots[0] = &p;
+        for (int k = 0; k < 40 && !t.detector.holding(0, t.radio.clock); ++k) t.runUntil(p.gate(1) + 0.05 + k * 0.01);
+        CHECK(t.passes.size() == 1 && t.detector.holding(0, t.radio.clock) == 1);
+        uint8_t frame[128];
+        const size_t n = laprf::rfSetupFrame(1, !off, off ? kRaceband[0] : 5800, 2000, -1, frame, sizeof frame);
+        t.core.injectFrame(frame, n, t.radio.clock);
+        CHECK(t.passes.size() == 2);
+        CHECK(!t.detector.holding(0, t.radio.clock));
+        t.runUntil(p.end() + 5);
+        t.setSeat(0, true, 2000);
+        t.runUntil(p.end() + 10);
+        CHECK(t.passes.size() == 2);
+        if (t.passes.size() == 2) CHECK(fabs(t.passes[1].us / 1e6 - p.gate(1)) < 0.02);
+    }
+}
+
+// Auto and Tuned have no use for the threshold: one that is moved while a drone
+// goes by loses it no pass. In Manual a new one may not start a pass by itself.
+void thresholdMoved() {
+    for (int m = 0; m < 3; ++m) {
+        Pilot p;
+        p.laps = 6;
+        Timer t(1, 2000);
+        t.detector.setMode((detect::Mode)m);
+        t.detector.setPeak(0, (uint16_t)wireOf(p.peakDb));
+        t.radio.pilots[0] = &p;
+        for (int k = 0; k < p.laps; ++k) {
+            t.runUntil(p.gate(k) + (m ? 0.05 : 3));
+            t.setSeat(0, true, 1990 - 10 * k);
+        }
+        t.runUntil(p.end());
+        CHECK((int)t.passes.size() == p.laps);
+    }
+    Pilot stands;
+    stands.speed = 0;
+    Timer t(1, 3500);
+    t.detector.setMode(detect::Mode::Manual);
+    t.radio.pilots[0] = &stands;
+    t.runUntil(2);
+    t.setSeat(0, true, 1500);
+    t.runUntil(4);
+    stands.peakDb = -100;
+    t.runUntil(8);
+    CHECK(t.passes.empty());
+}
+
+// A pass in which the signal rose too little for a hump has its own time: not
+// 0 when there was no hump yet, nor that of the last hump on another channel.
+void noOldTop() {
+    detect::Detector d;
+    d.begin();
+    laprf::PassFinder::Pass p;
+    std::vector<laprf::PassFinder::Pass> got;
+    uint64_t us = 0;
+    auto run = [&](double from, double to, double ms) {
+        for (double t = 0; t < ms; ++t, us += 1000)
+            if (d.sample(0, (uint16_t)(from + (to - from) * t / ms), us, 2300, &p)) got.push_back(p);
+    };
+    // On from the start, near: over the noise by less than a hump.
+    run(2000, 2000, 1000), run(2000, 2500, 100), run(2500, 2000, 100), run(2000, 2000, 3000);
+    CHECK(got.size() == 1 && got[0].peakUs > 1050000 && got[0].peakUs < 1150000);
+    // A real one, then another channel where one stands, and a small one there 1.6 s after its top.
+    run(2000, 1000, 500), run(1000, 3400, 150), run(3400, 2000, 200), run(2000, 2000, 500);
+    d.retuned(0);
+    run(2000, 2000, 800), run(2000, 2500, 100);
+    const uint64_t small = us;
+    run(2500, 2000, 100), run(2000, 2000, 3000);
+    CHECK(got.size() == 3);
+    if (got.size() == 3) CHECK(llabs((long long)(got[2].peakUs - small)) < 30000);
+}
+
 // Auto, whatever the threshold says: the first pass is held back until the
 // second, then both come with their own times, and the rest at once.
 void autoFromCold() {
@@ -1365,6 +1444,9 @@ int main() {
     manualIsPlain();
     manualTimesTheTop();
     manualWaits();
+    seatGivenAway();
+    thresholdMoved();
+    noOldTop();
     autoFromCold();
     autoLearnsAgain();
     autoBeforeLiveTime();

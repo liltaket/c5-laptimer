@@ -301,15 +301,26 @@ bool Detector::timed(Seat& s, uint64_t tUs, laprf::PassFinder::Pass* out) {
     if (!s.waits) return false;
     const uint64_t topUs = s.shape.topUs() > s.waitUs ? s.shape.topUs() : s.waitUs;
     if (s.finder.rose() && tUs - topUs < kAfterTopUs && waiting(s, tUs)) return false;
+    handOver(s, out);
+    return true;
+}
+
+void Detector::handOver(Seat& s, laprf::PassFinder::Pass* out) {
     s.waits = false;
     out->peak = s.waitTop;
     out->peakUs = s.waitUs;
+    if (!s.shape.topUs()) return;   // no hump yet
     // The hump's top can be another one, long before or after.
     const uint64_t us = s.shape.time();
     if ((us > s.waitUs ? us - s.waitUs : s.waitUs - us) < kWaitUs) {
         out->peakUs = us;
         if (s.shape.top() > out->peak) out->peak = s.shape.top();
     }
+}
+
+bool Detector::last(unsigned seat, laprf::PassFinder::Pass* out) {
+    if (seat >= kSeats || common_.mode != Mode::Manual || !waiting(seats_[seat], seats_[seat].lastUs)) return false;
+    handOver(seats_[seat], out);
     return true;
 }
 
@@ -410,6 +421,7 @@ void Detector::retuned(unsigned seat) {
     s.hasCalAt = s.hasFloor = s.sampled = false;
     clear(s);
     s.finder.reset();
+    s.shape = Shape();
 }
 
 size_t Detector::serialize(uint8_t* out) const {

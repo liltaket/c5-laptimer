@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds and runs the PC tests of the base station: its link logic against
 # the timer's own gate link code, paired and not, and many of them on one
-# channel, the modem's UART frames, its own update, lap times for goggles,
+# channel, a scoring program with everything on the way going wrong, the modem's UART frames, its own update, lap times for goggles,
 # splits and speeds on a course, the web server's silent connections and its
 # held answers, how a stuck USB endpoint looks, and the simulator receiver:
 # its radio protocol against the vectors in elrs_vectors/, its clock, the game
@@ -39,6 +39,9 @@ fi
     ../firmware/src/laprf_usb.cpp ../firmware/src/laprf_outbox.cpp test/test_base_link.cpp -o "$out/test_base_link"
 "$CXX" "${flags[@]}" common/base_link.cpp common/base_api.cpp "${laps[@]}" common/turns.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp "${seal[@]}" ../firmware/src/lora_air.cpp ../firmware/src/ota_proto.cpp \
     ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/race_json.cpp ../firmware/src/form.cpp ../firmware/src/channel_finder.cpp ../firmware/src/who_flies.cpp ../firmware/src/detect.cpp ../firmware/src/auto_finder.cpp ../firmware/src/pass_shape.cpp ../firmware/src/detect_json.cpp ../firmware/src/wall_time.cpp \
+    ../firmware/src/laprf_usb.cpp ../firmware/src/laprf_outbox.cpp test/test_rough_bridge.cpp -o "$out/test_rough_bridge"
+"$CXX" "${flags[@]}" common/base_link.cpp common/base_api.cpp "${laps[@]}" common/turns.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp "${seal[@]}" ../firmware/src/lora_air.cpp ../firmware/src/ota_proto.cpp \
+    ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/race_json.cpp ../firmware/src/form.cpp ../firmware/src/channel_finder.cpp ../firmware/src/who_flies.cpp ../firmware/src/detect.cpp ../firmware/src/auto_finder.cpp ../firmware/src/pass_shape.cpp ../firmware/src/detect_json.cpp ../firmware/src/wall_time.cpp \
     ../firmware/src/laprf_usb.cpp ../firmware/src/laprf_outbox.cpp test/test_paired_link.cpp -o "$out/test_paired_link"
 "$CXX" "${flags[@]}" common/base_link.cpp common/base_api.cpp "${laps[@]}" common/turns.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp "${seal[@]}" ../firmware/src/lora_air.cpp ../firmware/src/ota_proto.cpp \
     ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/race_json.cpp ../firmware/src/form.cpp ../firmware/src/channel_finder.cpp ../firmware/src/who_flies.cpp ../firmware/src/detect.cpp ../firmware/src/auto_finder.cpp ../firmware/src/pass_shape.cpp ../firmware/src/detect_json.cpp ../firmware/src/wall_time.cpp \
@@ -54,10 +57,14 @@ fi
 "$CXX" "${flags[@]}" common/goggles.cpp common/base_link.cpp common/base_api.cpp "${laps[@]}" common/turns.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp "${seal[@]}" ../firmware/src/lora_air.cpp \
     ../firmware/src/ota_proto.cpp ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/race_json.cpp ../firmware/src/form.cpp ../firmware/src/channel_finder.cpp ../firmware/src/who_flies.cpp ../firmware/src/detect.cpp ../firmware/src/auto_finder.cpp ../firmware/src/pass_shape.cpp ../firmware/src/detect_json.cpp ../firmware/src/wall_time.cpp \
     ../firmware/src/laprf_usb.cpp test/test_goggles.cpp -o "$out/test_goggles"
+"$CXX" "${flags[@]}" common/splits.cpp test/test_rough_course.cpp -o "$out/test_rough_course"
 "$CXX" "${flags[@]}" common/splits.cpp test/test_splits.cpp -o "$out/test_splits"
 "$CXX" "${flags[@]}" common/course_board.cpp common/splits.cpp "${pair[@]}" common/base_link.cpp common/base_api.cpp "${laps[@]}" common/turns.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp "${seal[@]}" ../firmware/src/lora_air.cpp \
     ../firmware/src/ota_proto.cpp ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/race_json.cpp ../firmware/src/form.cpp ../firmware/src/channel_finder.cpp ../firmware/src/who_flies.cpp ../firmware/src/detect.cpp ../firmware/src/auto_finder.cpp ../firmware/src/pass_shape.cpp ../firmware/src/detect_json.cpp ../firmware/src/wall_time.cpp \
     ../firmware/src/laprf_usb.cpp test/test_course.cpp -o "$out/test_course"
+"$CXX" "${flags[@]}" common/course_board.cpp common/splits.cpp "${pair[@]}" common/base_link.cpp common/base_api.cpp "${laps[@]}" common/turns.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp "${seal[@]}" ../firmware/src/lora_air.cpp \
+    ../firmware/src/ota_proto.cpp ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/race_json.cpp ../firmware/src/form.cpp ../firmware/src/channel_finder.cpp ../firmware/src/who_flies.cpp ../firmware/src/detect.cpp ../firmware/src/auto_finder.cpp ../firmware/src/pass_shape.cpp ../firmware/src/detect_json.cpp ../firmware/src/wall_time.cpp \
+    ../firmware/src/laprf_usb.cpp test/test_rough_board.cpp -o "$out/test_rough_board"
 "$CXX" "${flags[@]}" "${laps[@]}" ../firmware/src/lap_saver.cpp ../firmware/src/mode_saver.cpp ../firmware/src/wall_time.cpp ../firmware/src/form.cpp test/test_lap_copy.cpp -o "$out/test_lap_copy"
 "$CXX" "${flags[@]}" test/test_erase_ahead.cpp -o "$out/test_erase_ahead"
 "$CXX" "${flags[@]}" test/test_silent_clients.cpp -o "$out/test_silent_clients"
@@ -75,6 +82,7 @@ fi
     common/elrs_air.cpp common/elrs_follow.cpp ../firmware/src/lora_air.cpp test/test_receiver.cpp -o "$out/test_receiver"
 "$out/test_modem_frame"
 "$out/test_base_link"
+"$out/test_rough_bridge"
 "$out/test_paired_link"
 "$out/test_shared_air"
 "$out/test_pairs"
@@ -85,6 +93,8 @@ fi
 "$out/test_goggles"
 "$out/test_splits"
 "$out/test_course"
+"$out/test_rough_course"
+"$out/test_rough_board"
 "$out/test_silent_clients"
 "$out/test_held_answers"
 "$out/test_usb_stuck"

@@ -652,12 +652,15 @@ bool Core::handlePacket(uint16_t type, const uint8_t* payload, size_t size, uint
             for (unsigned i = 0; i < kSeats; ++i) {
                 const Setup& old = seats_[i];
                 const Setup& next = staged[i];
-                if (!(old == next)) {
-                    // Only this seat: the others may be in the middle of a pass.
+                const bool tuned = old.enabled != next.enabled || old.frequency != next.frequency;
+                // Only this seat: the others may be in the middle of a pass.
+                if (tuned || old.gain != next.gain || (old.threshold != next.threshold && finder_ && finder_->usesThreshold())) {
+                    PassFinder::Pass pass;
+                    if (finder_ && finder_->last(i, &pass)) reportPass((uint8_t)i, pass.peakUs, pass.peak);
                     seats_[i].settleStartUs = nowUs;
                     if (finder_) finder_->stop(i, true);
                 }
-                if (old.enabled != next.enabled || old.frequency != next.frequency) tuneChange = true;
+                tuneChange |= tuned;
                 if (old.gain != next.gain) gainChange = true;
                 // Turning a seat off and on (a heat without it) keeps what
                 // its finder learned; another channel or gain does not.

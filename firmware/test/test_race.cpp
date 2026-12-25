@@ -325,6 +325,10 @@ static void json() {
     CHECK(racejson::fromForm("cmd=format&rank=worst", f) && f == before);
     CHECK(racejson::fromForm("cmd=format&holeshot=2", f) && f == before);
     CHECK(racejson::fromForm("cmd=format&laps=3x", f) && f == before);   // not a number
+    CHECK(racejson::fromForm("cmd=format&laps=0000000000000005&mins=7", f) && f == before);
+    CHECK(racejson::fromForm("cmd=format&rank=the best of three&mins=7", f) && f == before);
+    uint32_t left;
+    CHECK(racejson::startBy("cmd=start&by=00000000000001000", 500, &left));
     CHECK(!racejson::fromForm("cmd=format&holeshot=0&laps=10", f) && !f.holeshot && f.laps == 10);
 }
 

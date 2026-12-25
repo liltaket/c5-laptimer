@@ -7,6 +7,8 @@
 
 namespace form {
 
+// Whether key is there, however long its value, or whatever it is.
+bool has(const char* form, const char* key);
 // The value of key, false if absent or longer than cap - 1.
 bool text(const char* form, const char* key, char* out, size_t cap);
 // False if absent or not a whole number.

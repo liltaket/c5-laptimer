@@ -188,6 +188,8 @@ public:
     void stop(unsigned seat, bool armed) override;
     void retuned(unsigned seat) override;
     float enter(unsigned seat, float threshold) const override;
+    bool last(unsigned seat, laprf::PassFinder::Pass* out) override;
+    bool usesThreshold() const override { return common_.mode == Mode::Manual; }
 
 private:
     // Widest first, for no gaps.
@@ -232,6 +234,7 @@ private:
     bool sampleManual(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFinder::Pass* out);
     bool waiting(const Seat& s, uint64_t nowUs) const { return s.waits && nowUs - s.waitUs < kWaitUs; }
     bool timed(Seat& s, uint64_t tUs, laprf::PassFinder::Pass* out);
+    void handOver(Seat& s, laprf::PassFinder::Pass* out);
     bool sampleFinder(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFinder::Pass* out);
     void agree(Seat& s, const AutoFinder::Pass& p);
     SeatState stateOf(const Seat& s) const;

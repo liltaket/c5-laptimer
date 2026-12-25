@@ -212,8 +212,9 @@ Tested on a PC with the code of both ends, not on the hardware yet.
   passes are the timer's, with the timer's own times, every pass made since
   the program connected, also
   those the link brings late after an outage. A program that was away (its
-  connection dropped, or the base station restarted) also gets the passes
-  it missed, up to a minute old. Frequencies and trigger levels
+  connection dropped, or the base station or the timer restarted) also gets
+  the passes it missed, up to a minute old. Those it should have had and
+  cannot get are counted: `laprf.lost` in `/api/station`. Frequencies and trigger levels
   set there are sent to the timer until it has them, also when it was off or
   restarted meanwhile, and changes made elsewhere reach the
   program the next time it reads the seats. While the program runs a race,

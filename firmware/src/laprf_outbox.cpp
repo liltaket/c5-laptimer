@@ -76,6 +76,7 @@ bool Outbox::pushPassing(const uint8_t* frame, size_t size, uint64_t nowUs) {
     }
     retire();
     if (end_ - first_ == kPassings) {
+        ++stats_.expired;
         if (open_) {
             // The client has not taken eight passings: it is not reading.
             overflow_ = true;
@@ -85,7 +86,6 @@ bool Outbox::pushPassing(const uint8_t* frame, size_t size, uint64_t nowUs) {
         }
         // No client: keep the newest. Nothing is being sent while closed.
         ++first_;
-        ++stats_.expired;
     }
     Passing& p = passings_[end_ % kPassings];
     p.atUs = nowUs;

@@ -105,7 +105,7 @@ private:
         bool followed = false;  // at ms
     };
     // timeMs: from that timer's clock to the lap timer's.
-    void tell(Told& t, const base::Link& link, uint32_t timeMs, uint32_t nowMs);
+    void tell(Told& t, const base::Link& link, uint32_t timeMs);
     Told lap_, others_[kTimers - 1];
     uint16_t boot_ = 0;
     uint32_t sum_ = 0;       // of the rules the laps were made by

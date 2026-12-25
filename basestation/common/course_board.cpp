@@ -39,14 +39,6 @@ bool metres(const char* t, uint32_t* dm) {
     return true;
 }
 
-// Whether the key is there, however long its value.
-bool has(const char* form, const char* key) {
-    const size_t n = strlen(key);
-    for (const char* p = form; p; p = strchr(p, '&'), p = p ? p + 1 : p)
-        if (!strncmp(p, key, n) && p[n] == '=') return true;
-    return false;
-}
-
 bool idOf(const char* t, uint32_t* id) {
     char* end;
     if (strlen(t) != 8 || strspn(t, "0123456789ABCDEFabcdef") != 8) return false;
@@ -75,12 +67,12 @@ const char* Board::read(const char* form, Course* to) {
         if (!form::text(form, key, text, sizeof text)) text[0] = 0;
         if (text[0] ? !idOf(text, &t.id) : i > 0) return "need an id for each timer, as /api/pair has it; only the lap timer may be without";
         snprintf(key, sizeof key, "name%u", i);
-        if (has(form, key)) {
+        if (form::has(form, key)) {
             if (!form::text(form, key, t.name, sizeof t.name) || (t.name[0] && !pairing::goodName(t.name)))
                 return "a name is 20 bytes at most, without quotes or &";
         }
         snprintf(key, sizeof key, "m%u", i);
-        if (has(form, key)) {
+        if (form::has(form, key)) {
             if (!form::text(form, key, text, sizeof text) || (text[0] && !metres(text, &t.dm))) return "metres are 1 to 5000, with one decimal at most";
         }
     }
@@ -201,7 +193,7 @@ void Board::follow(const base::Link& link, uint32_t timer, uint32_t minLapMs, ui
     }
     if (!splits_.course().n) return;
     if (const uint32_t sum = rulesSum(); sum != sum_) sum_ = sum, splits_.rulesChanged();
-    tell(lap_, link, 0, nowMs);
+    tell(lap_, link, 0);
     splits_.work();
 }
 
@@ -222,10 +214,10 @@ void Board::followOther(const base::Link& link, uint32_t timer, uint32_t nowMs) 
     }
     t.followed = true;
     t.ms = nowMs;
-    tell(t, link, mine - lap, nowMs);
+    tell(t, link, mine - lap);
 }
 
-void Board::tell(Told& t, const base::Link& link, uint32_t timeMs, uint32_t nowMs) {
+void Board::tell(Told& t, const base::Link& link, uint32_t timeMs) {
     if (splits_.starts() != t.starts) t.starts = splits_.starts(), t.next = 1, t.again = 0;
     if (link.channelsFound() != t.channels) t.channels = link.channelsFound(), t.next = 1;
     const gate::Detect* detect = link.detect();
@@ -258,10 +250,8 @@ void Board::tell(Told& t, const base::Link& link, uint32_t timeMs, uint32_t nowM
         else if (t.next >= t.howFrom) p.offCm = offCm(gate::commonSettings(*detect), s->peak, slots[p.seat].threshold);
         splits_.passed(p);
     }
-    uint32_t offset;
-    if (t.next > link.passCount() && !link.waiting() && link.heardWithin(nowMs, kFollowMs) && link.toLocalMs(0, &offset) &&
-        nowMs - offset > base::kTellMs)
-        splits_.heard(t.timer, nowMs - offset - base::kTellMs + timeMs);
+    uint32_t ms;
+    if (t.next > link.passCount() && link.sentUpTo(&ms)) splits_.heard(t.timer, ms + timeMs);
 }
 
 bool Board::tag(char out[kTag]) const {
@@ -277,7 +267,7 @@ int Board::api(const char* method, const char* path, const char* form, char* out
     if (!strcmp(method, "POST")) {
         uint32_t named;
         char id[16];
-        const bool other = splits && has(form, "timer") && (!form::text(form, "timer", id, sizeof id) || !idOf(id, &named) || named != lap_.timer);
+        const bool other = splits && form::has(form, "timer") && (!form::text(form, "timer", id, sizeof id) || !idOf(id, &named) || named != lap_.timer);
         const char* why = other ? "another timer is in use now" : splits ? takeOut(form) : change(form);
         if (other) j.add("{\"ok\":false,\"error\":\"%s\",\"other_timer\":true,\"timer_id\":\"%08lX\"}", why, (unsigned long)lap_.timer);
         else if (why) j.add("{\"ok\":false,\"error\":\"%s\"}", why);

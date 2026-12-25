@@ -5,23 +5,27 @@
 
 namespace form {
 
+namespace {
+
+// The value of key, up to the next &. Null: absent.
+const char* valueOf(const char* form, const char* key) {
+    const size_t k = strlen(key);
+    for (const char* p = form; p; p = strchr(p, '&'), p = p ? p + 1 : p)
+        if (!strncmp(p, key, k) && p[k] == '=') return p + k + 1;
+    return nullptr;
+}
+
+}  // namespace
+
+bool has(const char* form, const char* key) { return valueOf(form, key); }
+
 bool text(const char* form, const char* key, char* out, size_t cap) {
-    if (!form || !cap) return false;
-    size_t k = strlen(key);
-    for (const char* p = form; *p;) {
-        if (!strncmp(p, key, k) && p[k] == '=') {
-            p += k + 1;
-            size_t n = strcspn(p, "&");
-            if (n >= cap) return false;
-            memcpy(out, p, n);
-            out[n] = 0;
-            return true;
-        }
-        const char* amp = strchr(p, '&');
-        if (!amp) break;
-        p = amp + 1;
-    }
-    return false;
+    const char* v = valueOf(form, key);
+    const size_t n = v ? strcspn(v, "&") : 0;
+    if (!v || n >= cap) return false;
+    memcpy(out, v, n);
+    out[n] = 0;
+    return true;
 }
 
 bool integer(const char* form, const char* key, long* out) {

@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <initializer_list>
+
 #include "detect.h"
 #include "detect_json.h"
 
@@ -71,6 +73,12 @@ void forms() {
     CHECK(!strcmp(detectjson::changeFromForm("cmd=detect&peak=3000", &c), "own and peak need a seat"));
     CHECK(!strcmp(detectjson::changeFromForm("cmd=detect&seat=1&peak=5000", &c), "peak must be 0-4095"));
     CHECK(!strcmp(detectjson::changeFromForm("cmd=detect", &c), "nothing to change"));
+    // What cannot be read is not left out: the rest would be done without it, or for every seat.
+    for (const char* bad : {"seat=x&sens=900", "seat=&sens=900", "seat=00000000000000003&sens=900", "sens=9O0&adapt=0", "adapt=yes&sens=900",
+                            "drop=1.5&sens=900", "seat=1&peak=&own=1", "mode=automatic&adapt=0"}) {
+        c = {};
+        CHECK(detectjson::changeFromForm(bad, &c) && !c.has);
+    }
 
     CHECK(!detectjson::calibrationFromForm("cmd=calibrate&seat=all&step=fly", detect::Mode::Tuned, 0x05, &c));
     CHECK(c.calibrate && c.seats == 0x05 && c.step == detect::Step::Fly);

@@ -45,7 +45,14 @@ it on every push.
 | `test_mode_saver.cpp` | the power modes on flash (`mode_saver.cpp`): changes, starts that ended without a word, a flat battery, wear; and `/api/modes` (`mode_json.cpp`) |
 | `test_lend.cpp` | the scan stepping aside for the tasks below it (`lend.cpp`), with a task above it coming in at every microsecond |
 | `test_race.cpp` | the timer's own race: laps, the end of a round, auto-start (`race_logic.h`) |
+| `test_rough_signal.cpp` | the whole pass detection on bad signals: Wi-Fi, readings that jump, stick or are missing, neighbours, slow and very fast passes, seats changed in the middle; missed, false and double passes |
+| `test_rough_client.cpp` | LapRF clients that send rubbish, read nothing and vanish, against the core and its queue: each pass comes once or is counted |
+| `test_rough_race.cpp` | the race session with everything in any order, against a second count of the laps (`race_logic.h`) |
+| `test_rough_clock.cpp` | the time of day over weeks, with sources that come, go and lie (`wall_time.cpp`, `ntp_logic.cpp`) |
 | `test_rssi_record.py` | recording a timer's signal and replaying it (`tools/rssi_record.py`, `pass_replay.cpp`) |
+
+The `test_rough_` ones go by random numbers that repeat. More of them, from
+another start: `.pio/test/test_rough_race 5000 1000`.
 
 ## Real laps
 

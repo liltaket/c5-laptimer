@@ -32,7 +32,7 @@ public:
     // start and end marks escaped in the worst case.
     static constexpr size_t kPassingBytes = 80;
     // A passing older than this is not sent to a new client.
-    static constexpr uint64_t kPassingKeepUs = 30000000;
+    static constexpr uint64_t kPassingKeepUs = 60000000;
 
     // Bytes the socket took (0 if it would block), or negative on an error.
     typedef int (*Send)(void* context, const uint8_t* data, size_t size);

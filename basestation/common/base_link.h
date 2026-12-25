@@ -448,6 +448,8 @@ public:
     // the two crystals drift apart. A reply's time on the air is not in it, or
     // two timers' clocks would differ by how long theirs are.
     bool toLocalMs(uint32_t timerMs, uint32_t* localMs) const;
+    // Of a pass, also one from the timer's start before this one.
+    bool toLocalMs(const StoredPass& p, uint32_t* localMs) const;
     // All passes up to then, on the timer's clock, are here; false: not known.
     bool sentUpTo(uint32_t* timerMs) const {
         if (!haveOffset_ || !haveEmpty_ || emptyMs_ - offset_ < kTellMs) return false;
@@ -592,6 +594,8 @@ private:
     uint32_t timerMs_ = 0, timerAtMs_ = 0, raceStartMs_ = 0;
     bool haveOffset_ = false;
     uint32_t offset_ = 0, offsetAtMs_ = 0;   // this clock minus the timer's
+    uint16_t bootBefore_ = 0;       // its start before this one, if the clock of that was known
+    uint32_t offsetBefore_ = 0;
     bool haveEmpty_ = false;   // it last had no pass to send at emptyMs_, here
     uint32_t emptyMs_ = 0;
     bool haveStatus_ = false, haveLevels_ = false, havePower_ = false, haveSaving_ = false;
