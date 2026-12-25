@@ -1729,7 +1729,7 @@ static void testBridgePassesAfterRestart() {
         for (unsigned i = 0; i < 40; ++i) t.station.addPass((uint8_t)(i % 8), 30000 + i * 500, 900);
         a.run(3000);
         bridge::Mark mark{};
-        mark.boot = 73, mark.id = 28, mark.client = true;
+        mark.timer = a.link.net(), mark.boot = 73, mark.id = 28, mark.client = true;
         Air air2(&t);
         air2.now = a.now;
         Bridge b(air2.now);
@@ -1742,6 +1742,26 @@ static void testBridgePassesAfterRestart() {
         std::vector<Bridge::Got> got = b.passes();
         CHECK(got.size() == 13 && b.drops == 0);
         for (unsigned i = 0; i < got.size(); ++i) CHECK(got[i].seat == (i < 12 ? (28 + i) % 8 : 7) + 1);
+    }
+    // It starts again with another timer in use, which can have the same number
+    // of its start: that one's passes are the program's from now on.
+    for (uint16_t boot : {73, 74}) {
+        Timer t(boot);
+        Air a(&t);
+        for (unsigned i = 0; i < 10; ++i) t.station.addPass(0, 30000 + i * 500, 900);
+        a.run(3000);
+        bridge::Mark mark{};
+        mark.timer = 0x80112233, mark.boot = 73, mark.id = 28, mark.client = true;
+        Bridge b(a.now);
+        b.feed.resume(mark);
+        b.open(a.now);
+        b.setClock(1798000000000ull);
+        b.run(a, 1000);
+        for (unsigned i = 1; i < 5; ++i) t.station.addPass((uint8_t)i, t.state.nowMs, 900), b.run(a, 500);
+        std::vector<Bridge::Got> got = b.passes();
+        CHECK(got.size() == 4 && b.feed.lost() == 0 && b.feed.skipped() == 10);
+        for (unsigned i = 0; i < got.size(); ++i) CHECK(got[i].seat == i + 2);
+        CHECK(b.mark().timer == a.link.net() && b.mark().boot == boot && b.mark().id == 14);
     }
     // A program that never sets the clock gets them all the same.
     Timer t(72);
