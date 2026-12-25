@@ -22,6 +22,12 @@ unsigned Turns::places(uint32_t nowMs) const {
     return n ? n - 1 : 0;
 }
 
+bool Turns::alone(uint32_t nowMs) const {
+    for (const Place& p : ring_)
+        if (about(p, nowMs)) return false;
+    return !unheard(nowMs);
+}
+
 bool Turns::ownBeside(uint16_t net, uint32_t nowMs) const {
     for (const Place& p : ring_)
         if (p.own && p.net != net && there(p, nowMs)) return true;
@@ -32,7 +38,7 @@ bool Turns::ownBeside(uint16_t net, uint32_t nowMs) const {
 unsigned Turns::unheard(uint32_t nowMs) const {
     unsigned told = 0, heard = 0;   // its own among them
     const auto known = [&](const Place& p) {
-        return there(p, nowMs) || (p.net && !p.own && p.khz == khz_ && nowMs - p.heardMs < kKnownMs);
+        return there(p, nowMs) || about(p, nowMs);
     };
     for (const Place& p : ring_) {
         if (!known(p)) continue;
@@ -63,8 +69,10 @@ void Turns::tune(uint32_t khz, uint32_t nowMs) {
     if (khz == khz_) return;
     khz_ = khz;
     // What is left from longer ago says nothing any more, nor what a timer told then.
-    for (Place& p : ring_)
+    for (Place& p : ring_) {
         if (!p.net || (p.khz == khz && nowMs - p.heardMs >= kKnownMs)) p = Place();
+        else if (p.own && !there(p, nowMs)) p.told = 0;
+    }
     ring_[0].used = true;
     have_ = company_ && nowMs - companyMs_ < kThereMs;
     sinceMs_ = nowMs;
@@ -111,7 +119,7 @@ void Turns::polled(uint16_t net, bool own, uint32_t nowMs) {
     }
     Place& p = place(net, nowMs);
     p.own = own;
-    // Its own has no place but from an answer: else perhaps nobody has heard it.
+    // Its own first has one from an answer: else perhaps nobody has heard it.
     if (!own) p.again = there(p, nowMs), p.heard = true, p.heardMs = nowMs;
     p.skipped = 0;
     p.asked = false;
@@ -238,11 +246,19 @@ bool Turns::mine(uint16_t net, uint32_t nowMs) {
     const bool met = anyLost_ && nowMs - lostMs_ < kMetMs;
     if (alone && (near_ || lost_ || !met || !in(ring_[0], nowMs) || since >= kGuestSlotMs)) return next == &me;
     if (place) {
+        // Nobody heard since a poll in vain, though others have turns: perhaps
+        // one of them begins at the same moment each time.
+        uint32_t turnSince = since;
+        if (lost_ && !heardSince_ && others(nowMs)) {
+            if (tossMs_ != freeMs_) tossMs_ = freeMs_, laterMs_ = rnd() % 3 * kApartMs;
+            if (since < laterMs_) return false;
+            turnSince -= laterMs_;
+        }
         // The first of its own places whose turn it is and that has a use for it.
         const Place* turn = nullptr;
         for (const Place& p : ring_)
             if (p.own && in(p, nowMs) && (wants(p, nowMs) || guest) && (!turn || steps(p.net) < steps(turn->net)) &&
-                turnOf(p.net, since, nowMs))
+                turnOf(p.net, turnSince, nowMs))
                 turn = &p;
         if (!turn) return false;
         const bool lends = guest && (!wants(*turn, nowMs) || nowMs - guest->sinceMs >= kOwnWaitMs);

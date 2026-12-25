@@ -19,7 +19,9 @@
 // already gives it to another timer of its own instead.
 //
 // Two whose polls met both hear nothing, and go on with the next in the ring as
-// if nobody had answered.
+// if nobody had answered. Each has itself as the last one, so they would meet
+// again and again: who asked in vain and has heard nobody since, though others
+// have turns, begins at its turn, or once or twice kApartMs later, by chance.
 //
 // A timer that is off is greeted (a hello) now and then, and has no place: its
 // turns would go by unused. An answer gives it one.
@@ -65,8 +67,8 @@ public:
     unsigned others(uint32_t nowMs) const;
     unsigned places(uint32_t nowMs) const;
     // No other set is on the channel, as far as this one and its timers hear,
-    // and none was heard lately on any.
-    bool alone(uint32_t nowMs) const { return !others(nowMs) && !unheard(nowMs) && !(company_ && nowMs - companyMs_ < kKnownMs); }
+    // nor was there one within kKnownMs.
+    bool alone(uint32_t nowMs) const;
     // The last poll had no answer, whoever it was to.
     bool lost() const { return lost_; }
     // At the faster speed (crew.h) nobody else can hear a turn offered, and
@@ -84,6 +86,7 @@ public:
     uint32_t khz() const { return khz_; }
 
     static constexpr uint32_t kSlotMs = 400;    // a poll and its answer, and the time to have heard one of them
+    static constexpr uint32_t kApartMs = 200;   // the longest poll and the time to have heard it, for two that did not begin in quite the same moment
     static constexpr uint32_t kLateMs = 15;     // later than this into its slot nobody starts
     static constexpr uint32_t kThereMs = 30000;
     static constexpr uint32_t kOfferMs = 1000;
@@ -139,8 +142,11 @@ private:
     uint32_t letGo_ = 0;       // so many of the guest's turns more
     uint32_t triedMs_ = 0;     // the guest's turn looked at last, and whether it is taken
     bool try_ = false;
+    uint32_t tossMs_ = 0, laterMs_ = 0;   // so much later it begins after the exchange that ended at tossMs_
     uint32_t rnd();
     bool there(const Place& p, uint32_t nowMs) const { return p.net && p.khz == khz_ && p.heard && !p.greeted && nowMs - p.heardMs < (p.again ? kThereMs : kOnceMs); }
+    // Another's, heard lately on this channel.
+    bool about(const Place& p, uint32_t nowMs) const { return p.net && !p.own && p.khz == khz_ && nowMs - p.heardMs < kKnownMs; }
     bool in(const Place& p, uint32_t nowMs) const {
         if (p.used && !p.net) return freeMs_ - p.leftMs >= kGuestMs;   // due when the pause began, for everybody
         return there(p, nowMs) && (p.skipped < kSkips || nowMs - p.leftMs >= kOfferMs);

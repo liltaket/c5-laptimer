@@ -116,8 +116,8 @@ constexpr uint32_t kLentGapMs = 5000;    // from one word about a loan to the ne
 // One that does not answer takes time from the others of this base station that
 // do: after kBesideTries in vain it is asked every kBesideGapMs or so (crew.h),
 // and the one in use, whose laps the page shows, every kBesideUseMs: on its own channel
-// and on everybody's in turn, so on each about every 4 s. While another set is
-// heard, kBesideSetsMs, and on everybody's one time in five.
+// and on everybody's in turn, so on each about every 4 s. While another set's timer
+// answers, kBesideSetsMs, and on everybody's one time in five.
 constexpr uint32_t kBesideGapMs = 15000, kBesideUseMs = 1500;
 constexpr uint32_t kBesideSetsMs = 5000;
 constexpr unsigned kBesideTries = 15;
