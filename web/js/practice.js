@@ -19,17 +19,18 @@ function practiceStats() {
   return v;
 }
 function lastSays(r, fastest) {
-  const prev = r.laps.slice(0, -1), prevBest = prev.length ? Math.min(...prev) : 0;
-  r.fastLast = !!r.last && r.last === fastest;
-  r.pb = !!r.last && (!prevBest || r.last < prevBest);
+  const prevBest = bestOf(r.sure.slice(0, -1)); r.unsure = !!r.last && !r.sure.at(-1);
+  r.fastLast = !!r.last && !r.unsure && r.last === fastest;
+  r.pb = !!r.last && !r.unsure && (!prevBest || r.last < prevBest);
   r.delta = r.last && prevBest ? r.last - prevBest : null;
 }
 // The last lap against the pilot's best before it: Fastest of all, a personal best, or how far off.
-const deltaOf = r => !r.last ? ["", ""] : r.fastLast ? ["Fastest", "fast"] : r.pb ? ["PB", "pb"] : r.delta != null ? [`+${(r.delta / 1000).toFixed(2)}`, ""] : ["", ""];
+const deltaOf = r => !r.last ? ["", ""] : r.unsure ? ["?", ""] : r.fastLast ? ["Fastest", "fast"] : r.pb ? ["PB", "pb"] : r.delta != null ? [`+${(r.delta / 1000).toFixed(2)}`, ""] : ["", ""];
 function sparkBars(r, n = 12) {
   const L = r.laps.slice(-n); if (L.length < 2) return "";
   const hi = Math.max(...L), lo = Math.min(...L);
-  return L.map((l, i) => `<i class="${l === r.best ? (r.isFast ? "fast" : "pb") : i === L.length - 1 ? "last" : ""}" style="height:${25 + 75 * (hi - l) / (hi - lo || 1)}%"></i>`).join("");
+  const sure = r.sure.slice(-n);
+  return L.map((l, i) => `<i class="${!sure[i] ? "unsure" : l === r.best ? (r.isFast ? "fast" : "pb") : i === L.length - 1 ? "last" : ""}" style="height:${25 + 75 * (hi - l) / (hi - lo || 1)}%"></i>`).join("");
 }
 function renderPractice() { keepFocus(drawPractice); }
 function drawPractice() {
@@ -41,9 +42,9 @@ function drawPractice() {
       <div class="sb-stat fastest"><span class="sb-k">Fastest lap</span><b class="t" id="p-fast">–</b></div>
       <div class="sb-acts">
         <div class="rules"><button class="btn" data-pact="rules" aria-expanded="${rulesOpen}">Laps ${sec1(prefs.minLap)}–${prefs.maxLap / 1000} s</button>
-          <div class="rulespop" ${rulesOpen ? "" : "hidden"}><p>A pass sooner than the shortest lap is ignored. A gap over the longest is a landing: the next pass starts a new run. A pass too many? Tap the lap in the pilot's list.</p>
-            <div class="field"><span>Shortest lap</span>${stepper('data-cstep="minLap"', `${sec1(prefs.minLap)} s`, "shortest lap")}</div>
-            <div class="field"><span>Longest lap</span>${stepper('data-cstep="maxLap"', `${prefs.maxLap / 1000} s`, "longest lap")}</div></div></div>
+          <div class="rulespop" ${rulesOpen ? "" : "hidden"}>
+            ${shortestField('data-cstep="minLap"', prefs.minLap)}
+            <div class="field"><span>Longest lap<small>Longer starts a new run</small></span>${stepper('data-cstep="maxLap"', `${prefs.maxLap / 1000} s`, "longest lap")}</div></div></div>
         <button class="btn" data-act="pstop" id="p-stop" hidden>Stop</button>
         <button class="btn dark" data-act="clear" id="p-sessbtn" ${online() && !receiverDown() ? "" : "disabled"}>Start session</button>
       </div>
@@ -86,16 +87,36 @@ function pilotEl(p, kind) {
       <span class="lst"><b class="t" data-f="last"></b><span class="dl t" data-f="dl"></span></span>`;
   pEls.set(p.key, el); return el;
 }
-// Every lap, the latest first, with the runs apart.
+// The setting is worded alike in Practice and beside the race. Each has its own time.
+const shortestField = (attrs, ms, least) => `<div class="field"><span>Shortest lap<small>Sooner is not counted</small></span>${stepper(attrs, `${sec1(ms)} s`, "shortest lap", least)}</div>`;
+// What a lap in a list offers: it goes with one press, and stands there struck out until it is put back. id: the pass that
+// ends it, so its time joins the next lap's. One that the timer doubts can be kept, too.
+const CUT = icon('<path d="M7 7l10 10M17 7 7 17"/>', 16), KEEP = icon('<path d="M5 12.5l4.5 4.5L19 7.5"/>', 16), BACK = icon('<path d="M9 7 4.5 11.5 9 16M5 11.5h9a5 5 0 0 1 0 10h-2"/>', 16);
+const lapActs = (id, what, doubt) => `<span class="la">${doubt ? `<button data-keep="${id}" aria-label="Keep ${what}" title="Keep">${KEEP}</button>` : ""}<button data-cut="${id}" aria-label="Remove ${what}" title="Remove">${CUT}</button></span>`;
+const lapBack = id => `<span class="la"><button data-putback="${id}" aria-label="Put the lap back" title="Put back">${BACK}</button></span>`;
+const byTime = (a, b) => a.ms - b.ms;
+const lapSay = (ms, best, unsure) => unsure ? "?" : ms === best ? "best" : `+${((ms - best) / 1000).toFixed(2)}`;
+// Every lap, the latest first, with the runs apart. The buttons of a lap that begins with a doubted start are for that start.
 function lapList(r) {
-  let n = 0; const out = r.at.out?.length;
-  return r.at.slice(1).map(x => x.lap ? `<li class="${x.lap === r.best ? (r.isFast ? "fast" : "pb") : ""}"><button data-lap="${passId(x)}"><span>Lap ${++n}</span><em>${x.lap === r.best ? "best" : `+${((x.lap - r.best) / 1000).toFixed(2)}`}</em><b>${sec(x.lap)}</b></button></li>` : `<li class="brk">New run</li>`).reverse().join("")
-    + (out ? `<li class="brk">${out} pass${out > 1 ? "es" : ""} taken out<button class="lnk" data-putback="${esc(r.p.key)}">Put back</button></li>` : "");
+  let n = 0; const all = [...r.at.slice(1), ...(r.at.out || []).map(x => ({...x, gone: true}))].sort(byTime), before = x => r.at[r.at.findIndex(y => y.ms === x.ms) - 1];
+  return all.map(x => {
+    if (x.gone) return `<li class="struck"><span class="lx"><span>Removed</span><b>${x.lap ? sec(x.lap) : "start"}</b></span>${lapBack(passId(x))}</li>`;
+    if (!x.lap) return `<li class="brk">New run</li>`;
+    const was = before(x), on = !x.doubt && was.doubt && !was.lap ? was : x, cls = x.unsure ? `unsure ${on.doubt ? "asks" : ""}` : x.lap === r.best ? (r.isFast ? "fast" : "pb") : "";
+    return `<li class="${cls}"><button class="lx" data-lap="${passId(x)}"><span>Lap ${++n}</span><em>${lapSay(x.lap, r.best, x.unsure)}</em><b>${sec(x.lap)}</b></button>${lapActs(passId(on), `lap ${n}`, on.doubt)}</li>`;
+  }).reverse().join("");
 }
 // A pass too many makes two laps of one. A lap in the list opens to be joined with the one before it (the pass it began
 // with goes) or after it (the pass it ended with), each with the time it then has.
 let lapOpen = null, lapTurnAt = -Infinity;   // the pass its lap ended with; when the choice came or went
 function openLap(id) { lapOpen = id; lapTurnAt = Infinity; setTimeout(() => { lapTurnAt = performance.now(); }); renderSheet(); }
+// The button that takes it back comes where the finger is: the second tap of a double tap is not for it. Whoever uses keys goes on from there.
+let marked = {};
+function markLap(el) {
+  const {cut, keep, putback} = el.dataset, id = cut || keep || putback, held = el === document.activeElement; if (marked.id === id && (pressAt ?? performance.now()) - marked.at < TURN_MS) return;
+  if (keep) keepPass(id); else takeOut([id], !!cut); marked = {id, at: performance.now()};
+  if (held) document.querySelector(`[data-${cut ? "putback" : "cut"}="${id}"]`)?.focus({preventScroll: true});
+}
 function lapChoice(r, i, flying) {
   const at = r.at, end = at[i], n = at.slice(0, i + 1).filter(x => x.lap).length, first = !at[i - 1].lap, last = !at[i + 1]?.lap, over = ms => `${sec(ms)} is over the longest lap: neither counts`;
   const without = (x, k, whole, gone) => {   // k: the lap it joins, and how long they are together; or what becomes of a lap with none beside it
@@ -118,7 +139,7 @@ function fillPilot(el, r, hit) {
   if (f("dl") && f("dl").className !== `dl t ${dlc}`) f("dl").className = `dl t ${dlc}`;
   f("cur")?.classList.toggle("idle", r.cur == null); f("best")?.classList.toggle("fast", !!r.isFast);
   f("pos").classList.toggle("p1", r.pos === 1); if (f("legs")) morph(f("legs"), tileLegs(r));
-  const sk = `${r.at.length}|${r.best}|${r.isFast}|${r.at.out || ""}`;
+  const ask = r.at.some(x => x.doubt), sk = `${r.at.map(x => x.doubt ? 1 : 0).join("")}|${r.best}|${r.isFast}|${(r.at.out || []).map(passId)}`; el.classList.toggle("doubt", ask);
   if (el.dataset.sk !== sk) {
     el.dataset.sk = sk;
     if (f("spark")) f("spark").innerHTML = sparkBars(r);
@@ -151,7 +172,7 @@ function fillSpot(v) {
   box.style.cssText = h ? hue(h.seat) : "--c:var(--line)";
   f("tm").textContent = h?.lap ? sec(h.lap) : "–";
   const [tag, cls] = !h ? ["Waiting", ""] : !h.lap ? [r.at.length > 1 ? "New run" : "Start", ""]
-    : r.fastLast ? ["Fastest lap", "fast"] : r.pb ? ["Personal best", "pb"] : [`+${((h.lap - r.best) / 1000).toFixed(2)} to best`, ""];
+    : r.unsure ? ["?", ""] : r.fastLast ? ["Fastest lap", "fast"] : r.pb ? ["Personal best", "pb"] : [`+${((h.lap - r.best) / 1000).toFixed(2)} to best`, ""];
   f("tag").textContent = tag; f("tag").className = `tag t ${cls}`;
   f("prev").innerHTML = recent.slice(1).map(x => `<span>${chip(x.seat, slotsNow()[x.seat].mhz)}${x.r.p.id ? esc(x.r.p.name) : ""}<b class="t">${x.lap ? sec(x.lap) : "start"}</b></span>`).join("");
   if (hit) replay(box, "hit");
@@ -246,10 +267,12 @@ function drawSheet() {
   const got = raceLaps(sheetSeat);
   if (!got) return closeSheet();
   const {r, items} = got;
-  const L = items.filter(x => !x.brk).map(x => x.l), hi = Math.max(...L, 1), lo = Math.min(...L, hi);
+  const L = items.filter(x => x.n).map(x => x.l), hi = Math.max(...L, 1), lo = Math.min(...L, hi);
   showSheet(sheetSeat, `${esc(r.p.name)}'s laps`, `<div class="sh-head" style="${hue(r.p.seat)}">${chip(r.p.seat, r.p.mhz)}<b>${esc(r.p.name)}</b><small class="t">${r.p.mhz} MHz</small><button class="x" data-pact="close" aria-label="Close">✕</button></div>
     <div class="sh-stats"><span>Laps<b class="t">${r.n}</b></span><span>Best<b class="t ${r.isFast ? "fast" : ""}">${sec(r.best)}</b></span><span>Average<b class="t">${sec(r.avg)}</b></span><span>${r.any ? "Best 3" : "3 in a row"}<b class="t">${r.best3 ? sec(r.best3) : "–"}</b></span></div>
     <ul class="lapl">${items.length ? items.slice().reverse().map(x => x.brk ? `<li class="brk">${x.brk}</li>`
-      : `<li><span class="ln t">Lap ${x.n}</span><span class="ln t">P${x.pos}</span><span class="t">${sec(x.l)}</span><span class="bar ${x.l === r.best ? (r.isFast ? "fast" : "pb") : ""}" style="width:${20 + 80 * (x.l - lo) / (hi - lo || 1)}%"></span><span class="d t">${x.l === r.best ? "best" : `+${((x.l - r.best) / 1000).toFixed(2)}`}</span></li>${x.legs}`).join("")
+      : x.gone ? `<li class="struck"><span class="ln">Removed</span><span class="t">${sec(x.l)}</span>${lapBack(x.id)}</li>`
+      : !x.n ? `<li class="${x.doubt ? "unsure asks" : ""}"><span class="ln two">Holeshot</span><span class="t">${sec(x.l)}</span><span></span><span class="d">${x.doubt ? "?" : ""}</span>${lapActs(x.id, "the holeshot", x.doubt)}</li>`
+      : `<li class="${x.unsure ? `unsure ${x.doubt ? "asks" : ""}` : ""}"><span class="ln t">Lap ${x.n}</span><span class="ln t">P${x.pos}</span><span class="t">${sec(x.l)}</span><span class="bar ${x.unsure ? "" : x.l === r.best ? (r.isFast ? "fast" : "pb") : ""}" style="width:${20 + 80 * (x.l - lo) / (hi - lo || 1)}%"></span><span class="d t">${lapSay(x.l, r.best, x.unsure)}</span>${lapActs(x.id, `lap ${x.n}`, x.doubt)}</li>${x.legs}`).join("")
       : `<li class="brk">No laps yet.</li>`}</ul>`);
 }

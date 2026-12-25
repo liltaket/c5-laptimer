@@ -27,7 +27,7 @@ function itemsNow(as = kept?.as) {   // as: what the dongle has, for what is too
   // list of them, whole, is without that one.
   const all = timerId() && ties?.timers && !ties.damaged, goes = (b, k) => +b === boot() || keptOthers && b >= STARTS && (!!ties?.timers?.some(t => ofStart(b) === `/${t.id}`) || as?.[k] !== undefined && !all);
   for (const [b, log] of Object.entries(prefs.flew)) { const k = `flew${ofStart(b)}`; if (goes(b, k)) put(k, {boot: +b, log: shortFlew(log, l => JSON.stringify(l).length <= (+b === boot() ? KEPT_ITEM - 100 : othersMost))}); }
-  for (const [b, {out, ...x}] of Object.entries(prefs.session)) { const k = `session${ofStart(b)}`; if (goes(b, k)) put(k, {boot: +b, ...x, ...(out && {out: packOut(out)})}); }
+  for (const [b, {out, ok, ...x}] of Object.entries(prefs.session)) { const k = `session${ofStart(b)}`; if (goes(b, k)) put(k, {boot: +b, ...x, ...(out && {out: packOut(out)}), ...(ok && {ok: packOut(ok)})}); }
   // What names no timer, of an older page or of one that is not paired, stays as it is until the timer it is of is here at that start.
   if (keptOthers) for (const what of ["flew", "session"]) for (const k of [what, `${what}/00000000`]) if (out[k] === undefined && as?.[k] !== undefined) {
     const n = +/"boot":(\d+)/.exec(as[k])?.[1]; if (!Object.keys(prefs[what]).some(b => startNo(b) === n && (b >= STARTS || +b === boot()))) out[k] = as[k];
@@ -41,7 +41,7 @@ function itemsNow(as = kept?.as) {   // as: what the dongle has, for what is too
      s: Object.fromEntries(Object.entries(r.s).map(([s, p]) => [s, p.id])), f: r.f || undefined, off: L.off?.[n] || undefined});
   return out;
 }
-// The passes taken out, {"seat:ms": 1}, as {seat: "ms.ms"} with each ms from the one before, in base 36: a third as long.
+// The passes taken out, or kept though doubted, {"seat:ms": 1}, as {seat: "ms.ms"} with each ms from the one before, in base 36: a third as long.
 function packOut(out) {
   const by = {}; for (const id of Object.keys(out)) { const [s, ms] = id.split(":"); (by[s] ||= []).push(+ms); }
   return Object.fromEntries(Object.keys(by).sort().map(s => [s, by[s].sort((a, b) => a - b).map((ms, i, all) => (ms - (all[i - 1] || 0)).toString(36)).join(".")]));
@@ -62,7 +62,7 @@ function takeItems(I, same) {   // {key: text}: what is not there is as on the f
   prefs.profiles = [...order.filter(id => ids.includes(id)), ...ids.filter(id => !order.includes(id))].map(id => ({id, ...get(`p/${id}`, {name: "?"})}));
   prefs.seated = D.seated.map((_, i) => get(`seat/${i}`, "")); prefs.clipAt = D.clipAt.map((_, i) => get(`clip/${i}`, "")); const was = same ? prefs.flew : {}; prefs.flew = {...was, ...Object.fromEntries(Object.entries(each("flew")).map(([b, {log}]) => [b, joinFlew(log || [], was[b] || [])]))};
   const H = get("heats", null); prefs.heatsSet = H?.set || false; prefs.raceUse = H?.use || null; prefs.benched = H?.out || []; if (H?.h) prefs.heats = H.h;
-  prefs.heatNext = get("next", 0); prefs.session = {...(same ? prefs.session : {}), ...Object.fromEntries(Object.entries(each("session")).map(([b, x]) => [b, x.out ? {...x, out: unpackOut(x.out)} : x]))}; adopted = null; prefs.raced = get("raced", false); prefs.race = {...D.race, ...get("race", {})};
+  prefs.heatNext = get("next", 0); prefs.session = {...(same ? prefs.session : {}), ...Object.fromEntries(Object.entries(each("session")).map(([b, x]) => [b, {...x, ...(x.out && {out: unpackOut(x.out)}), ...(x.ok && {ok: unpackOut(x.ok)})}]))}; adopted = null; prefs.raced = get("raced", false); prefs.race = {...D.race, ...get("race", {})};
   ({min: prefs.minLap, max: prefs.maxLap} = get("lap", {min: D.minLap, max: D.maxLap}));
   for (const k of CALL_KEYS) prefs.callouts[k] = get(`call/${k}`, D.callouts[k]);
   prefs.simPilot = get("sim", "") || undefined; prefs.expert = get("expert", false); prefs.mph = get("mph", false);

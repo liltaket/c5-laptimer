@@ -58,7 +58,7 @@ function savedSessions(recs, more) {
     d.last = when(x);
     if (x.round) { d.rounds.push({n: x.round, final: x.final, end_by: x.end_by, laps: x.laps, mins: x.mins, holeshot: x.holeshot, min_lap_ms: x.min_lap_ms, start: x.start, end_ms: null}); continue; }
     if (x.n !== (n + 1) % 65536) { d.cut = true; const r = d.rounds.at(-1); if (r && (r.end_ms == null || r.end_ms >= x.ms)) r.short = true; }
-    n = x.n; d.passes.push([x.seat, x.ms]); d.seats[x.seat] = x.mhz;
+    n = x.n; d.passes.push(packPass({...x, id: x.n})); d.seats[x.seat] = x.mhz;
   }
   for (const d of out) d.pilots = Object.entries(d.seats).map(([seat, mhz]) => ({seat: +seat, name: "", mhz, id: "", key: `s${seat}`}));
   return more ? out.slice(1) : out;   // the oldest one is not read to its beginning
@@ -67,7 +67,7 @@ function savedSessions(recs, more) {
 function withKept(d, had) {
   const at = x => `${x[0]}:${x[1]}`, seen = new Set(d.passes.map(at)), names = new Map(had.pilots.map(p => [p.seat, p])), by = new Map(had.rounds.map(r => [r.start, r]));
   const rounds = d.rounds.map(r => { const k = by.get(r.start); by.delete(r.start); return k ? {...r, end_ms: r.end_ms ?? k.end_ms, who: k.who, heat: k.heat, off: k.off} : r; });
-  return {...d, ...(had.log && {log: had.log, names: had.names, stops: had.stops}), utcOff: d.utcOff ?? had.utcOff, rank: had.rank, out: {...d.out, ...had.out}, rounds: [...rounds, ...by.values()].sort((a, b) => a.start - b.start),
+  return {...d, ...(had.log && {log: had.log, names: had.names, stops: had.stops}), utcOff: d.utcOff ?? had.utcOff, rank: had.rank, out: {...d.out, ...had.out}, ok: {...d.ok, ...had.ok}, rounds: [...rounds, ...by.values()].sort((a, b) => a.start - b.start),
     passes: [...d.passes, ...had.passes.filter(x => !seen.has(at(x)))].sort((a, b) => a[1] - b[1]), pilots: [...had.pilots, ...d.pilots.filter(p => !names.has(p.seat))]};
 }
 const pastWhen = d => { const at = d.rounds[0]?.start ?? d.passes[0]?.[1]; return at != null && d.utcOff != null ? at + d.utcOff : d.saved ?? null; };   // null: nobody knows
@@ -91,13 +91,13 @@ function pastSessions() {
 const anyPast = () => earlier().length > 0 || past.saved?.laps > 0 || !!past.saved?.clearing;
 const pastWho = p => p.name || label(p.mhz);
 const pastRows = d => d.rounds.length ? sessionView({rounds: d.rounds, format: {rank: d.rank}}, archCtx(d)).rows.filter(r => r.laps).map(r => ({p: r.p, n: r.laps, best: r.best}))
-  : practiceOf(d).rows.filter(r => r.lapAt.length).map(r => ({p: r.p, n: r.lapAt.length, best: Math.min(...r.lapAt.map(l => l.ms))})).sort((a, b) => a.best - b.best);
+  : practiceOf(d).rows.filter(r => r.lapAt.length).map(r => ({p: r.p, n: r.lapAt.length, best: bestOf(r.lapAt.map(l => l.unsure ? 0 : l.ms))})).sort((a, b) => (a.best || 1e12) - (b.best || 1e12));
 function pastItem(d) {
   const laps = n => `${n} lap${n === 1 ? "" : "s"}`, t = pastWhen(d), open = pastSel === d.key, rs = d.rounds.filter(r => !r.off).length, loose = d.rounds.length ? practiceOf(d.loose)?.laps : 0, first = rs && sessionView({rounds: d.rounds, format: {rank: d.rank}}, archCtx(d)).rows[0];
   const what = [d.rounds.length ? `${rs} round${rs === 1 ? "" : "s"}` : `${d.lent ? "Lent out" : "Practice"}, ${laps(practiceOf(d).laps)}`, loose ? `${loose} other lap${loose === 1 ? "" : "s"}` : "", first?.pos ? `${esc(pastWho(first.p))} first` : ""].filter(Boolean).join(", ");
-  const rows = open ? pastRows(d) : [], fast = Math.min(...rows.map(r => r.best));
+  const rows = open ? pastRows(d) : [], fast = bestOf(rows.map(r => r.best));
   return `<li><button class="pt-open" data-past="${esc(d.key)}" aria-expanded="${open}"><span>${t == null ? "Date unknown" : new Date(t).toLocaleString("en-GB", {dateStyle: "medium", timeStyle: "short"})}</span><span>${what}${d.cut ? `<em>some missing</em>` : ""}</span></button><button class="btn" data-arch="${esc(d.key)}" aria-label="Save as CSV">CSV</button>
-    ${open ? `<ol>${rows.map(r => `<li>${chip(r.p.seat, r.p.mhz)}<b>${given(r.p) || UNKNOWN_CUT}</b><span class="t">${laps(r.n)}</span><span class="t ${r.best === fast ? "fast" : ""}">${sec(r.best)}</span></li>`).join("") || `<li><span>No laps timed</span></li>`}</ol>` : ""}</li>`;
+    ${open ? `<ol>${rows.map(r => `<li>${chip(r.p.seat, r.p.mhz)}<b>${given(r.p) || UNKNOWN_CUT}</b><span class="t">${laps(r.n)}</span><span class="t ${r.best && r.best === fast ? "fast" : ""}">${sec(r.best)}</span></li>`).join("") || `<li><span>No laps timed</span></li>`}</ol>` : ""}</li>`;
 }
 function drawPast() {
   const el = $("past"); if (!el) return;

@@ -109,24 +109,26 @@ function roundView(rd, ctx) {
   const of = [passes, passes.length, lineups, prefsWas, JSON.stringify(st?.slots?.map(s => [s.on, s.mhz])), boot()], key = JSON.stringify(rd); if (of.some((x, i) => x !== madeViews.of[i])) madeViews = {of, by: new Map()};
   return madeViews.by.get(key) || madeViews.by.set(key, makeView(rd)).get(key);
 }
-function makeView(rd, ctx = {passes, boot: boot(), now: timerNow()}) {
+function makeView(rd, ctx = {passes, boot: boot(), now: timerNow(), out: takenOut(), ok: keptIn()}) {
   const end = rd.end_ms ?? ctx.now, all = ctx.pilots || racePilots(), who = ctx.pilots && !rd.who ? ctx.pilots : roundPilots(rd);
   // A channel nobody in the heat flies on shows only when it has passes.
   const guests = all.filter(p => !who.some(x => x.seat === p.seat)).map(p => ({...p, id: "", key: `s${p.seat}`, guest: true}));
-  const seats = new Map([...who, ...guests].map(p => [p.seat, {p, in: false, done: false, laps: [], last: 0, first: 0, holeshotAt: null}]));
+  const seats = new Map([...who, ...guests].map(p => [p.seat, {p, in: false, done: false, laps: [], last: 0, first: 0, holeshotAt: null, doubt: false, out: []}]));
   for (const x of passesFrom(rd.start, ctx.passes, ctx.boot)) {
     if (x.ms > end) break;
     const s = seats.get(x.seat); if (!s || s.done) continue;
     const from = s.in ? s.last : rd.start, clockOnly = !s.in && rd.holeshot;
+    if (ctx.out[passId(x)]) { s.out.push({at: x.ms, ms: x.ms - from}); continue; }
     if (!clockOnly && x.ms - from < rd.min_lap_ms) continue;
+    const doubt = !!x.doubt && !ctx.ok[passId(x)];
     if (!s.in) { s.first = clockOnly ? x.ms : rd.start; if (clockOnly) s.holeshotAt = x.ms; }
-    if (!clockOnly) s.laps.push({ms: x.ms - from, at: x.ms});
-    s.in = true; s.last = x.ms;
+    if (!clockOnly) s.laps.push({ms: x.ms - from, at: x.ms, doubt, unsure: doubt || s.doubt});
+    s.in = true; s.last = x.ms; s.doubt = doubt; if (clockOnly) s.startDoubt = doubt;
     if (rd.end_by === "laps" ? s.laps.length >= rd.laps : x.ms >= rd.start + rd.mins * 60000) s.done = true;
   }
-  const rows = [...seats.values()].filter(s => s.in || !s.p.guest).map(s => { const L = s.laps.map(l => l.ms);
-    return {p: s.p, lapAt: s.laps, laps: L, n: L.length, done: s.done, in: s.in, at: s.last, holeshotAt: s.holeshotAt, total: L.length ? s.last - s.first : 0,
-      best: L.length ? Math.min(...L) : 0, last: L.at(-1) || 0, avg: avgOf(L), best3: best3Of(L)}; });
+  const rows = [...seats.values()].filter(s => s.in || !s.p.guest).map(s => { const L = s.laps.map(l => l.ms), sure = s.laps.map(l => l.unsure ? 0 : l.ms);
+    return {p: s.p, lapAt: s.laps, laps: L, sure, out: s.out, startDoubt: !!s.startDoubt, n: L.length, done: s.done, in: s.in, at: s.last, holeshotAt: s.holeshotAt, total: L.length ? s.last - s.first : 0,
+      best: bestOf(sure), last: L.at(-1) || 0, avg: avgOf(L), best3: best3Of(sure)}; });
   rows.sort((a, b) => b.n - a.n || (a.n ? a.at - b.at : 0) || a.p.seat - b.p.seat);
   let fastest = 0; rows.forEach(x => { if (x.best && (!fastest || x.best < fastest)) fastest = x.best; });
   const lead = rows[0] || {n: 0};
@@ -152,17 +154,17 @@ function sessionView(S = {...session(), format: fmtNow()}, ctx) {
   const by = new Map();   // by pilot, whatever heat or channel they flew
   for (const rd of qs) for (const r of roundView(rd, ctx).rows) {
     if (!r.in) continue;
-    const a = by.get(r.p.key) || by.set(r.p.key, {rounds: 0, top: null, laps: [], best3c: 0}).get(r.p.key);
+    const a = by.get(r.p.key) || by.set(r.p.key, {rounds: 0, top: null, laps: 0, sure: [], best3c: 0}).get(r.p.key);
     a.p = r.p;
-    a.rounds++; a.laps.push(...r.laps);
+    a.rounds++; a.laps += r.n; a.sure.push(...r.sure.filter(Boolean));
     if (!a.top || r.n > a.top.n || (r.n === a.top.n && r.total < a.top.total)) a.top = {n: r.n, total: r.total};
     if (r.best3 && (!a.best3c || r.best3 < a.best3c)) a.best3c = r.best3;
   }
-  for (const p of ctx ? S.rounds.some(r => r.who) ? [] : ctx.pilots : everyone()) if (by.has(p.key)) by.get(p.key).p = p; else by.set(p.key, {p, rounds: 0, top: null, laps: [], best3c: 0});
+  for (const p of ctx ? S.rounds.some(r => r.who) ? [] : ctx.pilots : everyone()) if (by.has(p.key)) by.get(p.key).p = p; else by.set(p.key, {p, rounds: 0, top: null, laps: 0, sure: [], best3c: 0});
   const rows = [...by.values()].map(a => {
-    const best = a.laps.length ? Math.min(...a.laps) : 0, best3 = fast3(a.laps);
+    const best = bestOf(a.sure), best3 = fast3(a.sure);
     const val = rank === "laps" ? (a.top?.n ? a.top : null) : rank === "best" ? best || null : rank === "best3c" ? a.best3c || null : best3 || null;
-    return {p: a.p, rounds: a.rounds, best, laps: a.laps.length, val};
+    return {p: a.p, rounds: a.rounds, best, laps: a.laps, val};
   });
   const key = r => r.val == null ? [1, 0, 0] : rank === "laps" ? [0, -r.val.n, r.val.total] : [0, r.val, 0];
   rows.sort((a, b) => { const x = key(a), y = key(b); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2] || a.p.seat - b.p.seat; });
@@ -221,16 +223,16 @@ function stopRace(act = "stop") {
 }
 // The session as it stands, for a CSV and the archive: its rounds, its passes and who flew. Of Practice also who had which
 // channel when, with their names, and when it was stopped.
-const practiceNow = () => ({log: flewLog(), stops: stops(), out: takenOut()});
+const practiceNow = () => ({log: flewLog(), stops: stops(), out: takenOut(), ok: keptIn()});
 // The same of a start that has ended: as it is kept, or as it was at the last answer if another tab has put the next one in its place.
-const practiceLast = ({boot, practice: was}) => ({log: prefs.flew[boot] || was.log, stops: prefs.session[boot]?.stops || was.stops, out: prefs.session[boot]?.out || was.out});
+const practiceLast = ({boot, practice: was}) => ({log: prefs.flew[boot] || was.log, stops: prefs.session[boot]?.stops || was.stops, out: prefs.session[boot]?.out || was.out, ok: prefs.session[boot]?.ok || was.ok});
 // Of Practice: whoever has a channel that is on, and the channels that somebody flew on before they were turned off.
 const flownPilots = () => { const on = new Set(seatsOn()), flew = new Set(passes.filter(p => p.boot === boot()).map(p => p.seat)); return slotsNow().flatMap((_, i) => on.has(i) || flew.has(i) ? [seatPilot(i)] : []); };
 function sessionData(S = session(), b = boot(), ps = S.rounds.length ? racePilots() : flownPilots(), utc = utcOff, P = practiceNow()) {
   const first = S.rounds[0]?.start ?? 0, L = lineups[sessKey(S, b)]?.r || {}, off = lineups[sessKey(S, b)]?.off || {};
   return {key: `${b}:${S.session}`, saved: Date.now(), utcOff: utc, rank: S.format.rank, rounds: S.rounds.filter(r => !r.pending).map(r => ({...r, off: undefined, ...(L[r.n] ? {who: L[r.n].s, heat: L[r.n].l} : {}), ...(off[r.n] ?? r.off ? {off: true} : {}), short: isShort(r, b)})),
     pilots: ps.map(p => ({seat: p.seat, name: p.name, mhz: p.mhz, id: p.id, key: p.key})),
-    passes: passes.filter(x => x.boot === b && x.ms >= first).map(x => [x.seat, x.ms, x.id]), ...P, names: Object.fromEntries(P.log.flatMap(([, , id]) => profile(id) ? [[id, nameOf(id)]] : [])), minLap: prefs.minLap, maxLap: prefs.maxLap};
+    passes: passes.filter(x => x.boot === b && x.ms >= first).map(packPass), ...P, names: Object.fromEntries(P.log.flatMap(([, , id]) => profile(id) ? [[id, nameOf(id)]] : [])), minLap: prefs.minLap, maxLap: prefs.maxLap};
 }
 // Kept in this browser. A copy kept before is added to, never cut: it can hold passes and rounds this page came too late for.
 function archiveSession(data) {
@@ -243,7 +245,7 @@ function archiveSession(data) {
       if (!now) { if (r.end_ms != null) by.set(r.n, r); }   // the timer keeps the last 32 rounds
       else if (now.start === r.start) by.set(r.n, {...(r.who ? {who: r.who, heat: r.heat} : {}), ...now, end_ms: now.end_ms ?? r.end_ms, short: now.short && (r.end_ms == null || !!r.short)});
     }
-    data = {...data, pilots: [...data.pilots, ...data.rounds.length ? [] : had.pilots.filter(p => !data.pilots.some(x => x.seat === p.seat))], utcOff: data.utcOff ?? had.utcOff, out: data.out ?? had.out, log: joinFlew(had.log || [], data.log), names: {...had.names, ...data.names}, stops: data.stops.length < had.stops?.length ? had.stops : data.stops, rounds: [...by.values()].sort((a, b) => a.n - b.n), passes: [...data.passes, ...had.passes.filter(x => !seen.has(at(x)))].sort((a, b) => a[1] - b[1])};
+    data = {...data, pilots: [...data.pilots, ...data.rounds.length ? [] : had.pilots.filter(p => !data.pilots.some(x => x.seat === p.seat))], utcOff: data.utcOff ?? had.utcOff, out: data.out ?? had.out, ok: data.ok ?? had.ok, log: joinFlew(had.log || [], data.log), names: {...had.names, ...data.names}, stops: data.stops.length < had.stops?.length ? had.stops : data.stops, rounds: [...by.values()].sort((a, b) => a.n - b.n), passes: [...data.passes, ...had.passes.filter(x => !seen.has(at(x)))].sort((a, b) => a[1] - b[1])};
     if (alike({...data, saved: 0}, {...had, saved: 0})) return;
   }
   let n = 0;   // a practice takes no more than three of the places
@@ -265,10 +267,10 @@ const practices = new WeakMap();
 function practiceOf(d) {
   if (!d) return null;
   if (practices.has(d)) return practices.get(d);
-  const by = countLaps(d.passes.map(([seat, ms]) => ({seat, ms})), {cuts: d.stops || [], out: d.out || {}, min: d.minLap || 0, max: d.maxLap || Infinity}, x => d.log ? satBy(x, d.log) : "");   // log: not kept by an older page
+  const by = countLaps(d.passes.map(openPass), {cuts: d.stops || [], out: d.out || {}, ok: d.ok || {}, min: d.minLap || 0, max: d.maxLap || Infinity}, x => d.log ? satBy(x, d.log) : "");   // log: not kept by an older page
   const rows = [...by].map(([key, at]) => {
     const {seat} = at.at(-1) || {}, had = d.pilots.find(p => p.seat === seat), mhz = had?.mhz, mine = key === `s${seat}`;
-    return {p: {seat, mhz, id: "", name: "", ...(mine ? d.log ? {name: label(mhz)} : had : {id: key, name: d.names?.[key] || nameOf(key) || label(mhz)}), key}, lapAt: at.flatMap(x => x.lap ? {ms: x.lap, at: x.ms} : [])};
+    return {p: {seat, mhz, id: "", name: "", ...(mine ? d.log ? {name: label(mhz)} : had : {id: key, name: d.names?.[key] || nameOf(key) || label(mhz)}), key}, lapAt: at.flatMap(x => x.lap ? {ms: x.lap, at: x.ms, unsure: x.unsure} : [])};
   }).filter(r => r.p.seat != null).sort((a, b) => b.lapAt.length - a.lapAt.length || a.p.seat - b.p.seat), laps = rows.reduce((n, r) => n + r.lapAt.length, 0);
   practices.set(d, laps ? {rd: {n: 0, final: false}, rows, laps} : null); return practices.get(d);
 }
@@ -276,7 +278,8 @@ function practiceOf(d) {
 let keptAs = "";
 const KEPT = "c5passes";   // {start: list}: each timer's passes since it started, as the page was left, for Practice after a reload
 const KEPT_MOST = 1500000, ARCHIVE_MOST = 2500000;   // characters: a browser keeps some five million for a page
-const isKeptPass = x => Array.isArray(x) && Number.isFinite(x[0]) && Number.isFinite(x[1]);   // [seat, ms, id]
+const isKeptPass = x => Array.isArray(x) && Number.isFinite(x[0]) && Number.isFinite(x[1]);   // [seat, ms, id], and a 1 after them for one that the timer doubts
+const packPass = p => p.doubt ? [p.seat, p.ms, p.id, 1] : [p.seat, p.ms, p.id], openPass = ([seat, ms, id, doubt]) => ({seat, ms, id, doubt});
 function keptPasses() {   // an older page kept one start's: {boot, list}
   const all = keepJson(KEPT, {}), was = Array.isArray(all.list) ? {[all.boot]: all.list} : all;
   return Object.fromEntries(Object.entries(was).filter(([, l]) => Array.isArray(l)).map(([k, l]) => [k, l.filter(isKeptPass)]));
@@ -289,7 +292,7 @@ function keepSession(leaving) {
     let all = keptPasses(); const b0 = boot();
     const had = all;
     for (const b of new Set([...passes.map(p => p.boot).filter(b => b !== b0), b0])) {   // those of the timers used before it, too: of each the last start
-      const list = joinPasses(passes.filter(p => p.boot === b).map(p => [p.seat, p.ms, p.id]), had[b]);   // another tab may have more
+      const list = joinPasses(passes.filter(p => p.boot === b).map(packPass), had[b]);   // another tab may have more
       if (list.length) all = keepStart(all, b, list);
     }
     for (const k of Object.keys(all)) if (+k !== b0 && JSON.stringify(all).length > KEPT_MOST) delete all[k];   // the oldest first
@@ -298,7 +301,7 @@ function keepSession(leaving) {
   const S = session(); if (!st?.race || !S.rounds.length || behind && !leaving) return;
   const last = S.rounds.findLast(r => r.end_ms != null), first = S.rounds[0].start;
   if (!last && !leaving) return;
-  const is = leaving ? "" : JSON.stringify([sessKey(), S.format.rank, S.rounds.map(r => r.end_ms), lineups[sessKey()], utcOff != null, passesFrom(first).filter(p => p.ms <= last.end_ms).length]);
+  const is = leaving ? "" : JSON.stringify([sessKey(), S.format.rank, S.rounds.map(r => r.end_ms), lineups[sessKey()], practiceIs().out, practiceIs().ok, utcOff != null, passesFrom(first).filter(p => p.ms <= last.end_ms).length]);
   if (is && is === keptAs) return;
   keptAs = is; archiveSession(sessionData());
 }
@@ -309,18 +312,18 @@ let recalled = "";
 function recall() {
   const key = boot() && sessKey(); if (!key || key === recalled) return;
   recalled = key;
-  if (addPasses([...keptPasses()[boot()] || [], ...archived().find(d => d.key === key)?.passes || []].map(([seat, ms, id]) => ({boot: boot(), seat, ms, id, peak: 0}))).length && view === "timing") renderTiming();
+  if (addPasses([...keptPasses()[boot()] || [], ...archived().find(d => d.key === key)?.passes || []].map(x => ({...openPass(x), boot: boot(), peak: 0}))).length && view === "timing") renderTiming();
 }
-const archCtx = d => ({passes: d.passes.map(([seat, ms]) => ({seat, ms, boot: 0})), pilots: d.pilots.map(p => ({key: `s${p.seat}`, ...p})), boot: 0, now: Infinity});
+const archCtx = d => ({passes: d.passes.map(x => ({...openPass(x), boot: 0})), out: d.out || {}, ok: d.ok || {}, pilots: d.pilots.map(p => ({key: `s${p.seat}`, ...p})), boot: 0, now: Infinity});
 // Every counted lap of a session, with UTC when the GPS gave the time.
 function sessionCsv(d) {
   const ctx = archCtx(d);
   const q = v => /[",\n]/.test(v) ? `"${String(v).replace(/"/g, '""')}"` : v;
-  const lines = ["round,final,pilot,channel,lap,lap_s,pass_utc,pass_timer_ms,heat,passes_missing"];
+  const lines = ["round,final,pilot,channel,lap,lap_s,pass_utc,pass_timer_ms,heat,passes_missing,doubted"];
   const views = d.rounds.length ? d.rounds.filter(rd => !rd.off).map(rd => roundView(rd, ctx)) : [];
   views.push(...[practiceOf(d.rounds.length ? d.loose : d)].filter(Boolean));
   for (const {rd, rows} of views) for (const r of rows) r.lapAt.forEach((l, i) => lines.push([rd.n || "practice", rd.final ? 1 : 0, q(r.p.mhz || r.p.id ? r.p.name : `Channel ${r.p.seat + 1}`), r.p.mhz ? label(r.p.mhz) : "", i + 1,
-    (l.ms / 1000).toFixed(3), d.utcOff != null ? new Date(l.at + d.utcOff).toISOString() : "", l.at, rd.heat || "", rd.short ? 1 : 0].join(",")));
+    (l.ms / 1000).toFixed(3), d.utcOff != null ? new Date(l.at + d.utcOff).toISOString() : "", l.at, rd.heat || "", rd.short ? 1 : 0, l.unsure ? 1 : 0].join(",")));
   return "\ufeff" + lines.join("\n") + "\n";   // the mark tells Excel that names are in UTF-8
 }
 function download(name, text) {

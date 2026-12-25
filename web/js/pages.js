@@ -13,9 +13,9 @@ const pageOf = id => ({start: "race", saving: "power", leds: "timer", restart: d
 const isHidden = id => !expert() && (id === "leds" || !dayPages().some(([p]) => p === pageOf(id)));
 // What is set to something of its own where it is not seen now, and matters for the laps or the battery.
 function hiddenSays() {
-  const D = st?.detect, f = reading ? null : fmtNow(), pw = setNow("power"), sv = setNow("saving"), says = (sec, text) => `<a href="#settings" data-sec="${sec}">${text}</a>`;
+  const D = st?.detect, pw = setNow("power"), sv = setNow("saving"), says = (sec, text) => `<a href="#settings" data-sec="${sec}">${text}</a>`;
   return expert() ? "" : [unsent() && says("channels", "Channel changes not sent"), D && D.mode !== "manual" && says("detect", `Detection: ${MODES[D.mode]?.[0] ?? D.mode}`),
-    f && f.min_lap_ms !== 3000 && says("race", `Shortest race lap: ${f.min_lap_ms / 1000} s`), !noBatt(power()) && pw && !pw.charge && says("power", "Charging is off"),
+    !noBatt(power()) && pw && !pw.charge && says("power", "Charging is off"),
     !noBatt(power()) && sv && !sv.rest && says("saving", "Never rests when idle")].filter(Boolean).join("");
 }
 function flipExpert() {
@@ -174,8 +174,7 @@ function raceSection() {
   const S = session(), f = fmtNow();
   if (S.reading) return `<section class="sec" id="s-start"><h2>Race</h2><p class="empty">${noChannelsYet()}</p></section>`;
   const num = (k, v, max, what, unit) => `<span class="inp num"><input type="number" min="0" max="${max}" step="1" value="${v}" data-rfmt="${k}" aria-label="${what}">${unit ? `<em>${unit}</em>` : ""}</span>`;
-  return `<section class="sec" id="s-start"><h2>Race</h2><p>Saved on the timer, the same for every phone. Laps, minutes and rounds are set beside the race itself.</p><p class="note bad" id="racelost" role="status">${esc(lostSay("race"))}</p>
-      ${group(srow("Start tone", "Sounds at a random moment after Start, once the callout is over.", `<span class="range">${num("delay_min", f.delay_min, 30, "Earliest start, seconds")}to${num("delay_max", f.delay_max, 30, "Latest start, seconds", "s")}</span>`),
-        srow("Shortest lap", "A pass sooner than this after the last one does not count.", num("min_lap_s", Math.round(f.min_lap_ms / 1000), 60, "Shortest lap", "s")))}
+  return `<section class="sec" id="s-start"><h2>Race</h2><p>Saved on the timer, the same for every phone. The rest is set beside the race itself.</p><p class="note bad" id="racelost" role="status">${esc(lostSay("race"))}</p>
+      ${group(srow("Start tone", "Sounds at a random moment after Start, once the callout is over.", `<span class="range">${num("delay_min", f.delay_min, 30, "Earliest start, seconds")}to${num("delay_max", f.delay_max, 30, "Latest start, seconds", "s")}</span>`))}
       <p class="note" id="racelock" hidden>Change these between rounds.</p></section>`;
 }

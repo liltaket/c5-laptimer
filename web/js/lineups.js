@@ -51,23 +51,24 @@ function flownRounds() {   // for flownBy()
 // Everyone's passes in this practice session, by pilot: [{seat, ms, lap, part}]. A pass closer than the minimum lap to the
 // one before is dropped. lap is 0 for the start of a run: a gap longer than the maximum lap is a landing or a crash.
 // A pass while the session is stopped is nobody's, and the next one starts a run. part: how many stops and resumes came before.
-// One taken out by hand is left out, and named in the pilot's list.out.
+// One taken out by hand is left out, and stands in the pilot's list.out. doubt: the timer is not sure of the pass and nobody has
+// kept it; unsure: a lap that ends or begins with such a one, so its time may be wrong.
 function flown(out = takenOut()) {
-  const from = sessionFrom(), cuts = stops(), is = [boot(), from, passes.length, passes.at(-1)?.ms, prefs.minLap, prefs.maxLap, listens() && st.air.heard.map(h => `${h.mhz}@${h.since}`), ...Object.keys(out)].join();
+  const from = sessionFrom(), cuts = stops(), is = [boot(), from, passes.length, passes.at(-1)?.ms, prefs.minLap, prefs.maxLap, listens() && st.air.heard.map(h => `${h.mhz}@${h.since}`), ...Object.keys(out), "", ...Object.keys(keptIn())].join();
   if (flownOf?.is === is) return flownOf.by;
   const rounds = flownRounds(), stray = strays(rounds);
-  const by = countLaps(passesFrom(from).filter(x => !stray.has(x)), {cuts, out, min: prefs.minLap, max: prefs.maxLap}, x => flownBy(x, rounds));
+  const by = countLaps(passesFrom(from).filter(x => !stray.has(x)), {cuts, out, ok: keptIn(), min: prefs.minLap, max: prefs.maxLap}, x => flownBy(x, rounds));
   flownOf = {is, by, stray: new Set([...stray].map(passId))}; return by;
 }
-function countLaps(list, {cuts, out, min, max}, owner) {   // the same for the practice that goes on and for one that is kept
+function countLaps(list, {cuts, out, ok, min, max}, owner) {   // the same for the practice that goes on and for one that is kept
   const by = new Map(), some = Object.keys(out).length > 0; let part = 0;
   for (const x of list) {
     while (cuts[part] <= x.ms) ++part;
     if (part % 2) continue;
-    const key = owner(x) || `s${x.seat}`, list = by.get(key) || by.set(key, []).get(key), last = list.at(-1), gap = last?.seat === x.seat && last.part === part ? x.ms - last.ms : null;
-    if (some && out[passId(x)]) { (list.out ||= []).push(passId(x)); continue; }
+    const key = owner(x) || `s${x.seat}`, list = by.get(key) || by.set(key, []).get(key), last = list.at(-1), gap = last?.seat === x.seat && last.part === part ? x.ms - last.ms : null, lap = gap != null && gap <= max ? gap : 0, doubt = !!x.doubt && !ok[passId(x)];
+    if (some && out[passId(x)]) { (list.out ||= []).push({seat: x.seat, ms: x.ms, lap}); continue; }
     if (gap != null && gap < min) continue;
-    list.push({seat: x.seat, ms: x.ms, part, lap: gap != null && gap <= max ? gap : 0});
+    list.push({seat: x.seat, ms: x.ms, part, lap, doubt, unsure: !!lap && (doubt || last.doubt)});
   }
   return by;
 }

@@ -983,10 +983,74 @@ const TESTS = {
     // Kept through a stop, a new session that is undone, and a reload.
     await lap(2); await press(1); await a.js("stopSession()"); await a.js("stopSession()"); await a.js(`document.querySelector("[data-act=clear]").click()`); await until("a new session", async () => (await laps(b)).length === 0); await undo(); await both("after a new session undone", [20, 20, 21, 19]);
     await a.js("window.old = 1; setTimeout(() => location.reload()); 0"); await until("the page again", () => a.js("!window.old && !!st?.slots && practiceView().rows[0]?.n > 0")); await both("after a reload", [20, 20, 21, 19]);
-    await lap(1); await press(0); await both("one more", [20, 21, 19]); same("told in the list", await b.js(`document.querySelector(".t-laps li:last-child").textContent`), "2 passes taken outPut back"); await b.js(`document.querySelector("[data-putback]").click()`); await both("put back", all);
+    await lap(1); await press(0); await both("one more", [20, 21, 19]); same("told in the list", await b.js(`[...document.querySelectorAll(".t-laps .struck")].map(e => e.textContent)`), ["Removed6.00", "Removedstart"]);
+    for (const s of [26, 0]) await b.js(`document.querySelector("[data-putback='${S}:${from + s * 1000}']").click()`); await both("put back", all);
     // The practice as it is kept when the timer restarts.
     await lap(2); await press(1); await both("joined again", [20, 20, 21, 19]); await a.js(`window.first = boot(); fetch("/mock/safe?on=0", {method: "POST"}).then(() => 1)`); await until("the timer again", () => a.js("boot() !== first && online()"));
     same("Earlier sessions", await a.js(`sessionCsv(earlier()[0]).trim().split("\\n").slice(1).map(l => +l.split(",")[5])`), [20, 20, 21, 19]);
+  },
+  async "a false lap goes with one press and comes back with one: Practice, in every tab, after a reload and in what is kept"() {
+    const i = serve(), S = 5; await until("the mock", () => fetch(`http://127.0.0.1:${MOCK + i}/mock/air?empty=1`, {method: "POST"}).catch(() => null));
+    const a = await open("cut", {mock: i}), b = await open("cut", {mock: i}); for (let i = 0; i < 8; i++) await a.js(`command("cmd=slot&seat=${i}&on=${+(i === S)}&mhz=" + st.slots[${i}].mhz + "&t=4000")`);
+    for (const t of [a, b]) await until("one channel", () => t.js(`seatsOn().join() === "${S}" && !document.querySelector(".prow,.mini")`));
+    const from = await a.js("Math.round(timerNow()) - 85000"), at = s => `${S}:${from + s * 1000}`, fly = `addPasses([0, 20, 26, 40, 61, 80].map((s, i) => ({boot: boot(), seat: ${S}, ms: ${from} + s * 1000, id: 60000 + i, peak: 3000}))); tickPractice(true)`; same("a time the timer has had", from > 0, true); for (const t of [a, b]) await t.js(fly);
+    const row = t => t.js("(r => [r.laps.map(x => x / 1000), r.best / 1000])(practiceView().rows[0])"), both = async (what, want) => { for (const t of [a, b]) await until(what, async () => JSON.stringify(await row(t)) === JSON.stringify(want)).catch(async e => { throw Error(`${e.message} ${JSON.stringify(await row(t))}`); }); };
+    const press = (t, what, s) => t.js(`document.querySelector("[data-${what}='${at(s)}']").click()`), had = [[20, 6, 14, 21, 19], 6]; await both("as flown", had);
+    same("each lap has its cross", await a.js(`document.querySelectorAll(".t-laps [data-cut]").length`), 5); await press(a, "cut", 26); await both("its time joins the next lap's", [[20, 20, 21, 19], 19]);
+    same("struck out where it was", await b.js(`[...document.querySelectorAll(".t-laps li")].map(e => e.classList.contains("struck"))`), [false, false, false, true, false]); same("nothing floats", await a.js(`$("toast").hidden`), true);
+    same("the CSV", await a.js(`sessionCsv(sessionData()).trim().split("\\n").slice(1).map(l => +l.split(",")[5])`), [20, 20, 21, 19]);
+    await sleep(700); await press(b, "putback", 26); await both("put back", had); await sleep(700);
+    // Two laps in a row, one straight after the other; and the second press of a double one is not for the button that came there.
+    await press(a, "cut", 26); await press(a, "putback", 26); await press(a, "cut", 80); await both("both gone, neither back", [[20, 20, 21], 20]);
+    await a.js("window.old = 1; setTimeout(() => location.reload()); 0"); await until("the page again", () => a.js("!window.old && !!st?.slots && practiceView().rows[0]?.n > 0")); await both("after a reload", [[20, 20, 21], 20]);
+    // By key: the focus is on what undoes it.
+    await a.js(`document.querySelector("[data-putback='${at(80)}']").focus()`); await press(a, "putback", 80); same("the keyboard stays there", await a.js("document.activeElement.dataset.cut"), at(80)); await both("one back", [[20, 20, 21, 19], 19]);
+    await a.js(`window.first = boot(); fetch("/mock/safe?on=0", {method: "POST"}).then(() => 1)`); await until("the timer again", () => a.js("boot() !== first && online()"));
+    same("Earlier sessions", await a.js(`sessionCsv(earlier()[0]).trim().split("\\n").slice(1).map(l => +l.split(",")[5])`), [20, 20, 21, 19]);
+  },
+  async "a false lap in a race: its time joins the next, places and the session follow, also for the holeshot and in what is kept"() {
+    const i = serve(), post = q => fetch(`http://127.0.0.1:${MOCK + i}/mock/${q}`, {method: "POST"}); await until("the mock", () => post("air?empty=1").catch(() => null));
+    const t = await open("racecut", {mock: i, path: "?mode=race&quiet"}); await until("the race", () => t.js("!!st?.race")); await until("a while on the timer's clock", () => t.js("timerNow() > 60000"), 70000); for (let i = 0; i < 8; i++) await t.js(`command("cmd=slot&seat=${i}&on=${+(i < 2)}&mhz=" + st.slots[${i}].mhz + "&t=4000")`); await t.js(`{ sit(addPerson("Ana").id, 0); sit(addPerson("Bo").id, 1); }`); await until("two pilots", () => t.js("racePilots().filter(p => p.name === 'Ana' || p.name === 'Bo').length === 2"));
+    await until("no answer on its way", () => t.js("!refreshing && (refreshing = true, clearTimeout(loopT), true)"));
+    const start = await t.js(`(() => { const start = Math.round(timerNow()) - 50000; window.PASS = (seat, l) => l.map((s, i) => ({boot: boot(), seat, ms: start + s * 1000, id: 61000 + seat * 100 + i, peak: 0})); passes.length = 0; flownOf = null; addPasses([...PASS(0, [2, 12, 16, 24, 34]), ...PASS(1, [3, 14, 25, 33.5])]);
+      st.race = {...st.race, state: "idle", format: {...st.race.format, rank: "best"}, rounds: [{n: 1, final: false, end_by: "mins", laps: 5, mins: 10, holeshot: true, min_lap_ms: 3000, start, end_ms: start + 40000}]}; roundSel = null; renderTiming(); return start; })()`);
+    const id = s => `0:${start + s * 1000}`, view = () => t.js(`(v => ["laps", "best", "total"].map(k => { const x = v.rows.find(r => r.p.seat === 0)[k]; return x.map ? x.map(y => y / 1000) : x / 1000; }).concat(v.rows.findIndex(r => r.p.seat === 0) + 1))(roundView(session().rounds[0]))`), press = (what, s) => t.js(`document.querySelector(".lapl [data-${what}='${id(s)}']").click()`);
+    same("as flown", await view(), [[10, 4, 8, 10], 4, 32, 1]); await t.js(`document.querySelector("#rows .row").click()`); same("each has its cross, the holeshot too", await t.js(`document.querySelectorAll(".lapl [data-cut]").length`), 5);
+    await press("cut", 16); same("one press", await view(), [[10, 12, 10], 10, 32, 2]); same("in the session", await t.js("sessionView().rows.find(r => r.p.seat === 0).best"), 10000); same("said there", await t.js(`document.querySelector(".lapl .struck").textContent`), "Removed4.00");
+    same("the CSV", await t.js(`sessionCsv(sessionData()).trim().split("\\n").slice(1).map(l => +l.split(",")[5]).sort((a, b) => a - b)`), [8.5, 10, 10, 11, 11, 12]);
+    same("what is kept", await t.js("keepSession(); Object.keys(archived().find(d => d.rounds.length).out)"), [id(16)]); await sleep(700); await press("putback", 16); same("and back", await view(), [[10, 4, 8, 10], 4, 32, 1]); await sleep(700);
+    await press("cut", 2); same("the holeshot: the next pass is it", await view(), [[4, 8, 10], 4, 22, 2]); await sleep(700); await press("putback", 2); await press("cut", 34); same("the last", await view(), [[10, 4, 8], 4, 22, 1]);
+  },
+  async "a lap the timer doubts: quietly marked, no best and none for the next, until it is kept or removed"() {
+    const i = serve("--gate"), S = 5, post = q => fetch(`http://127.0.0.1:${MOCK + i}/mock/${q}`, {method: "POST"}); await until("the mock", () => post("air?empty=1").catch(() => null));
+    const a = await open("doubt", {mock: i}), b = await open("doubt2", {mock: i}); for (let i = 0; i < 8; i++) await a.js(`command("cmd=slot&seat=${i}&on=${+(i === S)}&mhz=" + st.slots[${i}].mhz + "&t=4000")`);
+    for (const t of [a, b]) await until("one channel", () => t.js(`seatsOn().join() === "${S}" && !!kept`)); await until("a while on the timer's clock", () => a.js("timerNow() > 75000"), 90000);
+    const from = await a.js("Math.round(timerNow()) - 72000"), at = s => `${S}:${from + s * 1000}`; for (const s of [0, 20, 26, 40, 61]) await post(`pass?seat=${S}&ms=${from + s * 1000}${s === 26 ? "&doubt=1" : ""}`);
+    const row = t => t.js("(r => [r.laps.map(x => x / 1000), r.best / 1000])(practiceView().rows[0] || {laps: [], best: 0})"), both = async (what, want) => { for (const t of [a, b]) await until(what, async () => JSON.stringify(await row(t)) === JSON.stringify(want)).catch(async e => { throw Error(`${e.message} ${JSON.stringify(await row(t))}`); }); };
+    await both("counted, and no best", [[20, 6, 14, 21], 20]); const marks = t => t.js(`[...document.querySelectorAll(".t-laps li")].reverse().map(e => (e.classList.contains("unsure") ? "?" : "") + (e.querySelector("[data-keep]") ? "keep" : ""))`); same("its mark, and one on the lap that begins with it", await marks(a), ["", "?keep", "?", ""]);
+    same("the CSV says it", await a.js(`sessionCsv(sessionData()).trim().split("\\n").slice(1).map(l => l.split(",").at(-1))`), ["0", "1", "1", "0"]);
+    await a.js("window.old = 1; setTimeout(() => location.reload()); 0"); await until("the page again", () => a.js("!window.old && !!st?.slots && practiceView().rows[0]?.n > 0")); await both("after a reload", [[20, 6, 14, 21], 20]);
+    await a.js(`document.querySelector("[data-keep='${at(26)}']").click()`); await both("kept, on both", [[20, 6, 14, 21], 6]); same("no mark left", await marks(b), ["", "", "", ""]); await sleep(700);
+    await a.js(`document.querySelector("[data-cut='${at(26)}']").click()`); await both("or removed", [[20, 20, 21], 20]); same("no fault", [...a.errors, ...b.errors], []);
+  },
+  async "a lap the timer doubts gets its time in the call, no best and no difference, nor does the next"() {
+    const t = await open("doubtsaid"); await t.tap(); await until("a second", () => t.js("performance.now() > 1500 && !trying"));
+    const go = async (gone, sure) => { await t.clear(); await t.js(`{ refreshing = true; clearTimeout(loopT); prefs.profiles = [{id: "one", name: "Bruno"}]; prefs.seated[0] = "one"; prefs.flew = {}; ${switched("name time diff best")}; const now = Math.round(timerNow()) - 100;
+      passes.splice(0, passes.length, ...${JSON.stringify(gone)}.map((d, i) => ({boot: boot(), seat: 0, ms: now - d, n: 0, peak: 0, ...i === ${sure} ? {doubt: 1} : {}}))); flownOf = null; setPractice({from: 0, stops: [], ok: {}}); realAnnounce([passes.at(-1)]); }`); await until("silence", () => t.js("!queue.length && !calling")); return (await t.heard()).join(" + "); };
+    same("sure", await go([32700, 20000, 0], -1), "chime + Bruno, 20 0, plus 7 3"); same("a fastest lap", await go([27400, 12400, 0], -1), "chime + Bruno, 12 4, minus 2 6, fastest lap");
+    same("a doubted one", await go([45000, 12400, 0], 2), "chime + Bruno, 12 4"); same("the lap after it", await go([45000, 12400, 0], 1), "chime + Bruno, 12 4");
+  },
+  async "the shortest lap stands beside the race and beside Practice, worded alike, and reaches the timer"() {
+    const t = await open("shortest", {mock: serve(), path: "?mode=race&quiet"}); await until("the race", () => t.js("!!st?.race")); await t.js(`document.querySelector("[data-racepop=format]").click()`);
+    const f = `document.querySelector("[data-rshort][data-d='1']").closest(".field")`, race = await t.js(`${f}.querySelector("span").textContent`), was = await t.js("st.race.format.min_lap_ms"); await t.js(`document.querySelector("[data-rshort][data-d='1']").click()`); await t.js(`document.querySelector("[data-rshort][data-d='1']").click()`);
+    await until("on the timer", () => t.js(`st.race.format.min_lap_ms === ${was + 1000}`)); same("shown", await t.js(`${f}.querySelector(".t").textContent`), `${((was + 1000) / 1000).toFixed(1)} s`);
+    await t.js("setMode('practice')"); await until("Practice", () => t.js("!!document.querySelector('[data-pact=rules]')")); same("alike", await t.js(`document.querySelector("[data-cstep=minLap]").closest(".field").querySelector("span").textContent`), race); same("each has its own", await t.js("prefs.minLap"), 4000);
+  },
+  async "a finger: the crosses of a pilot's laps are as large as a fingertip, and the list fits a narrow phone"() {
+    const i = serve(), t = await open("cutfinger", {mock: i}); for (const w of [360, 390]) { await t.phone(w); await until("laps", () => t.js("practiceView().rows.some(r => r.n > 2)"), 60000);
+      await t.js("addPasses = () => []; zoomed || zoomPilot(practiceView().rows.find(r => r.n > 2).p.key)"); await until("the crosses", () => t.js(`!!document.querySelector(".t-laps [data-cut]")`));
+      same(`nothing sticks out at ${w}`, await t.js("document.documentElement.scrollWidth <= innerWidth"), true); same("high enough", await t.js(`Math.min(...[...document.querySelectorAll(".t-laps [data-cut]")].map(e => Math.min(e.offsetWidth, e.offsetHeight))) >= 36`), true); }
+    const n = () => t.js("Object.keys(takenOut()).length"), at = await t.touch(".t-laps li:nth-child(2) [data-cut]"); await sleep(150); await t.touch(at); await sleep(300); same("a double tap removes it once, and leaves it so", await n(), 1); await sleep(700); await t.touch(".t-laps .struck [data-putback]"); await until("put back", async () => await n() === 0);
   },
   async "a finger: a double tap on a lap changes nothing, nor does one on a choice take away its Undo"() {
     const t = await open("joins-finger", {mock: serve()}); await t.phone(); await until("laps", () => t.js("practiceView().rows.some(r => r.n > 2)"), 60000);
@@ -1343,7 +1407,7 @@ const TESTS = {
     }
     await t.js(`location.hash = "settings"`); await until("Settings, too", () => t.js(`/settings wait for the simulator/.test($("simbar").textContent)`)); await t.js(`document.querySelector("[data-goto=link]").click()`); await until("the link's last values are grey", () => t.js(`getComputedStyle(document.querySelector("#mytimers .facts")).filter === "grayscale(1)"`)); await t.js(`document.querySelector("[data-nav=practice]").click()`);
     // What the dongle turns down gets the same answer, and the value goes back.
-    await t.js(`location.hash = "settings"`); await sleep(300); await t.js(`showSec("race")`); const lap = `document.querySelector("[aria-label='Shortest lap']")`; await until("the field", () => t.js(`!!${lap}`)); const was = await t.js(`${lap}.value`);
+    await t.js(`location.hash = "settings"`); await sleep(300); await t.js(`showSec("race")`); const lap = `document.querySelector("[aria-label='Latest start, seconds']")`; await until("the field", () => t.js(`!!${lap}`)); const was = await t.js(`${lap}.value`);
     await t.js(`{ const e = ${lap}; $("toast").hidden = true; e.focus(); e.value = "9"; e.dispatchEvent(new Event("input", {bubbles: true})); e.dispatchEvent(new Event("change", {bubbles: true})); e.blur(); }`); await until("a setting says why", () => t.js(`!$("toast").hidden && $("toast").textContent === "The simulator is onStop simulator"`)); await until("the value is back", () => t.js(`${lap}.value === ${JSON.stringify(was)}`));
     same("its row in Settings", await t.js(`document.querySelector("[data-sum=sim]").textContent`), "Flying"); await t.js(`document.querySelector("[data-goto=update]").click()`); await until("the link is paused, no fault", () => t.js(`[...document.querySelectorAll("[data-page=update] b")].some(b => b.textContent === "Paused" && !b.closest(".bad") && !b.classList.contains("bad"))`)); await t.js(`document.querySelector("[data-nav=practice]").click()`);
     // A dead button says why, wherever it is; one that works does not.

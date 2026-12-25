@@ -102,13 +102,14 @@ const testCallout = backup => callout({...lapSample(), test: true, backup});
 // A lap time as the voice reads it: "12 4", never "12 point 4".
 const spoken = ms => timeWords(ms).map(w => w === "oh" && /^sv/i.test(voice()?.lang || "") ? "noll" : w).join(" ");
 // [whose, the pass as Practice counts it, the laps before it], or [] for one it drops.
-function passAt(p) { for (const [who, list] of flown()) { const i = list.findLastIndex(x => x.ms === p.ms && x.seat === p.seat); if (i >= 0) return [who, list[i], list.slice(0, i).map(x => x.lap)]; } return []; }
+function passAt(p) { for (const [who, list] of flown()) { const i = list.findLastIndex(x => x.ms === p.ms && x.seat === p.seat); if (i >= 0) return [who, list[i], list.slice(0, i).map(x => x.unsure ? 0 : x.lap)]; } return []; }
 // What is said of a lap, by the switches. The difference is to the pilot's best before it, between the times as they are
 // said: ["plus" | "minus", ms]. The first lap has none: then the time is said, to compare the next with. Nor has a lap
-// with a stop in it.
+// with a stop in it. One that the timer doubts gets its time only.
 const MAX_DIFF_MS = 10000;
-function lapSays(ms, before, fastest) {
-  const c = prefs.callouts, was = Math.min(...before.filter(Boolean)), first = was === Infinity, tenths = ms => Math.round(ms / 100) * 100;
+function lapSays(ms, before, fastest, unsure) {
+  const c = prefs.callouts; if (unsure) return {ms: c.time || c.diff ? ms : null};
+  const was = Math.min(...before.filter(Boolean)), first = was === Infinity, tenths = ms => Math.round(ms / 100) * 100;
   const off = Math.abs(tenths(ms) - tenths(was));
   return {ms: c.time || c.diff && first ? ms : null, diff: c.diff && off < MAX_DIFF_MS ? [ms < was ? "minus" : "plus", off] : null,
     best: !c.best ? null : fastest ? "fastest_lap" : !first && ms < was ? "personal_best" : null};
@@ -141,13 +142,13 @@ function announce(list) {
         const ms = r.lapAt[lapIdx].ms, lapNum = lapIdx + 1;
         const last = r.done && lapNum === r.n, finished = last && !viewFor(rd).rows.every(x => x.done || !x.in);   // the one that ends the race: "Race finished" says it
         const lastLap = !last && rd.end_by === "laps" && rd.laps >= 2 && lapNum === rd.laps - 1;
-        const says = lapSays(ms, r.laps.slice(0, lapIdx), r.isFast && r.best === ms);
+        const says = lapSays(ms, r.sure.slice(0, lapIdx), r.isFast && r.best === ms, r.lapAt[lapIdx].unsure);
         callout({key, ...passJob({seat, id, name}, {lap: c.time ? lapNum : null, ...says, finished, lastLap})}, age);
       } else if (r.holeshotAt === p.ms) callout({key, ...passJob({seat, id, name}, {holeshot: true})}, age);
     } else {
       const [who, x, before] = passAt(p); if (!x) continue;
       const lap = x.lap, id = profile(who) ? who : "", name = calledAs({id});
-      callout({key, ...passJob({seat, id, name}, lap ? lapSays(lap, before, lap === fastest) : {start: true})}, age);
+      callout({key, ...passJob({seat, id, name}, lap ? lapSays(lap, before, lap === fastest, x.unsure) : {start: true})}, age);
     }
   }
 }

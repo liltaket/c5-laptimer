@@ -155,7 +155,7 @@ fails, and how long the row stands:
     curl -X POST 'http://localhost:8081/mock/pair?older=1'     # a timer from before pairing near by, told after a search
     curl -X POST 'http://localhost:8081/mock/pair?hear_s=30'   # how long another timer is not heard once it is chosen
     curl -X POST 'http://localhost:8081/mock/pair?no_id=1'     # /api/state does not say which timer it is of, as before several timers
-    curl -X POST 'http://localhost:8080/mock/pass?seat=0&ms=90000,100000'   # or ?forget=1: the timer no longer has any
+    curl -X POST 'http://localhost:8080/mock/pass?seat=0&ms=90000,100000'   # or ?forget=1: the timer no longer has any; &doubt=1: it is not sure of them
     curl -X POST 'http://localhost:8081/mock/pair?same_boot=1' # the next timer's start has the same number as this one's
     curl -X POST 'http://localhost:8081/mock/pair?aside_s=20'  # how long the timer in use waits for it (do=aside)
     curl -X POST 'http://localhost:8081/mock/pair?picture=0'   # the timer's picture cannot be loaded
@@ -1322,13 +1322,13 @@ class Handler(BaseHTTPRequestHandler):
             with b.lock:
                 b.held[int(q.get("seat", 0))] = (int(q.get("level", 3600)), b.sim_ms + 1000 * q.get("s", 8))
             return self.send(200, "held\n", "text/plain")
-        if path == "/mock/pass":   # ?seat=0&ms=90000,100000: flown over the timer in use at those times of its clock; ?forget=1: it no longer has those before
+        if path == "/mock/pass":   # ?seat=0&ms=90000,100000: flown over the timer in use at those times of its clock; ?forget=1: it no longer has those before; &doubt=1: it is not sure of them
             q = {k: v[0] for k, v in parse_qs(url.query).items()}
             with b.lock:
                 if q.get("forget") == "1":
                     b.passes = []
                 for ms in filter(None, q.get("ms", "").split(",")):
-                    b.passes.append({"boot": b.run, "id": b.next_id, "seat": int(q.get("seat", "0")), "ms": int(ms), "peak": 3000})
+                    b.passes.append({"boot": b.run, "id": b.next_id, "seat": int(q.get("seat", "0")), "ms": int(ms), "peak": 3000, **({"doubt": 1} if q.get("doubt") == "1" else {})})
                     b.next_id += 1
             return self.send(200, f"{len(b.passes)} passes\n", "text/plain")
         if path == "/mock/air":

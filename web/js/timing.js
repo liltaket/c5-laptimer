@@ -116,6 +116,7 @@ function renderPanel() {
       <div class="field"><span>Ends after</span>${seg("fmtseg", "A round ends after", "fmt", [["laps", "Laps"], ["mins", "Time"]])}</div>
       <div class="field"><span>${f.end_by === "laps" ? "Laps" : "Minutes"}</span>${stepper("data-rstep", f.end_by === "laps" ? f.laps : f.mins, f.end_by === "laps" ? "laps" : "minutes")}</div>
       ${f.end_by === "laps" ? limitField(f.mins) : ""}
+      ${shortestField("data-rshort", f.min_lap_ms, !f.min_lap_ms)}
       <div class="field"><span>Holeshot<small>The first pass starts the clock</small></span>${sw(f.holeshot, 'data-act="holeshot"', "Holeshot: the first pass starts the pilot's clock")}</div>
       <div class="field"><span>Auto-start</span>${seg("autoseg", "Start the next round by itself after", "auto", AUTOS)}</div>`)}
     ${qualified ? pop("final", "Final", `<div class="field"><span>First to</span>${stepper("data-fstep", `${finalLaps} lap${finalLaps > 1 ? "s" : ""}`, "laps in the final")}</div>${limitField(f.end_by === "laps" ? f.mins : limitMins())}${heatsOn() && racePop === "final" ? `
@@ -231,7 +232,7 @@ function fillBoard(v, rd, sess, box) {
       lc.innerHTML = rd.end_by !== "laps" ? `${r.n} lap${r.n === 1 ? "" : "s"}` : rd.laps > 10 ? `${r.n} of ${rd.laps} laps`
         : `<span class="ldots" role="img" aria-label="${r.n} of ${rd.laps} laps">${Array.from({length: rd.laps}, (_, i) => `<i class="${i < r.n ? "on" : ""}"></i>`).join("")}</span>`;
     }
-    const was = rowLaps.get(r.p.key); rowLaps.set(r.p.key, r.n);
+    el.classList.toggle("doubt", r.startDoubt || r.lapAt.some(l => l.doubt)); const was = rowLaps.get(r.p.key); rowLaps.set(r.p.key, r.n);
     if (was != null && r.n > was) replay(el, "hit");   // a lap: the row lights in its colour
     set("cur", r.done ? "Done" : live && r.in ? sec1(Math.max(0, timerNow() - r.at)) : "–");
     set("last", sec(r.last)); set("best", sec(r.best)); set("avg", sec(r.avg));
@@ -244,16 +245,17 @@ function fillBoard(v, rd, sess, box) {
 function raceLaps(who) {
   const S = session(), sess = roundSel === "session", one = shownRound(S);
   const views = (sess ? S.rounds.filter(r => !r.final && r.end_ms != null && !discarded(r)) : one ? [one] : []).map(rd => roundView(rd));
-  const items = []; let all = [], best3 = 0, isFast = false, p = null;
+  const items = []; let all = [], sure = [], best3 = 0, isFast = false, p = null;
   for (const v of views) {
-    const r = v.rows.find(x => x.p.key === who); if (r) p = r.p; if (!r?.in) continue;
+    const r = v.rows.find(x => x.p.key === who); if (r) p = r.p; if (!r || !r.in && !r.out.length) continue;
     if (sess) items.push({brk: roundName(v.rd)});
-    r.lapAt.forEach((l, i) => items.push({n: i + 1, l: l.ms, legs: legLine(splitOf(p.seat, l.at)), pos: 1 + v.rows.filter(o => o !== r && o.lapAt[i] && o.lapAt[i].at < l.at).length}));
-    all = all.concat(r.laps); if (r.best3 && (!best3 || r.best3 < best3)) best3 = r.best3;
+    const id = at => passId({seat: r.p.seat, ms: at}), its = r.out.map(x => ({gone: true, id: id(x.at), at: x.at, l: x.ms})); if (r.holeshotAt != null) its.push({id: id(r.holeshotAt), at: r.holeshotAt, l: r.holeshotAt - v.rd.start, doubt: r.startDoubt});
+    r.lapAt.forEach((l, i) => its.push({n: i + 1, id: id(l.at), at: l.at, l: l.ms, doubt: l.doubt, unsure: l.unsure, legs: legLine(splitOf(p.seat, l.at)), pos: 1 + v.rows.filter(o => o !== r && o.lapAt[i] && o.lapAt[i].at < l.at).length}));
+    items.push(...its.sort((a, b) => a.at - b.at)); all = all.concat(r.laps); sure = sure.concat(r.sure.filter(Boolean)); if (r.best3 && (!best3 || r.best3 < best3)) best3 = r.best3;
     isFast = isFast || !sess && r.isFast;
   }
   p ||= (sess ? everyone() : roundPilots(one)).find(x => x.key === who);
   const any = fmtNow().rank === "best3";   // what the session is ranked by: any three laps
-  return p && {r: {p, n: all.length, best: all.length ? Math.min(...all) : 0, avg: avgOf(all), best3: any ? fast3(all) : best3, any, isFast}, items};
+  return p && {r: {p, n: all.length, best: bestOf(sure), avg: avgOf(all), best3: any ? fast3(sure) : best3, any, isFast}, items};
 }
 

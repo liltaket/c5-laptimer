@@ -75,10 +75,10 @@ function tvHit(el, r) {
   replay(el, "tvhit");
 }
 function drawTvOne(box, r, race) {
-  let n = 0; const laps = race ? r.laps : r.at.slice(1).map(x => x.lap || 0), fact = (k, x, c = "") => `<div><small>${k}</small><b class="${c}">${x}</b></div>`;
+  let n = 0; const laps = race ? r.lapAt.map(x => ({lap: x.ms, unsure: x.unsure})) : r.at.slice(1), fact = (k, x, c = "") => `<div><small>${k}</small><b class="${c}">${x}</b></div>`;
   box.style.cssText = hue(r.p.seat); box.dataset.tv = "one"; box.dataset.key = r.p.key;
   morph(box, `<div class="tvbig"><b>${sec(r.last)}</b>${tvSay(r)}<div class="tvbar">${tvPace(r)}</div><div class="tvfacts">${fact("This lap", r.cur != null ? sec1(r.cur) : "–")}${fact("Best", sec(r.best), r.isFast ? "fast" : "")}${fact("3 in a row", sec(r.best3))}${fact("Average", sec(r.avg))}${fact("Laps", race?.end_by === "laps" ? `${r.n}/${race.laps}` : r.n)}</div></div>
-    <ol>${laps.map(x => x ? `<li class="${x === r.best ? r.isFast ? "fast" : "pb" : ""}"><span>Lap ${++n}</span><em>${x === r.best ? "best" : `+${((x - r.best) / 1000).toFixed(2)}`}</em><b>${sec(x)}</b></li>` : `<li class="brk">New run</li>`).reverse().slice(0, 12).join("")}</ol>`);
+    <ol>${laps.map(({lap: x, unsure}) => x ? `<li class="${unsure ? "" : x === r.best ? r.isFast ? "fast" : "pb" : ""}"><span>Lap ${++n}</span><em>${lapSay(x, r.best, unsure)}</em><b>${sec(x)}</b></li>` : `<li class="brk">New run</li>`).reverse().slice(0, 12).join("")}</ol>`);
   tvHit(box, r);
 }
 

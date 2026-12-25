@@ -187,6 +187,7 @@ const PRESS = {   // the first of them that is there: (its value, the element, t
     const f = fmtNow(), laps = f.end_by === "laps"; prefs.race.limit = steppedMins(laps ? f.mins : limitMins(), el); savePrefs();
     laps ? setFormat({mins: prefs.race.limit}) : renderPanel();
   },
+  rshort(v, el) { setFormat({min_lap_ms: Math.min(60000, Math.max(0, fmtNow().min_lap_ms + 500 * +el.dataset.d))}); },
   fstep(v, el) { finalLaps = Math.min(50, Math.max(1, finalLaps + +el.dataset.d)); renderPanel(); },
   auto: v => setFormat({auto: +v}),
   srank: v => setFormat({rank: v}),
@@ -236,7 +237,7 @@ document.addEventListener("click", e => {
   if (t.classList.contains("psheet") || d("[data-pact=close]")) return closeSheets();
   if ((el = d("[data-lap]"))) return openLap(el.dataset.lap);
   if ((el = d("[data-join]"))) { openLap(null); return takeOut([el.dataset.join], true, el.dataset.say); }
-  if ((el = d("[data-putback]"))) return takeOut(flown().get(el.dataset.putback).out, false, "Put back");
+  if ((el = d("[data-cut],[data-putback],[data-keep]"))) return markLap(el);
   if (d("[data-pact=rules]")) { rulesOpen = !rulesOpen; document.querySelector(".rulespop").hidden = !rulesOpen; d("[data-pact=rules]").setAttribute("aria-expanded", rulesOpen); return; }
   if ((el = d("[data-pick]"))) { if (el.dataset.at) pick = {seat: +el.dataset.at}; return choose(el.dataset.pick); }
   if ((el = d("[data-pickhow]"))) return choose(pick.id, el.dataset.pickhow === "back");
@@ -330,11 +331,8 @@ document.addEventListener("change", e => {
   else if (t.id === "voice") { prefs.callouts.voice = t.value; savePrefs(); brokenVoices.clear(); speechSynthesis.cancel(); testCallout(); }
   else if (t.dataset.rfmt) {
     const k = t.dataset.rfmt, f = fmtNow();
-    if (k === "min_lap_s") setFormat({min_lap_ms: Math.max(0, Math.min(60, Math.round(+t.value || 0))) * 1000});
-    else {   // the earliest never after the latest
-      const v = Math.max(0, Math.min(30, Math.round(+t.value || 0))), o = k === "delay_min" ? "delay_max" : "delay_min";
-      setFormat({[k]: v, ...(k === "delay_min" ? v > f.delay_max : v < f.delay_min) ? {[o]: v} : {}});
-    }
+    const v = Math.max(0, Math.min(30, Math.round(+t.value || 0))), o = k === "delay_min" ? "delay_max" : "delay_min";   // the earliest never after the latest
+    setFormat({[k]: v, ...(k === "delay_min" ? v > f.delay_max : v < f.delay_min) ? {[o]: v} : {}});
   }
 });
 const HOLD_MS = 700;   // as the bar that fills the button

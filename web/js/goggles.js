@@ -36,7 +36,7 @@ async function syncGog() {   // on every answer; sends only what differs
     if (Object.keys(now).length) await sendGog(now);
     if (now.seats) gog.seats = seats.map((id, i) => id === "*" ? gog.seats[i] : id || null);
     if (now.max_lap) gog.min_lap = now.min_lap, gog.max_lap = now.max_lap;
-    if (todo.includes("best")) for (const pilot of mine) { const laps = (flown().get(pilot) || []).map(x => x.lap).filter(Boolean); await sendGog({pilot, best: laps.length ? Math.min(...laps) : 0}); }
+    if (todo.includes("best")) for (const pilot of mine) { await sendGog({pilot, best: bestOf((flown().get(pilot) || []).map(x => x.unsure ? 0 : x.lap))}); }
   } catch (e) { console.warn(e); todo.forEach(x => gogDo.add(x)); gog = null; gogWait = performance.now() + 10000; }   // asked anew: another phone can have removed a pilot
 }
 // A binding phrase opens the pilot's radio as well: hidden while it is typed, and it never leaves the page. What goes to

@@ -10,15 +10,17 @@ const sessionFrom = () => practiceIs().from;
 // When Practice was stopped and resumed, in turn, on the timer's clock: an odd number while it is stopped. A timer that restarted knows none.
 const stops = () => practiceIs().stops || [];
 const stoppedAt = () => stops().length % 2 ? stops().at(-1) : null;
-// The passes taken out of Practice by hand, {"seat:ms": 1}, for as long as the timer runs. The timer still has them.
+// The passes taken out by hand, {"seat:ms": 1}, for as long as the timer runs, in Practice and in the race. The timer still
+// has them. And those that the timer doubts and somebody has kept.
 const passId = x => `${x.seat}:${x.ms}`;
-const takenOut = () => practiceIs().out || {};
+const takenOut = () => practiceIs().out || {}, keptIn = () => practiceIs().ok || {};
 function takeOut(ids, out, say) {
   const all = {...takenOut()}; for (const id of ids) if (out) all[id] = 1; else delete all[id];
-  setPractice({out: all}); gogDo.add("best");
-  if (view === "timing") renderTiming();
+  setPractice({out: all}); passTold();
   if (say) { const b = boot(); toast(say, {act: "Undo", ms: 10000, run: () => { if (b === boot()) takeOut(ids, !out); }}); }
 }
+function keepPass(id) { setPractice({ok: {...keptIn(), [id]: 1}}); passTold(); }
+function passTold() { gogDo.add("best"); if (view === "timing") renderTiming(); }
 function stopSession() {
   const s = stops();
   setPractice({stops: [...s, Math.max(Math.round(timerNow()), s.at(-1) || 0)]}); tickPractice(true);
@@ -54,8 +56,8 @@ const RACE_SENT_MS = 8000;
 const numbersOf = new WeakMap();   // a pilot's passes: their numbers. flown() makes a new list when they change
 function lapNumbers(at) {
   let n = numbersOf.get(at); if (n) return n;
-  const laps = at.flatMap(x => x.lap || []);
-  numbersOf.set(at, n = {laps, n: laps.length, best: laps.length ? Math.min(...laps) : 0, best3: best3Of(at.map(x => x.lap)), avg: avgOf(laps), last: laps.at(-1) || 0});
+  const laps = at.flatMap(x => x.lap || []), sure = at.flatMap(x => x.lap ? [x.unsure ? 0 : x.lap] : []);   // sure: the same laps, 0 for one that is no best before somebody has kept it
+  numbersOf.set(at, n = {laps, sure, n: laps.length, best: bestOf(sure), best3: best3Of(at.map(x => x.unsure ? 0 : x.lap)), avg: avgOf(laps), last: laps.at(-1) || 0});
   return n;
 }
 function practiceView() {

@@ -75,15 +75,21 @@ b > i{font-style:normal;font-weight:450;color:var(--ink-3)}
 .tile.hit{animation:flash 1.2s ease-out}
 @keyframes flash{0%{background:color-mix(in srgb,var(--c) 14%,var(--bg))}100%{background:var(--bg)}}   /* the pass, in the colour the timer flashes; no coloured edges */
 /* one pilot, alone or made large: every lap beside the time (under it on a phone) */
-.pgrid[data-n="1"] .tile{display:grid;grid-template-columns:minmax(0,1fr) 210px;grid-template-areas:"head head" "main laps" "pace laps" "foot laps";gap:22px 48px;padding:28px 32px 24px}
+.pgrid[data-n="1"] .tile{display:grid;grid-template-columns:minmax(0,1fr) 250px;grid-template-areas:"head head" "main laps" "pace laps" "foot laps";gap:22px 48px;padding:28px 32px 24px}
 .pgrid[data-n="1"] .t-head{grid-area:head} .pgrid[data-n="1"] .t-main{grid-area:main} .pgrid[data-n="1"] .pace{grid-area:pace;align-self:center} .pgrid[data-n="1"] .t-foot{grid-area:foot}
 .pgrid[data-n="1"] .t-head b{font-size:22px} .pgrid[data-n="1"] .t-ask{grid-area:foot}
 .pgrid[data-n="1"] .t-big b{font-size:clamp(72px,19cqi,190px)}
 .pgrid[data-n="1"] .t-laps{grid-area:laps;position:relative;z-index:2;display:block;height:0;min-height:100%;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;list-style:none;margin:0;padding:0 8px 0 0;font-size:15px}
-.t-laps li{height:32px;border-top:1px solid var(--line-2)} .t-laps li > [data-lap]{display:grid;grid-template-columns:1fr auto 5ch;gap:14px;width:100%;height:100%;align-items:center;text-align:left} .touch .t-laps li{height:44px} .t-laps li:first-child{border-top:0}
-.t-laps em{font-style:normal;font-size:12.5px;color:var(--ink-3)} .t-laps li b{text-align:right} .t-laps .brk{display:flex;align-items:center;font-size:12.5px;color:var(--ink-3)}
+.t-laps li{display:flex;align-items:center;height:32px;border-top:1px solid var(--line-2)} .t-laps .lx{flex:1;min-width:0;display:grid;grid-template-columns:1fr auto 5ch;gap:14px;height:100%;align-items:center;text-align:left} .t-laps .struck .lx{grid-template-columns:1fr auto} .touch .t-laps li{height:44px} .t-laps li:first-child{border-top:0}
+.t-laps em{font-style:normal;font-size:12.5px;color:var(--ink-3)} .t-laps li b{text-align:right} .t-laps .brk{font-size:12.5px;color:var(--ink-3)}
 .t-laps li span{color:var(--ink-3);font-size:13px}
 .t-laps li b{font-weight:500}
+/* the buttons of a lap: seen where the mouse is or a finger may press, always on one that asks */
+.la{flex:none;display:flex;margin-left:8px;color:var(--ink-3)} .la button{width:26px;height:28px;display:grid;place-items:center;border-radius:7px;color:inherit} .touch .la button{width:40px;height:44px} @media (hover:hover){.la button:hover{color:var(--ink);background:var(--line-2)}}
+html:not(.touch) li:not(.asks,.struck):not(:hover) > .la button:not(:focus-visible){opacity:0}
+.asks .la{color:var(--ink)} .doubt .t-laps .la,.lapl:has(.asks) .la{min-width:52px;justify-content:flex-end} .touch .doubt .t-laps .la,.touch .lapl:has(.asks) .la{min-width:80px} .t-laps li.unsure b,.lapl li.unsure .t{color:var(--ink-3)} .t-laps li.unsure em,.lapl li.unsure .d{color:var(--ink);font-weight:600}
+li.struck b,.lapl li.struck .t{color:var(--ink-3);text-decoration:line-through}
+.tile.doubt [data-f=n]::after,.prow.doubt .spark::after,.row.doubt [data-k=laps]::after{content:"?";margin-left:5px;font-size:13px;font-weight:600;line-height:1;color:var(--ink)} .spark i.unsure{background:none;box-shadow:inset 0 0 0 1px var(--ink-3)}
 .t-laps li.pb b{color:var(--pb)} .t-laps li.fast b{color:var(--fast)}
 @container (max-width:600px){
   .pgrid[data-n="1"] .tile{grid-template-columns:minmax(0,1fr);grid-template-areas:"head" "main" "pace" "foot" "laps";padding:22px 20px 14px;gap:18px}
@@ -145,10 +151,11 @@ b > i{font-style:normal;font-weight:450;color:var(--ink-3)}
 .sh-stats b{display:block;font-size:20px;font-weight:550;color:var(--ink);letter-spacing:-.02em}
 .sh-stats b.fast{color:var(--fast)}
 .lapl{list-style:none;margin:0;padding:0}
-.lapl li{display:grid;grid-template-columns:48px 28px 74px minmax(0,1fr) 64px;gap:12px;align-items:center;height:40px;border-bottom:1px solid var(--line-2);font-size:15px}
+.lapl li{display:grid;grid-template-columns:48px 28px 62px minmax(0,1fr) auto auto;gap:10px;align-items:center;height:40px;border-bottom:1px solid var(--line-2);font-size:15px}
 .lapl li .ln{color:var(--ink-3);font-size:13px}
 .lapl li .bar{height:6px;border-radius:3px;background:color-mix(in srgb,var(--ink-3) 35%,transparent)}
 .lapl li .bar.pb{background:var(--pb)} .lapl li .bar.fast{background:var(--fast)}
+.lapl li .ln.two{grid-column:span 2} .lapl .la{margin:0 -8px 0 0} .lapl li.struck{grid-template-columns:86px 1fr auto}
 .lapl li .d{text-align:right;font-size:13px;color:var(--ink-3)}
 .lapl li.brk{display:block;height:auto;padding:10px 0 6px;font-size:12px;color:var(--ink-3);border-bottom:1px solid var(--line)}
 @media (max-width:720px){
