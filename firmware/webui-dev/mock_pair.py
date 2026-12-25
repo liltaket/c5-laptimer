@@ -164,7 +164,8 @@ class Dongle:
         gone = why in ("taken", "other", "restart", "silent")
         now = other(self.KALLES, "Kalle", -71, None if gone or why == "alone" else why, flew_s, guest or why == "other")
         self.around = [f for f in self.around if f["id"] != self.KALLES] + [now]
-        self.searched = time.monotonic()   # just heard
+        if self.searched > float("-inf"):
+            self.searched = time.monotonic()   # heard again, as by another search
         if gone and self.held(self.KALLES):
             self.returned = {"id": self.KALLES, "owner": "Kalle", "why": why, "at": time.monotonic()}
             self.drop(self.KALLES)
