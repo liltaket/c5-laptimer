@@ -563,7 +563,7 @@ const TESTS = {
   },
   async "signal: sync tells what a timer did not get, tries again, and stays away from a round"() {
     const s = await signals("sigs-3"), {t, A, B} = s; await s.press("open"); await s.post(`/mock/lost?cmd=slot&next=1&timer=${B}`); await s.press("go");
-    await until("told", () => t.js(`document.querySelector(".syto em").textContent === "Not all of it"`), 20000); same("what it got and why", [(await s.rows(true)).map(x => x.at(-1)).join(""), await t.js(`document.querySelector(".syno p").textContent`)], ["✕✕✕✓", "The timer did not confirm the change of channel 1. It has what is ticked."]);
+    await until("told", () => t.js(`document.querySelector(".syto em").textContent === "Not all of it"`), 20000); same("what it got and why", [(await s.rows(true)).map(x => x.at(-1)).join(""), await t.js(`document.querySelector(".syno p").textContent`)], ["✕✕✕✓", "Back field did not answer. Only what is ticked was written."]);
     await s.press("again"); await until("the rest", () => t.js(`document.querySelector(".syto em").textContent === "Same as Start gate"`), 20000); await s.press("close"); await until("quiet when they are the same", () => t.js(`!!$("sync").querySelector(".same") && !$("sync").querySelector(".btn")`));
     await s.cmd(B, "cmd=slot&seat=1&on=1&mhz=5740&t=2150"); await s.press("open"); await s.cmd(A, "cmd=start"); await until("not during a round", () => t.js(`document.querySelector(".syend p").textContent === "Not during a round." && document.querySelector("[data-sync=go]").disabled`)); same("no fault", t.errors, []);
   },

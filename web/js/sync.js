@@ -100,7 +100,7 @@ function syncBox(id) {
   const head = many && !x ? `<button class="pickto" data-sync="who" data-id="${id}" role="checkbox" aria-checked="${!skip}"><i></i><b>${name}</b><em>${say}</em></button>` : `<div class="hd"><b>${name}</b><em class="${x?.state || ""}">${say}</em></div>`;
   const fly = !skip && stateOf(from).detect?.mode === "tuned" && (items || []).some(i => i.what === "ch" || i.what === "Detection") && x?.state !== "undone";
   return `<div class="syto ${skip && !x ? "skip" : ""}">${head}${rows ? `<ul>${rows}</ul>` : ""}${fly ? `<p class="syfly">Fly through it once afterwards.</p>` : ""}
-    ${x ? (x.say ? `<div class="syno"><p>${esc(x.say)}${x.state === "bad" && x.items.some(i => i.got) ? " It has what is ticked." : ""}</p>${x.state === "bad" && !syncBusy() ? `<button class="btn" data-sync="again" data-id="${id}">Try again</button>` : ""}</div>` : "")
+    ${x ? (x.say ? `<div class="syno"><p>${/did not confirm/.test(x.say) ? `${name} did not answer.` : esc(x.say)}${x.state === "bad" ? x.items.some(i => i.got) ? " Only what is ticked was written." : " Nothing was written." : ""}</p>${x.state === "bad" && !syncBusy() ? `<button class="btn" data-sync="again" data-id="${id}">Try again</button>` : ""}</div>` : "")
       : skip || !up || !trig && !syncItems(from, id, true)?.some(i => i.trig) ? "" : `<div class="sytr"><span><b>Triggers too</b>${why ? `<small>${why}</small>` : ""}</span>${sw(trig, `data-sync="trig" data-id="${id}"`, `Triggers too, to ${name}`)}</div>`}</div>`;
 }
 // The strip under the timers: that they are the same, or how they differ and the way to put that right. Opened, all that would be written.
