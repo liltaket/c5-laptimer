@@ -1809,6 +1809,19 @@ const TESTS = {
     // A step of a trigger level that is still on the page when the timer is not heard.
     await t.js(`{ st = {...st, slots: null}; PRESS.tstep("1", {dataset: {d: "1"}}); }`); same("no fault", t.errors, []);
   },
+  async "practice: a pilot changed and changed back before a lap has the laps, here and on the dongle"() {
+    const w = await twoTimers("backagain"), t = w.t, kept = async () => (await (await fetch(`${w.at}/api/kept`)).text()).split("\n").map(l => l.split("\t")).find(l => l[0].startsWith("flew/"))?.[2];
+    // As the sheet does it while nobody has flown there: from the moment of the one before.
+    await t.js(`{ for (const [seat, all] of [["Anna", "Bo", "Anna"], ["Cia", "Dan", "Cia", "Dan"]].entries()) for (const who of all) sit((pilotNamed(who) || addPerson(who)).id, seat, true); }`); await w.fly(0, 90000, 100000); await w.fly(1, 91000, 103000); await until("two laps", async () => (await w.laps()).length === 2); same("theirs", (await w.laps()).sort(), ["Anna 10000", "Dan 12000"]);
+    // The laps of now too, given to another one and back.
+    await t.js(`{ sit(pilotNamed("Bo").id, 0, true); sit(pilotNamed("Anna").id, 0, true); }`); await until("hers again", async () => (await w.laps()).includes("Anna 10000")); await until("handed over", () => t.js("!keptLate && !keptBusy && kept.tag === keptTag"));
+    same("the dongle has it so", await t.js(`{ const {log} = JSON.parse(itemsNow()["flew" + ofStart(boot())]); [0, 1].map(seat => nameOf(satBy({seat, ms: 95000}, log))); }`), ["Anna", "Dan"]); same("as written", await kept(), await t.js(`itemsNow()["flew" + ofStart(boot())]`)); same("no fault", t.errors, []);
+  },
+  async "kept: Practice that an older page wrote again after it had gone to its timer is taken off the dongle"() {
+    const w = await twoTimers("wroteagain", "pair?scene=two&hear_s=0"), t = w.t, keys = async () => (await (await fetch(`${w.at}/api/kept`)).text()).split("\n").map(l => l.split("\t")[0]).filter(k => /^(flew|session)/.test(k)).sort(); await w.sit("Anna", 0); await t.js("setPractice({from: 5, stops: []})"); await until("its own", async () => (await keys()).join() === "flew/1A2B3C4D,session/1A2B3C4D");
+    const n = await t.js("startNo(boot())"), was = await t.js("[prefs.flew[boot()], prefs.session[boot()]]"); await fetch(`${w.at}/api/kept?store=${await t.js("kept.store")}`, {method: "POST", body: `flew\t{"boot":${n},"log":[[0,0,"zed"]]}\nsession\t{"boot":${n},"from":9,"stops":[]}`});
+    await until("only its own", async () => (await keys()).join() === "flew/1A2B3C4D,session/1A2B3C4D", 8000); same("which is as it was", await t.js("[prefs.flew[boot()], prefs.session[boot()]]"), was); same("no fault", t.errors, []);
+  },
   async "kept: two pages with a full list of who flew come to the same, and stop writing"() {
     const i = serve("--gate"), at = `http://127.0.0.1:${MOCK + i}`, path = "?mode=practice&quiet"; await until("the mock", () => fetch(`${at}/mock/pair?scene=two&hear_s=0`, {method: "POST"}).catch(() => null)); const [a, b] = await Promise.all(["full-a", "full-b"].map(n => open(n, {mock: i, path}))), both = f => Promise.all([a, b].map(f));
     await both(t => until("read", () => t.js("!!kept && listRead() && !!ties?.timers"))); await a.js(`{ addPerson("Anna"); addPerson("Bo"); }`); await until("both know them", () => b.js(`!!pilotNamed("Bo")`));

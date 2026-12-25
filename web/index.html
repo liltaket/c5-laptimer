@@ -1475,6 +1475,7 @@ function meetKept(G) {
   prefs.store = G.store; if (shown) takeItems(next, same);
   const now = itemsNow(next); for (const k in now) if (k.startsWith("flew") && now[k] !== next[k]) changed.add(k); kept = {store: G.store, tag: G.tag, rev: G.rev, course: G.course, items: G.items, as: Object.fromEntries(Object.entries(shown ? now : next).filter(([k]) => !changed.has(k)))};
   for (const k of changed) if (G.items[k]) kept.as[k] = G.items[k][1];
+  for (const k of ["flew", "session"].flatMap(x => [x, `${x}/00000000`])) if (G.items[k] && !(k in now)) kept.as[k] = G.items[k][1];   // it has gone to its timer: deleted there too
   if (G.error && G.error !== was.error) toast(`The dongle cannot save its list: ${G.error}.`, {ms: 8000});
   copies[G.store] = {no: had?.no}; storeCopy(copies);
   // Without a pilot on it, and with a list from another dongle here, or from this one before it was erased.
@@ -1949,6 +1950,7 @@ function sit(id, seat, back) {
     const last = passes.findLast(x => x.seat === old && x.boot === boot() && x.ms <= now); if (last && flownBy(last, []) === id) at = Math.max(at, last.ms + 1);
     rows.push([now, old, ""]);
   }
+  while (flewLog().some(x => alike(x, [at, seat, id]))) at++;   // back to somebody from the same moment: a row of its own, after the other's
   noteFlew(...rows, [at, seat, id]); prefs.seated[seat] = id;
   if (!id) emptied[seat] = now;
   if (id) {
