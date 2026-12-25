@@ -135,6 +135,7 @@ tell apart) or quick (much faster than before):
     curl -X POST 'http://localhost:8081/mock/course?follow=none'   # follows only the one in use, as before /api/timers; up: several; down, channel, room or gone: the second one of the course, or of those it holds, is not heard, and why; none: follows one
     curl -X POST 'http://localhost:8081/mock/timers?id=5D5D5D5D&bat_pct=12&low=1&snr=-12&loss=20'   # one that does not count: also up, source, battery, resting, charge, turning_off; an empty value is null. board=c5: its kind, also of the one that counts
     curl -X POST 'http://localhost:8081/mock/timers?bare=1'   # a base station that tells only which of them it hears
+    curl -X POST 'http://localhost:8081/mock/timers?speed=fast'   # it talks faster while they are near; range: the way that reaches further; empty: it has only one now; none: it does not tell
     curl -X POST 'http://localhost:8081/mock/course?room=0'   # as after a start without memory for the course it keeps; 1: there is some again
     curl -X POST 'http://localhost:8081/mock/course?old=1'
 
@@ -1255,10 +1256,11 @@ class Handler(BaseHTTPRequestHandler):
                 q = parse_qs(url.query)
                 code, answer = b.kept.change(q.get("store", [""])[0], self.body, q.get("read", [""])[0])
                 return self.send(code, json.dumps(answer))
-        if path == "/mock/timers" and b.gate:   # ?id=&up=0&..: one that does not count; ?bare=1: told without those
+        if path == "/mock/timers" and b.gate:   # ?id=&up=0&..: one that does not count; ?bare=1: told without those; ?speed=: how it talks with them
             q = {k: v[0] for k, v in parse_qs(url.query, keep_blank_values=True).items()}
             with b.lock:
                 b.course.bare = q.pop("bare", str(int(b.course.bare))) == "1"
+                b.course.speed = q.pop("speed", b.course.speed)
                 it = b.course.beside.setdefault(q.pop("id", ""), {})
                 for k, v in q.items():
                     it[k] = None if v == "" else v if k in ("source", "charge", "board") else float(v) if k == "snr" else int(v) if k in ("bat_pct", "loss") else v == "1"

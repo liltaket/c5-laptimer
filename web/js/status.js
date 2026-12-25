@@ -23,6 +23,10 @@ const msOrS = ms => ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
 const crew = () => { const T = direct() || flying() || followed === false || !inUse() ? [] : ties.timers.filter(t => !t.guest); return T.length > 1 ? T : null; };
 const FOLLOWED_MS = 15000;   // what /api/timers said longer ago is not told as if it were now
 const nowOf = id => followed && reachable && performance.now() - followedGot < FOLLOWED_MS ? followed.timers.find(f => f.id === id) : null;
+// How the dongle talks with its timers: it changes by itself between a faster way when they are near and one that reaches further.
+// Nothing while it has only one. On a computer the word stands under the bars, elsewhere it is in the panel.
+const SPEED = {fast: ["Fast", "Fast: the timers are near"], range: ["Range", "Range: reaches further"]};
+const speedNow = () => followed && online() && performance.now() - followedGot < FOLLOWED_MS ? SPEED[followed.speed] : undefined;
 const onTrack = id => onCourse() && course.timers.some(x => x.id === id);
 // The link to one of them: its bars (null: heard, but how well is not told), a word, and the colour. Red only where laps or split times are missing.
 function tieLink(t) {
@@ -60,11 +64,11 @@ function tieLine(t, set, on) {
     ${t.guest ? "<span></span>" : `<span class="lk ${l.cls}" title="${l.word}">${mark}${l.word}</span>`}`;
 }
 const tieSays = t => esc(`${tieName(t)}: ${tieRole(t)}${t.guest ? "" : `, ${tieLink(t).word}`}`);
-const tieLines = () => `<section class="mts">${ties.timers.map(t => `<a class="mt" href="#settings" data-sec="link" aria-label="${tieSays(t)}">${tieLine(t)}</a>`).join("")}</section>`;
+const tieLines = () => `<section class="mts">${ties.timers.map(t => `<a class="mt" href="#settings" data-sec="link" aria-label="${tieSays(t)}">${tieLine(t)}</a>`).join("")}${!docked.matches && speedNow() ? `<p class="mtn">${speedNow()[1]}</p>` : ""}</section>`;
 // The status button's: a link for each, and in words how many, unless the one that counts has something to say.
 function crewButton(q) {
   const T = crew(), L = T.map(t => ({t, ...tieLink(t)})), sum = crewSum(), seen = L.length > 4 ? L.filter(l => l.t.use || linkUp(l)) : L;
-  statusButton(seen.map(l => `<span class="${l.cls}">${linkMark(l)}</span>`).join(""), q.cls !== "good" || !sum ? q.word : sum.n === sum.of ? `${sum.n} timers` : `${sum.n} of ${sum.of}`,
+  statusButton(seen.map(l => `<span class="${l.cls}">${linkMark(l)}</span>`).join(""), q.cls !== "good" || !sum ? q.word : sum.n === sum.of ? speedNow()?.[0] ?? `${sum.n} timers` : `${sum.n} of ${sum.of}`,
     q.cls === "check" ? "warn" : q.cls === "bad" ? "bad" : "", L.map(l => `${tieName(l.t)}: ${l.word}`).join(", "));
 }
 const barsIcon = q => `<span class="bars q${q}" aria-hidden="true"><i></i><i></i><i></i></span>`;
@@ -118,7 +122,7 @@ const sysRow = (id, cls, svg, name, value, vcls, tip, old = false) => `<div clas
 const TICK = `<span class="ok">${icon(`<path d="m5 12.5 4.5 4.5L19 7.5"/>`, 18)}</span>`;
 function linkRow(L, q) {   // up to 3 % lost is as good as none, as in dirQuality()
   const cls = q.cls === "good" ? "ok" : q.cls === "bad" ? "bad" : q.cls === "check" ? "warn" : "", ms = L.rtt_ms != null ? `${L.rtt_ms} ms` : "", lost = L.loss ? `${L.loss} % lost` : "";
-  return sysRow("link", cls, barsIcon(L.up ? Math.min(q.to, q.from) : 0), "Timer", !L.up ? q.word : L.loss > 3 ? lost : (cls === "warn" ? q.word : ms || q.word), cls === "ok" ? "" : cls || "off",
+  return sysRow("link", cls, barsIcon(L.up ? Math.min(q.to, q.from) : 0), "Timer", !L.up ? q.word : L.loss > 3 ? lost : (cls === "warn" ? q.word : !docked.matches && speedNow() ? `${speedNow()[0]}${ms && `, ${ms}`}` : ms || q.word), cls === "ok" ? "" : cls || "off",
     `Link: ${q.word}${L.up ? `, ${lost || "no loss"}${ms && `, ${ms}`}` : q.cls === "bad" && L.age != null ? `, last heard ${heardAgo()}` : ""}`);
 }
 // Whether the 5.8 GHz receiver works, by the timer's own check: it says stopped once its readings fail in a row, however weak or
@@ -164,7 +168,7 @@ function renderLink() {
     pop += systems();
   } else {
     const q = linkQuality(L), nz = L.from_timer?.noise;
-    if (crew()) crewButton(q); else statusButton(barsIcon(L.up ? Math.min(q.to, q.from) : 0), q.word, q.cls === "check" ? "warn" : q.cls === "bad" ? "bad" : "");
+    if (crew()) crewButton(q); else statusButton(barsIcon(L.up ? Math.min(q.to, q.from) : 0), q.cls === "good" && speedNow()?.[0] || q.word, q.cls === "check" ? "warn" : q.cls === "bad" ? "bad" : "");
     pop += systems();
     // Settings: the link in a word, each way as a fact, the rest folded away.
     const way = (name, d) => !d || d.rssi == null ? fact(name, "–")
