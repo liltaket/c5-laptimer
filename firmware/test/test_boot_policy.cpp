@@ -22,7 +22,7 @@ static Inputs at(int64_t nowS) {
 static void normalStart() {
     Inputs in = at(10);
     CHECK(!bootpolicy::decide(in).markGood);
-    in.onlineSinceUs = 5 * kS;
+    in.online = true;
     Decision d = bootpolicy::decide(in);
     CHECK(!d.confirm);    // not on trial: nothing to keep
     CHECK(!d.markGood);   // too early
@@ -30,7 +30,7 @@ static void normalStart() {
     in.nowUs = 90 * kS;
     CHECK(bootpolicy::decide(in).markGood);
     // Offline at 90 s: not good yet.
-    in.onlineSinceUs = 0;
+    in.online = false;
     CHECK(!bootpolicy::decide(in).markGood);
     // Timing with no network (at the gate on its battery): good too.
     in.timing = true;
@@ -50,7 +50,7 @@ static void trial() {
     Inputs in = at(76);
     in.onTrial = true;
     in.firstLinkUs = 61 * kS;
-    in.onlineSinceUs = 76 * kS;
+    in.online = true;
     Decision d = bootpolicy::decide(in);
     CHECK(d.confirm);
     CHECK(d.restart == Restart::None);
@@ -103,60 +103,102 @@ static void keptOverLink() {
 }
 
 static void safeMode() {
-    Inputs in = at(30);
+    using bootpolicy::kSafeMostUs;
+    using bootpolicy::kSafeRetryUs;
+    using bootpolicy::kSafeUploadUs;
+    Inputs in;
     in.safeMode = true;
-    in.onlineSinceUs = 20 * kS;
-    Decision d = bootpolicy::decide(in);
-    CHECK(!d.markGood);   // safe mode says nothing about the timer
-    CHECK(d.restart == Restart::None);
-    // Online ten minutes: one restart into normal mode.
-    in.nowUs = in.onlineSinceUs + bootpolicy::kSafeRetryUs - 1;
-    CHECK(bootpolicy::decide(in).restart == Restart::None);
-    in.nowUs = in.onlineSinceUs + bootpolicy::kSafeRetryUs;
-    CHECK(bootpolicy::decide(in).restart == Restart::Normal);
-    // Not during an upload.
-    in.updating = true;
-    CHECK(bootpolicy::decide(in).restart == Restart::None);
-    in.updating = false;
-    // Offline with a link: stays (it can be reached once the network is back).
-    in.onlineSinceUs = 0;
+    const auto ends = [&](int64_t us) {
+        in.nowUs = us - 1;
+        CHECK(bootpolicy::decide(in).restart == Restart::None);
+        in.nowUs = us;
+        CHECK(bootpolicy::decide(in).restart == Restart::Normal);
+    };
+    // Never online, with a link or without: nobody can reach it.
+    ends(kSafeRetryUs);
     in.firstLinkUs = 5 * kS;
-    in.lastLinkUs = in.nowUs = 3600 * kS;
-    CHECK(bootpolicy::decide(in).restart == Restart::None);
-    // The cable pulled again: a normal start ten minutes later.
-    in.nowUs = in.lastLinkUs + bootpolicy::kSafeRetryUs - 1;
-    CHECK(bootpolicy::decide(in).restart == Restart::None);
-    in.nowUs = in.lastLinkUs + bootpolicy::kSafeRetryUs;
-    CHECK(bootpolicy::decide(in).restart == Restart::Normal);
-    // No link at all (on its battery at the gate): nobody can reach it, so a
-    // normal start after ten minutes.
-    in.firstLinkUs = in.lastLinkUs = 0;
-    in.nowUs = bootpolicy::kSafeRetryUs - 1;
-    CHECK(bootpolicy::decide(in).restart == Restart::None);
-    in.nowUs = bootpolicy::kSafeRetryUs;
-    CHECK(bootpolicy::decide(in).restart == Restart::Normal);
+    ends(kSafeRetryUs);
+    // From the first time online, whatever the network did since.
+    in.online = true;
+    in.firstOnlineUs = 76 * kS;
+    ends(76 * kS + kSafeRetryUs);
+    CHECK(!bootpolicy::decide(in).markGood);   // safe mode says nothing about the timer
+    in.online = false;
+    ends(76 * kS + kSafeRetryUs);
+    // From the last time somebody used it, to the end.
+    in.lastUseUs = 500 * kS;
+    ends(500 * kS + kSafeRetryUs);
+    in.firstOnlineUs = 1700 * kS;
+    ends(kSafeMostUs);
+    in.lastUseUs = kSafeMostUs - 1;
+    ends(kSafeMostUs);
+    // Not during an upload, but for one that does not end.
+    in.updating = true;
+    ends(kSafeMostUs + kSafeUploadUs);
+    in.updating = false;
     // Safe mode does no timing: a stray flag marks nothing good.
     in.timing = true;
     CHECK(!bootpolicy::decide(in).markGood);
-    in.timing = false;
     // A new image is not kept in safe mode; it gets the normal trial.
     in = at(100);
     in.safeMode = true;
     in.onTrial = true;
-    in.onlineSinceUs = 10 * kS;
-    d = bootpolicy::decide(in);
+    in.online = true;
+    in.firstOnlineUs = 10 * kS;
+    const Decision d = bootpolicy::decide(in);
     CHECK(!d.confirm);
     CHECK(d.restart == Restart::None);
     in.nowUs = bootpolicy::kTrialUs;
     CHECK(bootpolicy::decide(in).restart == Restart::Rollback);
 }
 
-// Safe mode after a failed start, but not when that start was another image:
-// a new one that crashed on trial, replaced by the one before it.
+// Safe mode after two failed starts in a row, but not when another image ran
+// then: a new one that crashed on trial, replaced by the one before it.
 static void whenSafe() {
-    CHECK(!bootpolicy::startSafe(false, 1, 1));
-    CHECK(bootpolicy::startSafe(true, 1, 1));
-    CHECK(!bootpolicy::startSafe(true, 2, 1));
+    bootpolicy::Start s = bootpolicy::start(0, 0, 1);
+    CHECK(!s.safe && s.failed == 1);
+    s = bootpolicy::start(s.failed, 1, 1);
+    CHECK(!s.safe && s.failed == 2);
+    CHECK(!bootpolicy::start(s.failed, 2, 1).safe && bootpolicy::start(s.failed, 2, 1).failed == 1);
+    s = bootpolicy::start(s.failed, 1, 1);
+    CHECK(s.safe && s.failed == 0);
+}
+
+// A timer that crashes so long after each normal start stays reachable: safe
+// mode comes at each third start, and is the most of its time.
+static void crashesEachTime(int64_t afterUs) {
+    unsigned failed = 0;
+    int64_t safeUs = 0, normalUs = 0, away = 0, longestAway = 0;
+    for (int i = 0; i < 300; ++i) {
+        const bootpolicy::Start s = bootpolicy::start(failed, 1, 1);
+        failed = s.failed;
+        CHECK(s.safe == (i % 3 == 2));
+        Inputs in;
+        in.safeMode = s.safe;
+        bool crashed = false;
+        while (!crashed) {
+            in.nowUs += 500000;
+            in.online = in.nowUs >= 8 * kS;
+            if (in.online && !in.firstOnlineUs) in.firstOnlineUs = in.nowUs;
+            in.timing = !s.safe;
+            const Decision d = bootpolicy::decide(in);
+            CHECK(!d.markGood);
+            if (d.restart != Restart::None) break;
+            crashed = !s.safe && in.nowUs >= afterUs;
+        }
+        CHECK(crashed != s.safe);
+        if (s.safe) {
+            failed = 0;   // markGood()
+            safeUs += in.nowUs - in.firstOnlineUs;
+            away = 0;
+        } else {
+            normalUs += in.nowUs;
+            away += in.nowUs;
+            if (away > longestAway) longestAway = away;
+        }
+    }
+    CHECK(safeUs >= 100 * bootpolicy::kSafeRetryUs && safeUs > 3 * normalUs);
+    CHECK(longestAway <= 2 * bootpolicy::kGoodAfterUs);
 }
 
 int main() {
@@ -165,6 +207,9 @@ int main() {
     trial();
     keptOverLink();
     safeMode();
+    crashesEachTime(1 * kS);
+    crashesEachTime(42 * kS);
+    crashesEachTime(89 * kS);
     printf("boot policy: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
 }

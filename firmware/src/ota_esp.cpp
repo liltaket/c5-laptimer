@@ -127,7 +127,7 @@ void restartIfAsked() {
     int asked = restartAsked.load();
     if (!asked) return;
     ESP_LOGW(kTag, "restarting %s", asked == 2 ? "into update mode" : "normally");
-    c5lt::markGood();   // a restart on purpose: the next start is not safe mode
+    c5lt::markGood();   // a restart on purpose, not a failed start
     esp_restart();
 }
 

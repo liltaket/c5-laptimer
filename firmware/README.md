@@ -170,12 +170,16 @@ a race, outside power or a cable. Passes are only timed awake, so a drone
 that comes in fast within about a second of being turned on can miss its
 first lap.
 
-If a run ends unplanned (a crash, a watchdog) before the timer has been
-online or timing for 90 seconds after boot, the next start is **safe mode**:
-only Ethernet, the battery guard and the web server run, so `/log` can be read
-and a fix uploaded. After 10 minutes online in safe mode the timer tries a
-normal start again, and also after 10 minutes with no Ethernet link, since
-nobody can reach it then. A failed update is no reason for safe mode: if a new
+If two runs in a row end unplanned (a crash, a watchdog) before the timer has
+been online or timing for 90 seconds after boot, the next start is **safe
+mode**: only Ethernet, the battery guard and the web server run, so `/log` can
+be read and a fix uploaded. The first of them alone gives a normal start: it
+may have been a dip in the supply. Safe mode always ends by itself, whatever
+the cable does: the timer tries a normal start 10 minutes after boot, after it
+was first online, or after somebody last opened `/log`, `/status` or `/update`,
+and after 30 minutes in any case (an upload that has begun gets 10 more). The
+timer's own page left open does not hold it back. A failed update is no reason
+for safe mode: if a new
 firmware crashes on trial, or the update over the gate link does, the
 firmware from before starts normally.
 
