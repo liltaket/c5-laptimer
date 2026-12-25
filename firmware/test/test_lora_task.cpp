@@ -30,11 +30,13 @@ struct Chip {
     uint32_t khz() const { return (uint32_t)(((uint64_t)steps * 52000 + (1 << 17)) >> 18); }
     uint16_t irq = 0;
     bool held = false, dead = false;
+    bool deaf = false;   // says that it receives, and nothing gets through until it is reset
     std::vector<uint8_t> packet, buffer, sent;
     // What a reset the driver did not ask for does.
     void reset() {
         mode = kStandby;
         irq = 0;
+        deaf = false;
         memset(regs, 0, sizeof regs);
     }
     void transfer(const uint8_t* t, uint8_t* r, size_t n) {
@@ -63,7 +65,8 @@ int spi_device_transmit(spi_device_handle_t, spi_transaction_t* t) {
     chip.transfer((const uint8_t*)t->tx_buffer, (uint8_t*)t->rx_buffer, t->length / 8);
     return ESP_OK;
 }
-int gpio_get_level(gpio_num_t pin) { return pin == board::kLoraDio1 && chip.irq; }
+static bool lineLost = false;   // DIO1 reads low until its pin is set up again
+int gpio_get_level(gpio_num_t pin) { return pin == board::kLoraDio1 && chip.irq && (!lineLost || configuredPins >> pin & 1); }
 int gpio_set_level(gpio_num_t pin, uint32_t level) {
     if (pin == board::kLoraNrst) {
         if (!level && !chip.held) chip.reset(), ++chip.resets;
@@ -219,7 +222,7 @@ static void run(uint32_t forMs) {
 static std::vector<uint8_t> hears(const uint8_t* data, size_t n) {
     chip.sent.clear();
     chip.packet.assign(data, data + n);
-    chip.irq |= 0x0002;
+    if (!chip.deaf) chip.irq |= 0x0002;
     lora::poll(nowUs);
     nowUs += 100000;
     return chip.sent;
@@ -242,7 +245,7 @@ static gate::Reply ask(uint8_t cmd = gate::kCmdNone, std::vector<uint8_t> args =
     uint8_t out[sx::kMaxPayload], over[sx::kMaxPayload];
     size_t n = gate::encodePoll(q, 0, out, sizeof out);
     gate::Reply r;
-    if (chip.mode != Chip::kRx) return r;
+    if (chip.mode != Chip::kRx || chip.deaf) return run(100), r;
     std::vector<uint8_t> back;
     if (pairedBase) {
         n = pairedBase->close(out, n, over, sizeof over);
@@ -419,7 +422,7 @@ static void startsInRace() {
 static void deafChip() {
     ask();
     int before = chip.resets;
-    run(60000);
+    run(9000);
     CHECK(chip.resets == before && chip.mode == Chip::kRx);
     chip.reset();
     run(4000);
@@ -428,6 +431,68 @@ static void deafChip() {
     hw::Lora l;
     lora::snapshot(l);
     CHECK(!strcmp(l.state, "rx") && !l.error);
+}
+
+// One that says it receives but hears nothing, also when it is set up again
+// for another speed: only its reset pin helps.
+static void deafInReceive() {
+    const auto state = [] {
+        hw::Lora l;
+        lora::snapshot(l);
+        return l;
+    };
+    // Never while packets come, however seldom.
+    int before = chip.resets;
+    for (int i = 0; i < 30; ++i) {
+        CHECK(ask().boot == 77);
+        run(9000);
+    }
+    CHECK(chip.resets == before);
+
+    // In a round, with a pass that the base station has not had.
+    CHECK(refusal(gate::kCmdRaceStart, {0, 0}) == gate::Refusal::None && race::active());
+    lora::pass(4, nowUs, 900, 5658);
+    const uint16_t last = (uint16_t)(lora::nextPass() - 1);
+    before = chip.resets;
+    chip.deaf = true;
+    for (int i = 0; i < 4; ++i) {
+        CHECK(ask().boot != 77);
+        run(2000);
+    }
+    CHECK(chip.resets == before && chip.mode == Chip::kRx);
+    run(4000);
+    CHECK(chip.resets == before + 1 && !chip.deaf && chip.mode == Chip::kRx && chip.sf == 10 && chip.khz() == 2482000);
+    CHECK(ask().boot == 77 && race::active() && !restarts);
+    gate::Pass kept;
+    CHECK(lora::keptPass(last, &kept) && kept.mhz == 5658);
+    ask(gate::kCmdNone, {}, last);
+    CHECK(refusal(gate::kCmdRaceStop) == gate::Refusal::None && !race::active());
+
+    // A packet waits in the chip, and its DIO1 does not come through.
+    configuredPins = 0, lineLost = true;
+    chip.irq |= 0x0002;
+    run(11000);
+    CHECK(ask().boot == 77);
+    lineLost = false;
+
+    // With no base station there: as often for as long as it is quiet, and it
+    // receives and measures in between.
+    before = chip.resets;
+    int away = 0;
+    for (int i = 0; i < 36000; ++i) run(100), away += chip.mode != Chip::kRx;
+    CHECK(chip.resets - before <= 360 && chip.resets - before >= 300 && !away);
+    CHECK(!strcmp(state().state, "rx") && !state().error && state().noiseDbm.known);
+    CHECK(ask().boot == 77);
+
+    // A radio that fails after long quiet is tried again as soon as ever.
+    for (int i = 0; i < 3; ++i) {
+        run(300000);
+        chip.dead = true;
+        while (strcmp(state().state, "error")) run(100);
+        chip.dead = false;
+        run(1100);
+        CHECK(!strcmp(state().state, "rx") && ask().boot == 77);
+    }
 }
 
 // Paired by a base station through the radio, then answers that one only, on
@@ -446,6 +511,10 @@ static void near() {
         gate::nearArgs(from, hold, a);
         return std::vector<uint8_t>(a, a + sizeof a);
     };
+    // Not offered for now (gateState), and still taken.
+    gate::Reply r = ask();
+    for (int i = 0; i < 20 && r.type != lorapkt::kTypeGateStatus; ++i) r = ask();
+    CHECK(r.type == lorapkt::kTypeGateStatus && r.givesOlder && !r.goesNear);
     CHECK(refusal(gate::kCmdNear, go(ms() + 1000, 6000)) == gate::Refusal::BadArgs);
     CHECK(refusal(gate::kCmdNear, go(ms() + 20000, 2000)) == gate::Refusal::BadArgs);
     CHECK(refusal(gate::kCmdNear, go(ms() - 3000, 2000)) == gate::Refusal::BadArgs);
@@ -679,6 +748,7 @@ int main() {
     refusals();
     startsInRace();
     deafChip();
+    deafInReceive();
     paired();
     updateMode();
     printf("test_lora_task: %d checks, %d failed\n", checks, fails);

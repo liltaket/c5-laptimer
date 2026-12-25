@@ -63,7 +63,8 @@ typedef int gpio_mode_t;
 #define GPIO_INTR_POSEDGE 1
 #define GPIO_INTR_DISABLE 0
 struct gpio_config_t { uint64_t pin_bit_mask; int mode, pull_up_en, pull_down_en, intr_type; };
-inline int gpio_config(const gpio_config_t*) { return ESP_OK; }
+inline uint64_t configuredPins = 0;
+inline int gpio_config(const gpio_config_t* c) { return configuredPins |= c->pin_bit_mask, ESP_OK; }
 int gpio_get_level(gpio_num_t pin);
 int gpio_set_level(gpio_num_t pin, uint32_t level);
 inline int gpio_isr_handler_add(gpio_num_t, void (*)(void*), void*) { return ESP_OK; }

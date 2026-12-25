@@ -210,6 +210,7 @@ struct Timer : TimerEnd::Rest {   // as lora.cpp has it
     }
     gate::State state() override {
         gate::State s;
+        s.goesNear = true;
         s.nowMs = now - behindMs;
         s.pollSnrQ = (int8_t)(snr * 4);
         s.utcMs = utcMs;

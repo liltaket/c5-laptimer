@@ -22,7 +22,12 @@ constexpr uint8_t kReceiverKnown = 0x01, kReceiverStopped = 0x02, kResting = 0x0
 constexpr unsigned kNeighbourShift = 5;
 constexpr size_t kCommonOnAir = lorapkt::kHeader + 2;   // the net, in every packet
 constexpr size_t kDetectSumBytes = 1;
-constexpr uint8_t kGivesOlder = 0x01, kGivesSaved = 0x02, kGivesModes = 0x04, kGoesNear = 0x08, kListens = 0x10;   // can
+constexpr uint8_t kGivesOlder = 0x01, kGivesSaved = 0x02, kGivesModes = 0x04, kListens = 0x10;   // can
+// Firmware up to alpha.25 says 0x08 in the byte above for kCmdNear, and its
+// SX1281 may hear nothing more until it is reset once it has been there and
+// back. So that does not count, and this is in a byte of its own, sent only
+// by a timer that takes it: the others' statuses are no longer for it.
+constexpr uint8_t kGoesNear = 0x01;
 constexpr uint8_t kListening = 0x20;   // likewise, and in a kTypeGateHeard
 constexpr unsigned kHeardShift = 6;
 constexpr uint16_t kHeardMhz = 5000;
@@ -64,9 +69,9 @@ static_assert(racelogic::kRounds <= 255, "round indexes fit a byte");
 static_assert(kCommon + 1 + kPassesPerReply * kPassBytes <= lorapkt::kMaxBody, "passes fit one packet");
 static_assert(kCommon + 1 + kSlotsPerReply * kSlotBytes <= lorapkt::kMaxBody, "slots fit one packet");
 static_assert(lorapkt::kHeader + kCommon + 1 + kSlotsPerReply * kSlotBytes == kSlotsBytes);
-static_assert(kStatusBody <= lorapkt::kMaxBody, "status fits one packet");
+static_assert(kStatusBody + 1 <= lorapkt::kMaxBody, "status fits one packet");
 static_assert(lorapkt::kHeader + kCommon + 1 + kPassesPerReply * kPassBytes <= kLongestReply &&
-                  lorapkt::kHeader + kStatusBody <= kLongestReply &&
+                  lorapkt::kHeader + kStatusBody + 1 <= kLongestReply &&
                   lorapkt::kHeader + kCommon + ota::kInfoBytes <= kLongestReply,
               "every reply within kLongestReply");
 static_assert(lorapkt::kHeader + kSavedBody + kSavedPerReply * kSavedBytes <= kLongestReply, "a page of saved laps too");
@@ -494,11 +499,11 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
             out.givesOlder = can & kGivesOlder;
             out.givesSaved = can & kGivesSaved && in.len >= kStatusBody;
             out.givesModes = can & kGivesModes;
-            out.goesNear = can & kGoesNear;
             out.listens = can & kListens;
             readHeard(can, out.heard);
         }
-        if (in.len >= kStatusBody) out.savedAt = i.u8();   // trailing bytes from newer timers are ignored
+        if (in.len >= kStatusBody) out.savedAt = i.u8();
+        if (in.len > kStatusBody) out.goesNear = i.u8() & kGoesNear;   // trailing bytes from newer timers are ignored
         return true;
     case lorapkt::kTypeGateRace:
         if (in.len < kCommon + 2) return false;
@@ -1012,9 +1017,10 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
         o.u8((uint8_t)refused_);
         o.u8(now.health);
         o.u8(now.detectSum);
-        o.u8((uint8_t)(kGivesOlder | (s.givesSaved ? kGivesSaved : 0) | (s.givesModes ? kGivesModes : 0) | (s.goesNear ? kGoesNear : 0) |
+        o.u8((uint8_t)(kGivesOlder | (s.givesSaved ? kGivesSaved : 0) | (s.givesModes ? kGivesModes : 0) |
                        (s.heard.works ? kListens : 0) | now.heard));
         o.u8(s.savedAt);
+        if (s.goesNear) o.u8(kGoesNear);
     } else {
         type = lorapkt::kTypeGateIdle;
     }
