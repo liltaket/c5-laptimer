@@ -7,7 +7,8 @@ let seatWay = null, seatLine = Promise.resolve();   // the channels being sent: 
 const inRound = () => busyState(session().state) || !!st?.timer?.laprf?.race;   // a round here, or LiveTime's
 const racing = () => inRound() || session().state === "waiting";
 // What differs from these channels on and the others off.
-const jobsFor = seats => { const f = mhzFor(seats); return slotsNow().flatMap((s, i) => { const on = seats.includes(i); return on !== s.on || seats.includes(i) && f[i] !== s.mhz ? [{i, on, mhz: on ? f[i] : s.mhz}] : []; }); };
+const jobsFor = seats => { const f = mhzFor(seats), host = hostSeats() || []; return slotsNow().flatMap((s, i) => { if (host.includes(i) && !seats.includes(i)) return [];   // its owner's laps go on
+  const on = seats.includes(i); return on !== s.on || seats.includes(i) && f[i] !== s.mhz ? [{i, on, mhz: on ? f[i] : s.mhz}] : []; }); };
 // Sends channels, [{i, on, mhz}], once those before are through, until a round starts. True when the timer has them all.
 function sendSeats(jobsNow) {
   return seatLine = seatLine.then(async () => { try {
@@ -24,7 +25,7 @@ function sendSeats(jobsNow) {
 function seatsMoved() { if (view === "timing") { if (mode === "race") renderPanel(); else tickPractice(); } else if (view === "settings") renderPilots(); }
 // Practice's: those with a pilot on, the rest as they are.
 async function toPractice() {
-  if (!st?.slots || !online() || racing() || ties?.aside) return;
+  if (!st?.slots || !online() || racing() || ties?.aside || seatsWait()) return;
   const good = await sendSeats(() => jobsFor([...new Set([...seatsOn(), ...prefs.seated.flatMap((id, i) => id ? [i] : [])])]));
   if (good && (prefs.raced || raceOwns())) { prefs.raced = false; if (raceOwns()) noteFlew([Math.round(timerNow()), -1, 0]); savePrefs(); seatsMoved(); }
 }
@@ -32,7 +33,7 @@ async function toPractice() {
 let listenAt = -Infinity, noSeat = [];   // when this page last asked for something; who is heard when all eight are taken
 function listen() {
   const S = session(), last = S.rounds.at(-1), a = st?.air; noSeat = []; noteAir();
-  if (view !== "timing" || !a || !st.slots || !online() || racing() || S.reading || ties?.aside || tieBusy() || resting() || st.timer?.laprf?.client) return;
+  if (view !== "timing" || !a || !st.slots || !online() || racing() || S.reading || ties?.aside || tieBusy() || seatsWait() || resting() || st.timer?.laprf?.client) return;
   const wait = seatWay || performance.now() - listenAt < 5000;
   if (!a.on) { if (!wait) { listenAt = performance.now(); command("cmd=listen&on=1").catch(() => {}); } return; }
   if (!listRead()) return;   // whoever sits there may not be the one in this page's old copy
@@ -40,8 +41,8 @@ function listen() {
   const slots = slotsNow(), taken = new Set(slots.flatMap((s, i) => prefs.seated[i] || s.on && heardNow(i) ? [i] : [])), jobs = [];
   for (const h of a.heard) {   // as long as it is on the list: that counts the time the timer listened, and h.ago also a round
     if (slots.some(s => s.on && sameAir(h, s.mhz))) continue;
-    const own = people().map(p => p.mhz).find(x => sameAir(h, x)) || h.mhz, all = slots.map((_, i) => i);   // of channels that sound the same, one somebody has flown on
-    const i = all.find(i => slots[i].mhz === own) ?? all.filter(i => !taken.has(i)).sort((x, y) => slots[x].on - slots[y].on || y - x)[0];
+    const host = hostSeats() || [], own = people().map(p => p.mhz).find(x => sameAir(h, x)) || h.mhz, all = slots.map((_, i) => i);   // of channels that sound the same, one somebody has flown on
+    const i = all.find(i => slots[i].mhz === own) ?? all.filter(i => !taken.has(i)).sort((x, y) => host.includes(x) - host.includes(y) || slots[x].on - slots[y].on || y - x)[0];
     if (i == null) noSeat.push(h.mhz); else { taken.add(i); jobs.push({i, on: true, mhz: own}); }
   }
   if (jobs.length && !wait) { listenAt = performance.now(); sendSeats(() => jobs); }

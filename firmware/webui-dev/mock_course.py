@@ -153,9 +153,9 @@ class Course:
         return {"ok": True, "rev": self.rev, "max": MAX, "timers": [{**t, "heard": None if self.deaf and i else max(self.now - 1500, 0)} for i, t in enumerate(self.timers)],
                 **({"no_room": True} if stored and not self.timers else {})}
 
-    def followed(self, held, use, starts, others=(), back=None, start=(True, None, None)):
+    def followed(self, held, use, starts, others=(), back=None, start=(True, None)):
         """/api/timers: which of the timers it holds a base station follows, and those of others near by.
-        start: whether Start can be pressed on the one in use, why not and for how long."""
+        start: whether Start can be pressed on the one in use, and why not."""
         out, alone = [], (self.timers if len(self.timers) > 1 else held)[1:2]
         for t in held:
             second = any(t["id"] == x["id"] for x in alone)
@@ -165,9 +165,9 @@ class Course:
                 continue
             boot, run = starts.get(t["id"], (2395, 91823))
             row = {"id": t["id"], "name": t["name"], "use": t["id"] == use, "why": why, "board": self.beside.get(t["id"], {}).get("board"),
-                   "mine": t["mine"], "owner": t["owner"], "guest": t["guest"] and dict(t["guest"], age_s=3)}
-            can, no, wait = (False, "guest", None) if (t["guest"] or {}).get("round") else start if t["id"] == use else (not why, why and "link", None)
-            row |= {"start": can, "start_why": no, "start_wait_s": wait}
+                   "mine": t["mine"], "owner": t["owner"], "guest": t["guest"] and dict(t["guest"], age_s=3), "owner_seats": t["owner_seats"]}
+            can, no = (False, "guest") if (t["guest"] or {}).get("round") else start if t["id"] == use else (not why, why and "link")
+            row |= {"start": can, "start_why": no}
             if not why:
                 it = {"up": True, "bat_pct": 81, "battery": True, "source": "battery", "low": False, "turning_off": False, "resting": False, "charge": "none", "snr": 6.0, "loss": 0, **self.beside.get(t["id"], {})}
                 up = it["up"] and not (second and self.follow == "down")

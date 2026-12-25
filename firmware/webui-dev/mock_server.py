@@ -160,9 +160,10 @@ fails, and how long the row stands:
     curl -X POST 'http://localhost:8081/mock/pair?empty=1'     # nobody flies at the next timer, from its first moment
     curl -X POST 'http://localhost:8081/mock/pair?aside_s=20'  # how long the timer in use waits for it (do=aside)
     curl -X POST 'http://localhost:8081/mock/pair?picture=0'   # the timer's picture cannot be loaded
-    curl -X POST 'http://localhost:8081/mock/pair?friend=alone'   # Kalle has left his timer; or owner, flew (&wait_s=240), guest, round, link, old. owner while it is used: Kalle is back
-    curl -X POST 'http://localhost:8081/mock/pair?guest=Alex&round=1'   # Alex uses the timer in use, and has a round; guest= : no more
-    curl -X POST 'http://localhost:8081/mock/pair?start=flew&wait_s=60'   # why Start cannot be pressed; 1: it can
+    curl -X POST 'http://localhost:8081/mock/pair?friend=alone'   # Kalle's timer can be used (&flew_s=60, &used=1 by somebody else); or own, round, update, old. While it is used here: taken, other, restart or silent, and it is gone
+    curl -X POST 'http://localhost:8081/mock/pair?seats=7'     # which seats of it are Kalle's, a bit each; seats= : not told yet
+    curl -X POST 'http://localhost:8081/mock/pair?guest=Alex&round=1'   # Alex uses the timer in use, and has a round; &off=5658,5695: channels not counted; guest= : no more
+    curl -X POST 'http://localhost:8081/mock/pair?start=old'   # why Start cannot be pressed; 1: it can
 
 and the timer's own: somebody's dongle that asks it for a row, then adds it or not; whose it is, and the friend who uses it:
 
@@ -327,7 +328,7 @@ class Board:
         self.gps_state = None   # /mock/gps: fix, search, setup or silent; None: a fix after a minute
         self.gps_t0 = time.monotonic()
         self.stuck = False      # /mock/safe?on=stuck: the next cmd=restart never comes back
-        self.no_start = None    # /mock/pair?start=flew: why Start cannot be pressed
+        self.no_start = None    # /mock/pair?start=old: why Start cannot be pressed
         self.others = {}        # the timers that it has followed, by id: what is their own (own)
         self.boot()
 
@@ -404,8 +405,8 @@ class Board:
         return True
 
     def start_now(self):
-        """/api/timers: (start, start_why, start_wait_s) of the one in use."""
-        return self.no_start or ((False, "round", None) if self.session.state != "idle" else (True, None, None))
+        """/api/timers: (start, start_why) of the one in use."""
+        return self.no_start or ((False, "round") if self.session.state != "idle" else (True, None))
 
     def theirs(self, id=None):
         """That timer, or the one in use, is a friend's."""
@@ -451,6 +452,7 @@ class Board:
         self.pair = getattr(self, "pair", None) or (mock_pair.Dongle(self.other_timer) if self.gate else mock_pair.Timer())   # stored, as well
         if self.gate:
             self.pair.linked = lambda: not self.unheard and time.monotonic() >= self.quiet_until
+            self.pair.heard = lambda id: self.pair.linked() if id == self.pair.use else self.heard(id)
         self.sim = getattr(self, "sim", None) or mock_sim.Sim()   # the base station's
         self.finder = Finder(self.gate)
         self.old_detect = getattr(self, "old_detect", False)   # /mock/detect?old=1: firmware without automatic detection
@@ -1327,11 +1329,17 @@ class Handler(BaseHTTPRequestHandler):
                     p.empty = q.get("empty", str(int(p.empty))) == "1"
                     p.no_id = q.get("no_id", str(int(p.no_id))) == "1"
                     if "friend" in q:
-                        p.friend(None if q["friend"] == "alone" else q["friend"], int(q["wait_s"]) if "wait_s" in q else None)
-                    if "guest" in q and p.use:   # nobody: the friend is done
-                        p.held(p.use)["guest"] = {"by": q["guest"], "round": q.get("round") == "1"} if q["guest"] else p.leaves(p.use)
+                        p.friend(q["friend"], int(q["flew_s"]) if "flew_s" in q else None, q.get("used") == "1")
+                        if q["friend"] == "restart" and p.KALLES in b.others:   # a new start the next time, without the round
+                            b.others.pop(p.KALLES)["laps"].close()
+                    if "seats" in q:   # which of Kalle's are his, a bit each; none: not told yet
+                        p.owner_seats = int(q["seats"]) if q["seats"] else None
+                        for t in p.timers:
+                            t["owner_seats"] = None if t["mine"] else p.owner_seats
+                    if "guest" in q and p.use:
+                        p.used(q["guest"], q.get("round") == "1", None if q.get("off") == "" else [int(x) for x in q.get("off", "").split(",") if x])
                     if "start" in q:
-                        b.no_start = None if q["start"] == "1" else (False, q["start"], int(q["wait_s"]) if "wait_s" in q else None)
+                        b.no_start = None if q["start"] == "1" else (False, q["start"])
                 else:
                     if "owner" in q:
                         p.state, p.owner, p.guest = "paired", q["owner"], {"by": q["guest"]} if "guest" in q else None
