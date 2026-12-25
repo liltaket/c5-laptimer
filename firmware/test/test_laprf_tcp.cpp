@@ -32,7 +32,9 @@ void taskWait(unsigned ms) {
     std::this_thread::sleep_for(std::chrono::microseconds(ms * 1000));
     cpu.lock();
 }
+static bool noMemory = false;
 int xTaskCreate(void (*f)(void*), const char*, int, void* arg, int, TaskHandle_t*) {
+    if (noMemory) return 0;
     std::thread([=] { cpu.lock(), f(arg); }).detach();
     return 1;
 }
@@ -127,6 +129,12 @@ int main(int argc, char** argv) {
     signal(SIGPIPE, SIG_IGN);   // lwIP has none
     std::unique_lock<std::mutex> mine(cpu);
     CHECK(!laprftcp::write((const uint8_t*)"x", 1));
+    // No task for it: nothing is taken in that would never leave.
+    noMemory = true;
+    laprftcp::begin(11);
+    CHECK(!laprftcp::write((const uint8_t*)"x", 1) && !laprftcp::passingsWaiting() && !laprftcp::clientConnected());
+    laprftcp::drain([](uint8_t) {});
+    noMemory = false;
     laprftcp::begin(11);
     CHECK(until([] { return port != 0; }));
     CHECK(!passing());   // nobody has asked yet

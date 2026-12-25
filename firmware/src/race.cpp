@@ -138,7 +138,8 @@ const char* start(int32_t delayMs, bool final, uint8_t finalLaps) {
     portEXIT_CRITICAL(&lock);
     if (why) return why;
     prepareStaged();
-    ESP_LOGW(kTag, "%s starts in %lu ms", final ? "final" : "round", (unsigned long)(startMs - nowMs()));
+    const int32_t wait = (int32_t)(startMs - nowMs());   // without a delay it has started by now
+    ESP_LOGW(kTag, "%s starts in %ld ms", final ? "final" : "round", (long)(wait > 0 ? wait : 0));
     return nullptr;
 }
 
