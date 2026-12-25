@@ -30,7 +30,7 @@ def sources():
     for _ in range(3):
         words = re.sub(r'"\$\{(\w+)\[@\]\}"', lambda m: lists[m[1]], words)
     found = [w for w in words.split() if w.endswith((".cpp", ".c")) and w != "test/test_pairs.cpp"]
-    return ["test/page_host.cpp", *dict.fromkeys(found), *(f"common/{x}.cpp" for x in ("kept", "sim_mode", "sim_pad", "sim_frame", "sim_talk", "elrs_air", "modem_frame"))]
+    return ["test/page_host.cpp", *dict.fromkeys(found), *(f"common/{x}.cpp" for x in ("dongle_number", "kept", "sim_mode", "sim_pad", "sim_frame", "sim_talk", "elrs_air", "modem_frame"))]
 
 
 def host():

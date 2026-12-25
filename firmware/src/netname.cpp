@@ -3,7 +3,9 @@
 //
 // A minimal responder (RFC 6762): enough for a browser or LiveTime to reach
 // http://<name>.local. No service records and no probing for a name already
-// taken: give every timer on a network its own name.
+// taken: give every timer on a network its own name. Beside it a timer
+// answers at timer.local, unless another one on the network does: the address
+// for whoever does not know the name.
 // The messages themselves are built and read in mdns.cpp, and sent in
 // mdns_socket.cpp.
 #include <ctype.h>
@@ -23,6 +25,7 @@ namespace {
 
 const char* kTag = "netname";
 constexpr const char* kDefault = "001";
+constexpr char kShared[] = "timer";
 
 portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 char name[kMaxName + 1] = "001";
@@ -51,6 +54,7 @@ void task(void*) {
     char n[kMaxName + 1];
     int announcesLeft = 0;
     TickType_t nextAnnounce = 0;
+    mdns::Shared shared(kShared);
     for (;;) {
         uint32_t ip = address;
         if (changed && ip) {
@@ -65,11 +69,19 @@ void task(void*) {
             --announcesLeft;
             nextAnnounce = xTaskGetTickCount() + pdMS_TO_TICKS(1000);
         }
+        // Not when it is this timer's own name, which it answers to anyhow.
+        shared.start(strcmp(n, kShared) ? ip : 0, pdTICKS_TO_MS(xTaskGetTickCount()));
+        const mdns::Shared::Do now = shared.step(pdTICKS_TO_MS(xTaskGetTickCount()));
+        if (now == mdns::Shared::Do::Ask) mdns::ask(sock, kShared);
+        if (now == mdns::Shared::Do::Announce) mdns::announce(sock, kShared, ip);
 
         sockaddr_in from = {};
         socklen_t fromLen = sizeof from;
         int got = recvfrom(sock, in, sizeof in, 0, (sockaddr*)&from, &fromLen);
-        if (got > 0 && ip) mdns::reply(sock, in, (size_t)got, from, n, ip);
+        if (got <= 0 || !ip) continue;
+        mdns::reply(sock, in, (size_t)got, from, n, ip);
+        shared.heard(in, (size_t)got, pdTICKS_TO_MS(xTaskGetTickCount()));
+        if (shared.ours()) mdns::reply(sock, in, (size_t)got, from, kShared, ip);
     }
 }
 

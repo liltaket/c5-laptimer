@@ -1,7 +1,7 @@
 // A USB network adapter (CDC-NCM) beside the USB serial port: a computer
 // that plugs in gets a private network to the base station, which is
-// 192.168.7.1 and serves the same page and API there. Its DHCP server hands
-// out 192.168.7.2 to .101 with no router and no DNS server, so the computer
+// 192.168.7.1 (another address with another number, own_number.h) and serves
+// the same page and API there. Its DHCP server hands out .2 to .101 with no router and no DNS server, so the computer
 // keeps its own internet connection.
 //
 // The USB descriptor is registered before setup() (the core starts USB

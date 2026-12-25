@@ -9,7 +9,7 @@ each kind the same each time, ending some hours ago:
     many     40 days: the base station has room for the newest ones only
     empty    nothing flown yet
     broken   they cannot be saved or read
-    lent     the timer's own page while it is lent: 400, with a reason
+    lent     the timer's own page while a friend uses it: 400, with a reason
     old      firmware that does not save them: 404
 """
 import json
@@ -25,7 +25,7 @@ SOURCES = ["firmware/webui-dev/laps_host.cpp"] + [f"basestation/common/{x}.cpp" 
                                   "auto_finder.cpp", "pass_shape.cpp", "detect_json.cpp", "laprf_usb.cpp", "seal.cpp", "third_party/monocypher/monocypher.c",
                                   "third_party/monocypher/monocypher-ed25519.c")]
 KINDS = ("days", "part", "many", "empty", "broken", "lent", "old")
-LENT = "the timer is lent: what it has saved is its owner's"   # webui.cpp
+LENT = "a friend uses it: what it has saved is its owner's"   # webui.cpp
 
 
 def host():

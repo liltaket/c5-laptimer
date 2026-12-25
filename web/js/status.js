@@ -12,7 +12,7 @@ function linkQuality(L) {
   const wait = word => ({q: 0, word, cls: "wait"});
   if (flying()) return wait("Paused");
   if (unread()) return {...wait("Cannot be read"), cls: "bad"};
-  if (!L?.up) return simBack() ? wait("Connecting") : restarting ? wait("Restarting") : inUse()?.lent ? wait("Lent") : tieBusy() || $("pair") ? wait("Pairing") : timerOff() ? wait("No link")
+  if (!L?.up) return simBack() ? wait("Connecting") : restarting ? wait("Restarting") : /joining|stopping/.test(tieStep()) ? wait("Connecting") : inUse()?.guest ? wait(inUse().guest.round ? "In a round" : "Connecting") : tieBusy() || $("pair") ? wait("Pairing") : timerOff() ? wait("No link")
     : updating() ? wait("Updating") : ties?.aside ? wait("Looking") : L?.polls && !joining() ? {...wait("No link"), cls: "bad"} : wait("Connecting");
   const to = dirQuality(L.to_timer, L.snr_floor), from = dirQuality(L.from_timer, L.snr_floor), q = Math.min(to || from, from || to);
   return {q, to, from, word: ["Weak", "Weak", "Good", "Strong"][q], cls: q < 2 ? "check" : "good"};
@@ -20,7 +20,7 @@ function linkQuality(L) {
 const msOrS = ms => ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
 // Several timers: all that the dongle follows are connected at the same time, and one of them counts the laps. crew(): those there can
 // be a link to, when there is more than one; null with one timer, and with a dongle that follows only the one that counts.
-const crew = () => { const T = direct() || flying() || followed === false || !inUse() ? [] : ties.timers.filter(t => !t.lent); return T.length > 1 ? T : null; };
+const crew = () => { const T = direct() || flying() || followed === false || !inUse() ? [] : ties.timers.filter(t => !t.guest); return T.length > 1 ? T : null; };
 const FOLLOWED_MS = 15000;   // what /api/timers said longer ago is not told as if it were now
 const nowOf = id => followed && reachable && performance.now() - followedGot < FOLLOWED_MS ? followed.timers.find(f => f.id === id) : null;
 const onTrack = id => onCourse() && course.timers.some(x => x.id === id);
@@ -46,20 +46,20 @@ function crewSum() { const L = crew()?.map(tieLink); return L?.every(l => l.word
 // What one of them runs on. Of the one that counts the timer itself tells more. up: whether it is heard, for one that does not count.
 function tiePower(t) {
   if (t.use && power()) return power();
-  const f = !t.lent && nowOf(t.id); return f?.up ? {battery: f.battery, bat_pct: f.bat_pct, source: f.source, low: f.low, turning_off: f.turning_off, charge: f.charge, resting: f.resting, up: true} : {battery: null, source: null, up: false};
+  const f = !t.guest && nowOf(t.id); return f?.up ? {battery: f.battery, bat_pct: f.bat_pct, source: f.source, low: f.low, turning_off: f.turning_off, charge: f.charge, resting: f.resting, up: true} : {battery: null, source: null, up: false};
 }
-const tieRole = t => t.lent ? `Lent to ${lentTo(t)}` : t.use ? "Counts laps" : onTrack(t.id) ? "Split times" : "Not used yet";
+const tieRole = t => t.guest ? guestSay(t.guest) : t.use ? "Counts laps" : onTrack(t.id) ? "Split times" : "Not used yet";
 const DOWN = icon(`<path d="m6 9 6 6 6-6"/>`, 12, 2.6);
 // Its line: what it runs on, its name, what it does, and its link. In the panel the name has the line for itself, and under it stands
 // what it does or what is wrong. set: in Settings, where a press opens it; on: it is open.
 function tieLine(t, set, on) {
-  const l = tieLink(t), p = tiePower(t), was = t.use && !online() && !timerOff(), role = esc(tieRole(t)), mark = t.lent ? "" : l.word && !l.apart ? linkMark(l) : "";
+  const l = tieLink(t), p = tiePower(t), was = t.use && !online() && !timerOff(), role = esc(tieRole(t)), mark = t.guest ? "" : l.word && !l.apart ? linkMark(l) : "";
   const pow = noBatt(p) ? `<span class="cab">${icon(SYS.power, 24)}</span>` : `<span class="pm ${modeCls(p)} ${was ? "old" : ""}">${modeRing(p)}</span>`;
-  if (!set) return `${pow}${tieCut(t)}${t.lent || l.cls === "good" || !l.word ? p.low ? `<small class="bad">Battery low</small>` : `<small>${role}</small>` : `<small class="${l.cls}">${l.word}</small>`}<span class="lk ${l.cls}">${mark}</span>`;
-  return `${pow}<span><b>${esc(tieName(t))}${on ? tiePen(t) : ""}${DOWN}</b><small>${role}</small></span>
-    ${t.lent ? "<span></span>" : `<span class="lk ${l.cls}" title="${l.word}">${mark}${l.word}</span>`}`;
+  if (!set) return `${pow}${tieCut(t)}${t.guest || l.cls === "good" || !l.word ? p.low ? `<small class="bad">Battery low</small>` : `<small>${role}</small>` : `<small class="${l.cls}">${l.word}</small>`}<span class="lk ${l.cls}">${mark}</span>`;
+  return `${pow}<span><b>${esc(tieName(t))}${on && t.mine ? tiePen(t) : ""}${DOWN}</b><small>${role}</small></span>
+    ${t.guest ? "<span></span>" : `<span class="lk ${l.cls}" title="${l.word}">${mark}${l.word}</span>`}`;
 }
-const tieSays = t => esc(`${tieName(t)}: ${tieRole(t)}${t.lent ? "" : `, ${tieLink(t).word}`}`);
+const tieSays = t => esc(`${tieName(t)}: ${tieRole(t)}${t.guest ? "" : `, ${tieLink(t).word}`}`);
 const tieLines = () => `<section class="mts">${ties.timers.map(t => `<a class="mt" href="#settings" data-sec="link" aria-label="${tieSays(t)}">${tieLine(t)}</a>`).join("")}</section>`;
 // The status button's: a link for each, and in words how many, unless the one that counts has something to say.
 function crewButton(q) {
@@ -147,7 +147,7 @@ const receiverWord = () => receiverDown() ? "Stopped" : st?.scanning ? "Scanning
 function renderLink() {
   const L = st?.link;
   navSync();
-  const b = $("banner"), found = alerts(), all = found.filter(x => x.lvl !== "info" && !($("out") && OUT_SAYS.test(x.id))), news = found.filter(x => x.lvl === "info"), held = x => !x.now && performance.now() - alertSeen.get(x.id) < ALERT_HOLD_MS;
+  const b = $("banner"), found = alerts(), all = found.filter(x => x.lvl !== "info" && !($("out") && OUT_SAYS.test(x.id)) && !(x.id === "link" && !tieSub && $("mytimers")?.offsetParent)), news = found.filter(x => x.lvl === "info"), held = x => !x.now && performance.now() - alertSeen.get(x.id) < ALERT_HOLD_MS;
   tvWarn = found.find(x => !held(x) && (x.lvl === "bad" || x.float));
   const shown = all.filter(x => x.float && !held(x) && !(x.brief && !docked.matches && performance.now() - alertSeen.get(x.id) > ALERT_BRIEF_MS)).slice(0, 2);
   // The cards above the frame are not said again in it.
@@ -156,9 +156,9 @@ function renderLink() {
   let rows = [], pop = `<h2>Status</h2>${list}`;
   if (reachable && !st && flying()) statusButton(simIcon(), "Simulator", "");   // a page opened meanwhile: it is answered, and its row says the rest
   else if ((!reachable || !st) && !simWait) {
-    statusButton(`<b class="${reachable ? "wait" : "down"}"></b>`, reachable ? "Connecting" : "Offline", reachable ? "" : "bad");
-    pop += `<section><h4>${cap(server())}<span class="pill ${reachable ? "wait" : "bad"}">${reachable ? "Connecting" : "Offline"}</span></h4>
-      ${!reachable ? "" : `<p class="tip">Waiting for its first answer.</p>`}</section>`;
+    const gone = !reachable && addrGone, word = reachable ? "Connecting" : gone ? "Moved" : "Offline"; statusButton(`<b class="${reachable || gone ? "wait" : "down"}"></b>`, word, reachable || gone ? "" : "bad");
+    pop += `<section><h4>${cap(server())}<span class="pill ${reachable || gone ? "wait" : "bad"}">${word}</span></h4>
+      ${gone ? `<p class="tip">Open ${addrLinks(gone.to)}.</p>` : !reachable ? "" : `<p class="tip">Waiting for its first answer.</p>`}</section>`;
   } else if (direct()) {
     statusButton(`<b></b>`, "Online", "");
     pop += systems();

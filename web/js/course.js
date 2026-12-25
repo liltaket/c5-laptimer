@@ -18,10 +18,10 @@ async function askCourse() {
 // follows only the timer in use.
 let followed = null, followedAt = -Infinity, followedGot = -Infinity;
 async function askFollowed() {
-  if (followed === false || !(onCourse() || ties?.timers?.length > 1) || performance.now() - followedAt < 5000) return;
+  if (followed === false || !st || direct() || flying() || performance.now() - followedAt < 5000) return;
   followedAt = performance.now();
-  try { followed = await api("/api/timers"); followedGot = performance.now(); } catch (e) { if (e.sim) followed = null; else if (!unheard(e) && !(e.status >= 500)) followed = false; }
-  renderLink(); drawCourse(); drawSplits();
+  const was = followed; try { followed = await api("/api/timers"); followedGot = performance.now(); heardFriends(was); } catch (e) { if (e.sim) followed = null; else if (!unheard(e) && !(e.status >= 500)) followed = false; }
+  renderLink(); drawTies(); drawCourse(); drawSplits();
 }
 // Why a place on the course has no times now: [in a word, in a sentence, what to do], in HTML, or null.
 function placeWhy(i) {
@@ -39,7 +39,6 @@ async function readCourse() {
 // On every answer: tag is another when a lap is new or has changed, and null without a course.
 async function syncSplits(tag) {
   if (direct() || splitsBusy || !st?.timer) return;
-  askFollowed();
   const out = () => Object.keys(takenOut()).slice(-40).join();
   if (tag == null) {   // no course is followed: gone, or the dongle keeps one it had no memory for
     const was = onCourse(); if (was) course = null; if (was || course === null && kept?.course) askCourse(); else if (course?.no_room) drawCourse();

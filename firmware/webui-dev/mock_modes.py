@@ -17,7 +17,7 @@ each kind the same each time and ending now:
     long       20 days: the base station has room for the newest ones only
     empty      nothing there: a borrowed timer, an older one, or not read yet
     broken     the log cannot be read
-    lent       the timer's own page while it is lent: 400, with a reason
+    lent       the timer's own page while a friend uses it: 400, with a reason
     old        firmware without the log: 404
 """
 import json
@@ -29,7 +29,7 @@ import mock_host
 SOURCES = ["firmware/webui-dev/modes_host.cpp", "basestation/common/lap_copy.cpp"] + [
     f"firmware/src/{x}.cpp" for x in ("lap_store", "lap_saver", "mode_record", "mode_saver", "mode_json", "wall_time", "form")]
 KINDS = ("days", "gap", "unheard", "undated", "hidden", "late", "crash", "loose", "flat", "nobattery", "long", "empty", "broken", "lent", "old")
-LENT = "the timer is lent: what it has saved is its owner's"   # webui.cpp
+LENT = "a friend uses it: what it has saved is its owner's"   # webui.cpp
 
 
 def host():

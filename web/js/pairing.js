@@ -38,18 +38,18 @@ const riseIn = (el, delay) => { fadeIn(el, delay); slide(el, [{transform: "trans
 // not come, the drawing stands. What it is stays the same through one pairing.
 const DRAWN = `<div class="tim"><i class="haze"></i><svg class="tdraw" viewBox="-54 -54 108 108" aria-hidden="true"><g transform="rotate(-90)"><path class="case" d="${CASE}"/><path class="lid" d="${LID}"/><path class="lit" fill="currentColor" d="${LID}"/></g></svg></div>`;
 let looks = null, looksAsked = null;   // looksAsked: false when it did not come
-const askLooks = () => looksAsked ||= import("/timer/e48baaa3/timer.js").then(m => m.picture({calm: () => calm.matches, mark: "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 800 800">${document.querySelector(".brand .gig").innerHTML}</svg>`)}))
+const askLooks = () => looksAsked ||= import("/timer/4c763e06/timer.js").then(m => m.picture({calm: () => calm.matches, mark: "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 800 800">${document.querySelector(".brand .gig").innerHTML}</svg>`)}))
   .then(p => { looks = p; }).catch(e => { console.warn(e); looksAsked = false; });
 const timerPic = () => $("pair").looks?.html || DRAWN;
 const SOUND = `${icon(`<path d="M11 5 6.500 9H3v6h3.500L11 19z"/><path class="w" d="M15 9.200a4 4 0 0 1 0 5.600M17.800 6.500a8 8 0 0 1 0 11"/>`, 24)}<u></u>`;
 const RADIO = icon(`<path d="M17.500 7 20 2.500M6.500 7h11a4 4 0 0 1 4 3.700l.6 6.200a2.600 2.600 0 0 1-4.800 1.600L15.800 16H8.200l-1.500 2.500a2.600 2.600 0 0 1-4.800-1.600l.6-6.200A4 4 0 0 1 6.500 7z"/><path d="M8 13V10.500M16 13l1.500-2"/>`);
 const stage = () => document.querySelector("#pair .stage");
-// id: the timer, or none: the nearest one is looked for. from: whose it is, when it is to be borrowed.
-async function openPair(id, from) {
+// id: the timer, or none: the nearest one is looked for.
+async function openPair(id) {
   const r = ++pairRun; ownNew = ownClub = false; if (!looks) await Promise.race([askLooks(), pause(500)]); if (!pairLive(r)) return;
   $("pair")?.remove();
   const o = document.body.appendChild(Object.assign(document.createElement("div"), {id: "pair", innerHTML: `<div class="pfl"><div class="stage">${looks?.html || DRAWN}</div><div class="say"><h1 aria-live="polite"></h1><div class="mid"></div><div class="pacts"><button class="cta ghost" tabindex="-1"></button><button class="cta go"></button></div></div></div>`}));
-  o.setAttribute("role", "region"); o.setAttribute("aria-label", "Pair a timer"); Object.assign(o, {timer: id, from, looks, came: looks?.comes(o.querySelector(".tim"))});
+  o.setAttribute("role", "region"); o.setAttribute("aria-label", "Pair a timer"); Object.assign(o, {timer: id, looks, came: looks?.comes(o.querySelector(".tim"))});
   pairTend(o); if (id) { pairAsk(); pairBlink(); } else pairSeek();
   o.querySelector(".go").focus({preventScroll: true});
 }
@@ -82,12 +82,12 @@ async function pairSeek() {
   }
 }
 function pairAsk(note) {   // step 1
-  ++pairRun; const {from} = $("pair"); stage().className = "stage";
-  pairSay(from ? `Is this ${from}'s timer?` : "Is this your timer?", "Blink", "blink", {mid: pairLine(note && esc(note)), no: ["Cancel", "shut"]});
+  ++pairRun; stage().className = "stage";
+  pairSay("Is this your timer?", "Blink", "blink", {mid: pairLine(note && esc(note)), no: ["Cancel", "shut"]});
 }
 const pairWhy = () => ties.why ? `${cap(ties.why)}.` : "It was stopped. Press Blink again.";
 async function pairBlink() {   // step 2: the keys are exchanged, then both ends show the colours
-  const r = ++pairRun, o = $("pair"), s = stage(), from = o.from; o.sent = false; s.className = "stage busy"; pairWait();
+  const r = ++pairRun, o = $("pair"), s = stage(); o.sent = false; s.className = "stage busy"; pairWait();
   const good = await pairTold(`do=blink&id=${o.timer}`, () => /exchanging|row/.test(tieStep())); if (good === null) return;
   if (!good) {
     if (!tieOf(o.timer) && !ties.pending) return pairAsk();
@@ -103,7 +103,7 @@ async function pairBlink() {   // step 2: the keys are exchanged, then both ends
 }
 function showRow(r, row, long) {
   const o = $("pair"), s = stage();
-  pairSay("Same on the timer?", "Add", "add", {no: ["No", "no"], mid: tieKeys(row, SOUND) + (o.from ? pairLine("No light on the timer? Look at its page.") : "")});
+  pairSay("Same on the timer?", "Add", "add", {no: ["No", "no"], mid: tieKeys(row, SOUND)});
   const keys = [...o.querySelectorAll(".keys span")]; keys.forEach(k => k.querySelector("u").animate([{transform: "scaleX(1)"}, {transform: "scaleX(0)"}], {duration: long * 1000, fill: "forwards"}));   // the time that is left, in the colour that is on
   // In step with the timer (kRowLeadMs in signals.h): dark for 500 ms, then 5 s a turn, each colour 750 ms and 250 dark. Told
   // from the clock every time, so nothing adds up. A dongle that does not say when the row began: from now.
@@ -138,8 +138,7 @@ async function pairWon() {   // step 3: the light turns white, and the plate gro
   const r = ++pairRun, o = $("pair"), s = stage(), t = tieOf(o.timer), row = o.querySelector(".say"); s.className = "stage keyed"; o.querySelectorAll(".cta").forEach(b => { b.disabled = true; }); o.querySelectorAll(".pnow").forEach(k => k.classList.remove("pnow", "beep"));
   await row.animate([{opacity: 1}, {opacity: 0}], {duration: PAIR_FADE, easing: "ease-out", fill: "forwards"}).finished; row.style.visibility = "hidden";   // not a clock: the colours are gone before the light turns white, also on a slow page
   await pause(80); if (!pairLive(r)) return;
-  s.querySelector(".tim").style.color = "#fff"; s.classList.add("on", ...t.borrowed ? [] : ["mine"]); await pause(t.borrowed ? 1000 : 700); if (!pairLive(r)) return;
-  t.borrowed ? pairLent(t) : pairPlate();
+  s.querySelector(".tim").style.color = "#fff"; s.classList.add("on", "mine"); await pause(700); if (pairLive(r)) pairPlate();
 }
 function flip(a, b, el) {   // el, whose part now fills b, as if that part filled a
   const e = el.getBoundingClientRect(), k = a.width / b.width, ox = e.x + e.width / 2, oy = e.y + e.height / 2;
@@ -185,15 +184,8 @@ function pairPlate() {   // the timer stays where it is; everything around it ch
   [...p.querySelector(".words").children].forEach((e, i) => riseIn(e, 560 + i * 90));
   pairFocus();
 }
-function pairLent(t) {   // somebody else's: no plate in the other colour, no lock, no name to give
-  const o = $("pair"), was = o.querySelector(".stage .tim").getBoundingClientRect(), p = document.createElement("div"); p.className = "plate lent";
-  p.innerHTML = `<div class="pbg"></div><div class="pic">${timerPic()}</div><div class="words"><p>${SWAP}Borrowed from</p><h1 class="whose">${esc(t.owner || "its owner")}</h1><button class="cta go" data-tie="land">Done</button></div>`;
-  o.append(p); fitName(); const tim = p.querySelector(".tim"); o.looks?.rests(tim); p.animate([{opacity: 0}, {opacity: 1}], {duration: 700, easing: "ease-out"}); slide(tim, [{transform: flip(was, tim.getBoundingClientRect(), tim)}, {transform: "none"}], {duration: 900});
-  [...p.querySelector(".words").children].forEach((e, i) => riseIn(e, 420 + i * 90));
-}
 function fitName() {   // as large as it fits
   const c = fitName.c ??= document.createElement("canvas").getContext("2d"), sized = (e, text, room, h) => { c.font = `680 100px ${getComputedStyle(e).fontFamily}`; const w = (c.measureText(text).width - text.length * 6) / 100; return [Math.max(16, Math.min(h / 1.16, room / (w + .14))), w]; };
-  const who = document.querySelector("#pair .whose"); if (who) { who.style.fontSize = `${sized(who, who.textContent, who.clientWidth, who.clientHeight)[0]}px`; return; }
   const i = document.querySelector("#pair .name input"); if (!i) return;
   const l = i.closest("label"), room = l.clientWidth - 46, [size, w] = sized(i, i.value || i.placeholder, room, l.clientHeight), has = !!i.value.trim();
   i.style.fontSize = `${size}px`; i.style.width = `${Math.min(room, size * (w + .14))}px`;   // the pencil stands by the name
@@ -248,13 +240,13 @@ async function pairLand() {   // the plate becomes the timer's card in Settings
 }
 let landing = false;   // the page behind it changes, and it stays
 const TIE = {
-  first: () => openPair(), blink: id => { const f = tieFound().find(x => x.id === id); $("pair") ? pairBlink() : openPair(id, f?.state === "borrow" ? f.owner || "somebody" : ""); }, seek: () => { if ($("pair").from === undefined) return pairSeek(); closePair(); toTimers().then(seekTimers); },   // from the list: back to it
+  first: () => openPair(), blink: id => { if ($("pair")) return pairBlink(); openPair(id).then(() => { if ($("pair")) $("pair").listed = true; }); }, seek: () => { if (!$("pair").listed) return pairSeek(); closePair(); toTimers().then(seekTimers); },   // from the list: back to it
   add: pairAdd, no: () => pairNo(), giveup: () => $("pair") ? pairNo(true) : tieGo("giveup", ""), shut: closePair, land: pairLand,
-  search: seekTimers, home: endSeek, aside: async () => { setAsideUp(null); if (await tieDo("do=aside")) { tieSub = ""; drawTies(); } }, how: id => { tieHow = tieHow === id ? "" : id; drawTies(); }, again: () => tieDo("do=add"), stop: () => tieDo("do=cancel"),
-  row: id => { tieOpen = tieOpen === id ? null : id; tieEdit = null; if (tieSure?.act === "extra") tieSure = null; drawTies(); }, use: id => tieGo("use", id), take: id => tieGo("take", id), forget: id => tieGo("forget", id), damaged: () => tieGo("damaged", ""), anew: id => tieGo("anew", id), renew: tieAnew,
-  later: id => { keepWrite("keepLater", ties.timers.map(t => t.id).filter(x => x === id || keptLater().includes(x)).join(), true); drawTies(); }, edit: id => { tieEdit = tieEdit === id ? null : id; ownNew = ownClub = false; if (tieSure?.act === "extra") tieSure = null; drawTies(); document.querySelector("#tieform input, #ownform input")?.focus(); },
+  search: seekTimers, home: endSeek, aside: async () => { setAsideUp(null); if (await tieDo("do=aside")) { tieSub = ""; drawTies(); } }, again: () => tieDo("do=add"), guest: id => tieGo("guest", id), stop: id => tieGo("stop", id),
+  row: id => { tieOpen = tieOpen === id ? null : id; tieEdit = null; if (tieSure?.act === "extra") tieSure = null; drawTies(); }, use: id => tieGo("use", id), forget: id => tieGo("forget", id), damaged: () => tieGo("damaged", ""), anew: id => tieGo("anew", id),
+  edit: id => { tieEdit = tieEdit === id ? null : id; ownNew = ownClub = false; if (tieSure?.act === "extra") tieSure = null; drawTies(); document.querySelector("#tieform input, #ownform input")?.focus(); },
   own: id => { const v = tieText(profile(id).name); $("pairown") ? pairOwned(v) : ownChange(v); }, ownnew: () => { ownNew = true; if ($("pairown")) return pairForm(pairOwnForm()); drawTies(); $("ownform").querySelector("input").focus(); },
   kind: id => { ownClub = id === "club"; document.querySelectorAll("[data-tie=kind]").forEach(e => e.setAttribute("aria-pressed", (e.dataset.id === "club") === ownClub)); },
-  unsure: () => { tieSure = null; drawTies(); }, yes: () => { const {act, id} = tieSure; if (act === "extra") return ownDrop(); if (!direct()) return tieGo(act, id); tieSure = null; tieDo(`do=${act}`); },
-  ask: act => { tieSure = {act, id: ""}; drawTies(); }, open: () => tieDo("do=open"), close: () => tieDo("do=close")};
+  unsure: () => { tieSure = null; drawTies(); }, alone: id => tieGo("alone", id), yes: () => { const {act, id} = tieSure; if (act === "extra") return ownDrop(); if (!direct()) return tieGo(act, id); tieSure = null; tieDo(`do=${act}`); },
+  ask: act => { tieSure = {act, id: ""}; drawTies(); }};
 

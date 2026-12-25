@@ -99,7 +99,9 @@ no network to prove itself on.
 ## On the network
 
 The timer asks for an address over DHCP and answers to `<name>.local` (mDNS),
-`001.local` until a name is set in the web GUI. On a cable straight to a
+`001.local` until a name is set in the web GUI. It also answers to
+`timer.local`, the same for every timer: with several on one network one of them
+has it, and the others only their own names. On a cable straight to a
 computer, with no DHCP answer, it takes 192.168.4.1 and gives the computer an
 address: after 3 seconds if that computer is the only device on the cable and
 has asked twice, else after 15. It stops as soon as another DHCP server answers

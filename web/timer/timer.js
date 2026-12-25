@@ -12,7 +12,7 @@ const CSS = `
 .tim.real{--r:${RATIO}} .tim.real > *{display:block} .real > .off,.real > .lit,.real > .hot{inset:${OUT.map(v => `${-v}%`).join(" ")};width:auto;height:auto} .real > .off{width:${100 + OUT[1] + OUT[3]}%;height:${100 + OUT[0] + OUT[2]}%} .off img{display:block;width:100%;height:100%} .off canvas{position:absolute}
 .off{transition:filter .6s var(--ease)} .stage.busy .off{animation:find .8s ease-in-out infinite alternate} .stage.keyed .off,.plate .off{filter:brightness(.36)} .stage.stopped .off{filter:brightness(.4)} .lent .off{filter:none!important}
 .real > .lit,.hot{background:currentColor;--l:url(${at("light.avif")});-webkit-mask:var(--l) 0 0/100% 100%;mask:var(--l) 0 0/100% 100%} .real > .hot{background:color-mix(in srgb,currentColor 90%,#fff);-webkit-mask-image:var(--l),var(--l),var(--l),var(--l);mask-image:var(--l),var(--l),var(--l),var(--l);-webkit-mask-composite:source-in;mask-composite:intersect}
-.hot{opacity:0;transition:opacity .24s ease-in} .on .hot{transition:opacity .17s ease-out;opacity:1} .plate .hot{opacity:1} .lent .hot{opacity:0!important} .mine .hot{transition-duration:.6s!important} .turning > :not(.gl,.haze){visibility:hidden}
+.hot{opacity:0;transition:opacity .24s ease-in} .on .hot{transition:opacity .17s ease-out;opacity:1} .plate .hot{opacity:1} .mine .hot{transition-duration:.6s!important} .turning > :not(.gl,.haze){visibility:hidden}
 @media (prefers-reduced-motion:reduce){.hot{transition:opacity .22s linear!important} .stage.busy .off{animation-duration:2.4s}}`;
 // calm: true when nothing is to move. mark: the logo, as an SVG image's source. -> {html, comes(el), shows(el)}
 export async function picture({calm, mark}) {
@@ -24,8 +24,6 @@ export async function picture({calm, mark}) {
     comes: el => rest(el, all) && calm() || turn(el, all, 1500, t => ({deg: 15 * (1 - slow(t)), dim: .12 + .88 * smooth(clip(t * 1.7)), sheen: .05 + 1.05 * ease(clip(t * 1.02))})),
     // It shows itself once, lit, and as the lock closes a light passes over the lid and the engraving.
     shows: el => rest(el, all) && calm() || turn(el, all, 2600, t => ({deg: -8 * (t < .32 ? smooth(t / .32) : 1 - smooth(clip((t - .32) / .68))), lit: 1, dim: .36, sheen: ease(clip((t - .28) / .7)) * 1.1})),
-    // As it stands, on a page that does not let it turn.
-    rests: el => { rest(el, all); },
   };
 }
 const smooth = t => t * t * t * (t * (6 * t - 15) + 10), ease = t => t * t * (3 - 2 * t), slow = t => 1 - (1 - t) ** 3.4, clip = t => Math.min(1, Math.max(0, t));

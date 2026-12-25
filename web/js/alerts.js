@@ -38,18 +38,18 @@ function chargerFaults(f) {
 }
 const toSettings = (sec, text) => `<a href="#settings" data-sec="${sec}">${text}</a>`;
 // In the place of the laps, while there are none and no timer can be reached: that, and no card says it as well (renderLink).
-const OUT_SAYS = /^(server|modem|isoff|link)$/;
+const OUT_SAYS = /^(server|modem|isoff|link|guest)$/;
 function outSay() {
   if (online() || flying() || unread() || reachable && (direct() || !st)) return "";
-  const x = alerts().find(x => OUT_SAYS.test(x.id)), t = inUse(), said = x && performance.now() - alertSeen.get(x.id) >= ALERT_HOLD_MS;
-  return `<span id="out"><b class="em">${said ? x.title : t?.lent ? `Lent to ${esc(lentTo(t))}` : `${/^No link|^Offline/.test(noLink()) ? "Connecting" : noLink()}…`}</b>${said ? x.text : ""}</span>`;
+  const x = alerts().find(x => OUT_SAYS.test(x.id)), said = x && performance.now() - alertSeen.get(x.id) >= ALERT_HOLD_MS;
+  return `<span id="out"><b class="em">${said ? x.title : `${/^No link|^Offline/.test(noLink()) ? "Connecting" : noLink()}…`}</b>${said ? x.text : ""}</span>`;
 }
 // What is wrong is the title; the text is what to do now, in a few words, or left out. Why it happened belongs in Settings.
 function alerts() {
   const out = [], add = (id, lvl, title, text, o = {}) => out.push({id, lvl, title, text, float: lvl === "bad", ...o});
-  const pw = power(), name = cap(server());
+  const pw = power(), name = cap(server()), listed = !!$("mytimers")?.offsetParent, near = !listed && friends().find(o => o.alone);   // a friend's timer that can be used now. listed: the timers are on the screen, with what can be done
   if (keepBad) add("keep", "warn", keepBad === "full" ? "This browser's storage is full" : "This browser saves nothing", `${keepBad === "full" ? "Free some space" : "Allow site data"}, or new results are lost.`, {float: true, now: true});
-  if (!reachable && (restarting || simWait) || reachable && flying()) return out;   // away on purpose
+  if (!reachable && (restarting || simWait || addrGone) || reachable && flying()) return out;   // away on purpose
   if (cutAt && cutAt === boot()) add("cut", "warn", "The first laps are no longer counted", "There are too many of them. Start a new session.", {float: true});
   if (fault) add("fault", "warn", "This page has a fault", "Load it again.", {float: true});
   if (!reachable) add("server", "bad", `${name} does not answer`, direct() ? "Check its cable and power." : "Check its cable.");
@@ -59,10 +59,11 @@ function alerts() {
     else if (receiverDown()) add("scan", "bad", "Receiver stopped", `Nothing is timed. ${canRestart() ? `${toSettings("restart", "Restart the timer")}.` : "Turn the timer off and on."}`);
     if (ties?.state === "damaged") add("pair", "bad", direct() ? "The timer's owner cannot be read" : "The timer cannot be read", toSettings("pair", direct() ? "Remove the owner" : "Forget it and add it again"));
     else if (ties?.aside) add("aside", "warn", `${esc(tieName(tieOf(ties.aside.id)))} waits`, `The dongle ${online() ? "is on" : "looks for"} an older timer. ${toSettings("pair", "Timers")}`, {float: true, brief: true});
-    else if (!direct() && !st.link?.up && st.link?.polls && !updating() && !restarting && !simBack() && !joining() && !inUse()?.lent && !tieBusy() && !$("pair")) {
+    else if (inUse()?.guest?.round) !tieBusy() && !listed && add("guest", "warn", `${esc(guestSay(inUse().guest))}${ties.timers.length > 1 ? ` with ${esc(tieName(inUse()))}` : ""}`, `<button class="lnk" data-tie="stop" data-id="${ties.id}">Stop it</button>`, {float: true});
+    else if (!direct() && !st.link?.up && (st.link?.polls || near) && !updating() && !restarting && !simBack() && !joining() && !inUse()?.guest && !tieBusy() && !$("pair")) {
       if (modemDown()) add("modem", "bad", "The dongle's radio has stopped", "Unplug it and plug it in again.");
       else if (timerOff()) add("isoff", "warn", "The timer is turned off", "Plug in power to turn it on.");
-      else add("link", "bad", crew()?.some(t => !t.use && linkUp(tieLink(t))) ? `${esc(tieName(inUse(), true))} is not connected` : "No timer connected", "Check that it is on, or move closer.");
+      else add("link", "bad", crew()?.some(t => !t.use && linkUp(tieLink(t))) ? `${esc(tieName(inUse()))} is not connected` : "No timer connected", `${inUse() || !near ? "Check that it is on, or move closer." : ""}${near ? ` ${useIt(near)}` : ""}`);
     }
     if (listFails > 2) add("list", "warn", "The pilots cannot be read from the dongle", "Names and channels wait for it. Unplug the dongle and plug it in again.", {float: true});
     const ago = performance.now() - restartAt;
@@ -78,12 +79,12 @@ function alerts() {
     }
     const no = online() && st.slots ? underSeats() : [], un = online() && st.slots ? unsureSeats() : [];
     if (no.length) add("under", "bad", `No laps for ${no.length > 1 ? `${no.length} pilots` : esc(no[0].name)}`, `The trigger is below the noise. <button class="lnk" data-act="setlevels">Set level${no.length > 1 ? "s" : ""}</button>`, {float: true});
-    if (un.length) add("unsure", "warn", `Laps may be wrong for ${un.length > 1 ? `${un.length} pilots` : esc(un[0].name)}`, `See ${toSettings("detect", "Detection")}.`, {float: true, brief: true});
+    if (un.length) add("unsure", "warn", `Laps may be wrong for ${un.length > 1 ? `${un.length} pilots` : esc(un[0].name)}`, theirs() ? "" : `See ${toSettings("detect", "Detection")}.`, {float: true, brief: true});
     if (online() && st.timer?.gps?.receiver === "silent") add("gps", "warn", "The GPS is silent", `${canRestart() ? toSettings("restart", "Restart the timer") : "Restart the timer"} after the session.`, {float: true, brief: true});
     if (!direct() && st.link?.up && !updating() && linkQuality(st.link).cls === "check") add("weak", "warn", "The link is weak", "Raise the antennas.");
     if (!direct() && !updating()) {
       const mm = fwMismatch();
-      if (mm) add("proto", "warn", "Firmware mismatch", `${toSettings("update", `Update the ${mm.who === "station" ? "dongle" : "timer"}`)}.`, {float: true});
+      if (mm) add("proto", "warn", "Firmware mismatch", mm.who !== "station" && theirs() ? "Its owner has to update the timer." : `${toSettings("update", `Update the ${mm.who === "station" ? "dongle" : "timer"}`)}.`, {float: true});
       else if (fwHasUpdate()) {
         const who = stNeeds() && upNewer() ? "the dongle and timer" : stNeeds() ? "the dongle" : "the timer";
         add("firmware", "info", `New firmware for ${who}`, vShort((upNewer() ? pub : pub?.station)?.version));

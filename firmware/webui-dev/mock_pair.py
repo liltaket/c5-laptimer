@@ -1,11 +1,14 @@
 """/api/pair for the mock: the base station's (basestation/common/pairs.h) and the timer's own
 (firmware/src/pair_api.h). Nothing is exchanged: the steps follow one another in time, and what is
-around is what /mock/pair says. A name for a timer, `kept`, and do=take and do=forget with an id are as
-the base station is to have them."""
+around is what /mock/pair says. A friend's timer that its owner has left, `mine`, `guest`, do=guest and
+do=stop are as the base station is to have them."""
 import random
 import time
 
 COLOURS = ("red", "yellow", "blue", "white")
+WHY = {"owner": "its owner is here", "flew": "somebody has just flown there", "guest": "a friend uses it", "round": "a round is running",
+       "link": "it does not answer", "old": "it needs newer firmware"}
+OTHERS_S = 120   # how long one that is not heard any more is told of
 NOT_ANSWERED = "the timer did not answer: it may still hold the pair"
 
 
@@ -13,13 +16,18 @@ def good_name(name):
     return len(name.encode()) <= 24 and not any(c in '"\\&' or ord(c) < 32 or ord(c) == 127 for c in name)
 
 
-def timer(id, owner="", borrowed=False, to=None, round=False, kept=False, name=""):
-    return {"id": id, "name": name, "borrowed": borrowed, "owner": owner, "kept": None if borrowed else kept,
-            "lent": None if to is None else {"to": to, "round": round}}
+def timer(id, name="", owner=None, guest=None, round=False):
+    """owner: whose it is, None for one's own. guest: the friend who uses one's own."""
+    return {"id": id, "name": name, "mine": owner is None, "owner": owner or "", "guest": None if guest is None else {"by": guest, "round": round}}
+
+
+def other(id, owner, rssi, why=None, wait_s=None):
+    """Somebody else's timer near by. why: a code, None when its owner has left it alone."""
+    return {"id": id, "rssi": rssi, "state": "busy" if why else "alone", "no": WHY.get(why), "owner": owner, "why": why, "wait_s": wait_s}
 
 
 class Dongle:
-    MINE = "1A2B3C4D"   # the timer that the mock is
+    MINE, KALLES = "1A2B3C4D", "77E0A102"   # the timer that the mock is, and a friend's
 
     def __init__(self, other):
         self.other = other     # called when another timer is followed
@@ -33,40 +41,40 @@ class Dongle:
         self.empty = False       # nobody flies at the next timer
         self.no_id = False       # /api/state does not name the timer
         self.no_age = False    # firmware that does not say how long the timer has shown its row
-        self.find_s, self.key_s, self.row_s, self.add_s, self.take_s, self.hear_s = 6, 1.2, 20, 1.5, 3, 2
-        self.fail = None       # {step: why}: the next exchanging, adding, taking or forgetting ends so
+        self.find_s, self.key_s, self.row_s, self.add_s, self.join_s, self.stop_s, self.hear_s = 6, 1.2, 20, 1.5, 2, 3, 2
+        self.fail = None       # {step: why}: the next exchanging, adding, joining, stopping or forgetting ends so
         self.asked = []
         self.scene("new")
 
     def scene(self, name):
-        """What it holds and what is around: new, one, fresh, borrowed, lent, many, full, damaged, pending, again (the borrowed one
-        is open for a loan again), freed (its own says that it has no owner), or none around."""
+        """What it holds and what is around: new, one, friend (Kalle's is in use), guest and guestround (Alex uses its own), many, three,
+        two, four, full, damaged, pending, freed (its own says that it has no owner), or none around."""
         self.owner, self.timers, self.use, self.pending, self.damaged, self.aside = "", [], None, None, 0, None
+        self.before = self.returned = None      # its own that was in use before a friend's; {id, owner, at}: whose owner has come back
+        self.searched = float("-inf")   # when a search last heard the others'
         self.around = [{"id": self.MINE, "rssi": -48, "state": "free", "no": None, "owner": ""}]
         self.step, self.why, self.at, self.target, self.row, self.found = "idle", None, 0.0, None, None, []
-        kalles = {"id": "77E0A102", "rssi": -71, "state": "locked", "owner": "Kalle",
-                  "no": "it has an owner: they can open it for you on its own page"}
+        kalles = other(self.KALLES, "Kalle", -71, "owner")
         if name == "none":
             self.around = []
         elif name == "damaged":
             self.damaged = 1
         elif name != "new":
             self.owner, self.around = "Bruno", [{"id": "0C0C0C0C", "rssi": -55, "state": "free", "no": None, "owner": ""}, kalles]
-            borrowed = timer("77E0A102", "Kalle", True)
+            friends, back = timer(self.KALLES, owner="Kalle"), "5D5D5D5D"
             self.timers = {
-                "borrowed": [borrowed], "again": [timer(self.MINE, kept=True), borrowed], "lent": [timer(self.MINE, to="Alex", kept=True)], "lentround": [timer(self.MINE, to="Alex", round=True, kept=True)],
-                "many": [timer(self.MINE, name="Start gate", kept=True), borrowed, timer("5D5D5D5D", name="Back field", to="Ann", kept=True)],
-                "two": [timer(self.MINE, name="Start gate", kept=True), timer("5D5D5D5D", name="Back field", kept=True)],
-                "four": [timer(self.MINE, name="Start gate", kept=True), timer("5D5D5D5D", name="Back field", kept=True), timer("77E0A102", "Kalle", True, name="Long straight"), timer("0C0C0C0C", name="Hairpin", kept=True)],
-                "full": [timer(self.MINE, name="Start gate", kept=True)] + [timer(f"0000000{i}", name=f"Gate {i}", kept=True) for i in range(2, 9)],
-            }.get(name, [timer(self.MINE, kept=name != "fresh")])
+                "friend": [friends], "guest": [timer(self.MINE, guest="Alex")], "guestround": [timer(self.MINE, guest="Alex", round=True)],
+                "many": [timer(self.MINE, "Start gate"), friends, timer(back, "Back field", guest="Ann")],
+                "three": [timer(self.MINE, "Start gate"), timer(self.KALLES), timer(back, "Back field")],
+                "two": [timer(self.MINE, "Start gate"), timer(back, "Back field")],
+                "four": [timer(self.MINE, "Start gate"), timer(back, "Back field"), timer(self.KALLES, "Long straight"), timer("0C0C0C0C", "Hairpin")],
+                "full": [timer(self.MINE, "Start gate")] + [timer(f"0000000{i}", f"Gate {i}") for i in range(2, 9)],
+            }.get(name, [timer(self.MINE)])
             self.use = self.timers[0]["id"]
             if name == "pending":
                 self.pending = "0C0C0C0C"
             if name == "freed":
                 self.around.append({"id": self.MINE, "rssi": -48, "state": "free", "no": None, "owner": ""})
-            if name in ("borrow", "again"):   # Kalle has opened his for somebody
-                kalles.update(state="borrow", no=None)
 
     def held(self, id):
         return next((t for t in self.timers if t["id"] == id), None)
@@ -83,7 +91,7 @@ class Dongle:
         if self.step == "finding":
             self.found = sorted(self.around, key=lambda f: -f["rssi"])[:int(t / 0.7)]
             if t > self.find_s:
-                self.step, self.heard_older = "idle", self.older
+                self.step, self.heard_older, self.searched = "idle", self.older, time.monotonic()
         elif self.step == "exchanging" and t > self.key_s:
             if fails:
                 self.fail = None
@@ -96,21 +104,27 @@ class Dongle:
             if fails:   # the pending pair stays
                 self.fail = None
                 return self.ends(fails)
-            near = next((f for f in self.around if f["id"] == self.pending), {"owner": ""})
-            self.timers.append(timer(self.pending, near["owner"], bool(near["owner"])))
+            self.timers.append(timer(self.pending))
             self.around = [f for f in self.around if f["id"] != self.pending]
             if self.aside:   # the one that waited is in use again
                 self.back()
             elif not self.use or not self.linked():   # one that works goes on counting
                 self.follow_timer(self.pending)
             self.pending, self.step = None, "added"
-        elif self.step == "taking" and t > self.take_s:
+        elif self.step == "joining" and t > self.join_s:
             if fails:
                 self.fail = None
                 return self.ends(fails)
-            self.held(self.target)["lent"] = None
+            near = next(f for f in self.around if f["id"] == self.target)
+            self.timers = [x for x in self.timers if x["mine"]] + [timer(self.target, owner=near["owner"])]   # one friend's at a time
+            self.before, self.step = self.use if self.held(self.use) else self.before, "idle"
+            self.follow_timer(self.target)
+        elif self.step == "stopping" and t > self.stop_s:
+            if fails:
+                self.fail = None
+                return self.ends(fails)
             self.step = "idle"
-            self.other(False)
+            self.leaves(self.target)
         elif self.step == "forgetting" and t > self.key_s:
             if fails:
                 self.fail = None
@@ -119,8 +133,33 @@ class Dongle:
             self.step = "idle"
 
     def left(self):
-        near = next((f for f in self.around if f["id"] == self.target), {"owner": ""})
-        return 3 * self.row_s if near["owner"] else self.row_s   # opened over the cable
+        return self.row_s
+
+    def leaves(self, id):
+        """The friend who used it is done, and it is one's own again."""
+        self.held(id)["guest"] = None
+        if id == self.use:
+            self.other(True)
+
+    def friend(self, why, wait_s=None):
+        """How Kalle's timer is now: None left alone, else a code. One that is used goes back when Kalle is here."""
+        now = other(self.KALLES, "Kalle", -71, why, wait_s)
+        self.around = [f for f in self.around if f["id"] != self.KALLES] + [now]
+        if why == "owner" and self.held(self.KALLES):
+            self.returned = {"id": self.KALLES, "owner": "Kalle", "at": time.monotonic()}
+            self.drop(self.KALLES)
+
+    def others(self):
+        """/api/timers: somebody else's near by. Told of when none of its own answers, and after a search."""
+        use = self.held(self.use)
+        if use and use["mine"] and self.linked() and not self.silent() and time.monotonic() - self.searched > OTHERS_S:
+            return []
+        return [{"id": f["id"], "owner": f["owner"], "alone": f["state"] == "alone", "why": f["why"], "wait_s": f["wait_s"], "rssi": f["rssi"], "age_s": 5}
+                for f in self.around if f["state"] in ("alone", "busy") and not self.held(f["id"])]
+
+    def back_now(self):
+        r = self.returned
+        return {"id": r["id"], "owner": r["owner"]} if r and time.monotonic() - r["at"] < 60 else None
 
     def follow_timer(self, id):
         if self.use != id:
@@ -149,7 +188,7 @@ class Dongle:
     def drop(self, id):
         self.timers.remove(self.held(id))
         if self.use == id:
-            self.follow_timer(self.timers[0]["id"] if self.timers else None)
+            self.follow_timer(self.before if self.held(self.before) else self.timers[0]["id"] if self.timers else None)
 
     def json(self):
         self.follow()
@@ -157,7 +196,9 @@ class Dongle:
         return {"ok": True, "state": "paired" if self.use else "damaged" if closed else "unpaired", "id": self.use, "khz": 2482600 if self.use else 2482000,
                 "aside": self.aside and {"id": self.aside["id"], "left_s": max(0, round(self.aside["until"] - time.monotonic()))},
                 "owner": self.owner, "pending": self.pending, "damaged": self.damaged, "older": self.heard_older, "step": self.step, "why": self.why,
-                "timers": [dict(t, use=t["id"] == self.use, lent=t["lent"] and dict(t["lent"], age_s=3)) for t in self.timers], "found": self.found,
+                "step_id": None if self.step in ("idle", "finding") else self.pending if self.step == "adding" else self.target,
+                "timers": [dict(t, use=t["id"] == self.use, guest=t["guest"] and dict(t["guest"], age_s=3)) for t in self.timers],
+                "found": [{k: f[k] for k in ("id", "rssi", "state", "no", "owner")} for f in self.found],
                 "row": self.row if self.step == "row" else None, **({} if self.no_age else {"row_ms": round((time.monotonic() - self.at) * 1000) if self.step == "row" else 0}), "left_s": max(0, round(self.left() - time.monotonic() + self.at)) if self.step == "row" else 0,
                 "mock": self.asked[-40:]}
 
@@ -181,11 +222,11 @@ class Dongle:
             else:
                 self.held(id)["name"] = f["name"]
             return None
-        if do not in ("find", "blink", "add", "use", "take", "forget", "aside"):
-            return "need do=find, blink, add, cancel, use, take, forget, aside, name or owner"
+        if do not in ("find", "blink", "add", "use", "guest", "stop", "forget", "aside"):
+            return "need do=find, blink, add, cancel, use, guest, stop, forget, aside, name or owner"
         if hold:
             return hold
-        if self.step in ("adding", "taking", "forgetting"):
+        if self.step in ("adding", "joining", "stopping", "forgetting"):
             return "the timer is still being asked"
         if do == "aside":
             if not self.use and not self.aside:
@@ -206,11 +247,21 @@ class Dongle:
         elif do == "find":
             self.found, self.heard_older = [], False
             self.go("finding")
-        elif do in ("blink", "use") and not id:
+        elif do in ("blink", "use", "guest", "stop") and not id:
             return "need id"
+        elif do == "guest":
+            near = next((f for f in self.around if f["id"] == id), None)
+            if self.pending:
+                return "a timer may have been added: add it again or give it up first"
+            if not near or near["state"] != "alone":
+                return near and near["no"] or "it is not heard now"
+            self.target = id
+            self.go("joining")
         elif do == "blink":
             if self.held(id):
                 return "this base station has it already: use it, or forget it here first"
+            if any(f["id"] == id and f["owner"] for f in self.around):
+                return "it has an owner"
             if len(self.timers) >= 8:
                 return "it holds eight timers, the most it can: forget one first"
             if self.pending:
@@ -229,16 +280,15 @@ class Dongle:
                     self.aside = None
                     self.ota.timer = self.waits
                 self.follow_timer(id)
-            elif do == "take":
-                if self.held(id)["borrowed"]:
-                    return "it is borrowed: give it back with do=forget"
-                self.follow_timer(id)
+            elif do == "stop":
+                if not (self.held(id)["guest"] or {}).get("round"):
+                    return "no friend has a round on it"
                 self.target = id
-                self.go("taking")
-            elif f.get("alone"):
+                self.go("stopping")
+            elif f.get("alone") or not self.held(id)["mine"]:
                 self.drop(id)
-            elif self.held(id)["lent"]:
-                return "it is lent: take it back first"
+            elif self.held(id)["guest"]:
+                return "a friend uses it: stop their round first"
             else:
                 self.target = id
                 self.go("forgetting")
@@ -249,17 +299,17 @@ class Dongle:
         return self.step in ("finding", "exchanging", "row", "adding")
 
     def silent(self):
-        """The link is: the radio is used for this, or somebody else has the timer."""
+        """The link is: the radio is used for this, or a friend uses the timer."""
         t = self.held(self.use)
-        return bool(self.radio() or self.step == "taking" or t and t["lent"] or self.damaged and not t or self.aside and not self.older)
+        return bool(self.radio() or self.step in ("joining", "stopping") or t and t["guest"] or self.damaged and not t or self.aside and not self.older)
 
 
 class Timer:
-    OPEN_S, ROW_S = 600, 60
+    ROW_S = 60
 
     def __init__(self):
-        self.state, self.owner, self.kept, self.lent = "unpaired", "", False, None
-        self.open_at = self.row_at = self.tried_at = None
+        self.state, self.owner, self.guest = "unpaired", "", None
+        self.row_at = self.tried_at = None
         self.by, self.row, self.made, self.erased = "", None, 0, False
         self.asked = []
 
@@ -274,38 +324,23 @@ class Timer:
         self.row_at = None
         if not good:
             self.tried_at = time.monotonic()
-        elif self.state == "paired":
-            self.lent = {"to": self.by}
         else:
-            self.state, self.owner, self.kept = "paired", self.by, False
-        if good:
+            self.state, self.owner = "paired", self.by
             self.made += 1
-            self.open_at = None
 
     def json(self):
-        row, open_s = self.left(self.row_at, self.ROW_S), self.left(self.open_at, self.OPEN_S)
-        look = "row" if row else "tried" if self.left(self.tried_at, 10) else "open" if open_s else "none"
-        return {"ok": True, "state": self.state, "id": Dongle.MINE, "owner": self.owner, "kept": self.kept, "lent": self.lent, "khz": 2482600,
-                "open_s": open_s, "look": look, "row": self.row if row else None, "row_s": row, "made": self.made, "erased": self.erased,
+        row = self.left(self.row_at, self.ROW_S)
+        look = "row" if row else "tried" if self.left(self.tried_at, 10) else "none"
+        return {"ok": True, "state": self.state, "id": Dongle.MINE, "owner": self.owner, "guest": self.guest, "khz": 2482600,
+                "look": look, "row": self.row if row else None, "row_s": row, "made": self.made, "erased": self.erased,
                 "mock": self.asked[-40:]}
 
     def act(self, f, racing):
         do = f.get("do")
         self.asked.append(dict(f))
-        if do in ("open", "remove") and racing:
+        if do != "remove":
+            return "need do=remove"
+        if racing:
             return "a race is running"
-        if do == "open":
-            self.open_at = time.monotonic()
-        elif do == "close":
-            self.open_at = None
-        elif do == "keep":
-            if self.state != "paired":
-                return "it has no owner"
-            self.kept = True
-        elif do == "remove":
-            if self.kept:
-                return "its owner is kept: only their dongle can remove them"
-            self.state, self.owner, self.lent = "unpaired", "", None
-        else:
-            return "need do=open, close, keep or remove"
+        self.state, self.owner, self.guest = "unpaired", "", None
         return None

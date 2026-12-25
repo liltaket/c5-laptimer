@@ -50,11 +50,11 @@ function battWords(p) {
 function renderBattery() {
   const p = power();
   if (view !== "settings" || !$("bstat")) return;
-  $("s-battery").hidden = !p && unread() || !!tieSub;
+  $("s-battery").hidden = !p && (unread() || theirs() || !!inUse()?.guest) || !!tieSub;
   const ps = setNow("power"), live = online() && !!p, bare = noBatt(p);
   if (direct() && !allPages().some(([x]) => x === "power") === !!document.querySelector(".snav [data-goto=power]")) return renderSettings();   // its page is all about the battery
   if (!direct()) morph($("s-battery").querySelector("h2"), (bare ? "Power" : "Battery") + (crew() ? `<em>${esc(tieName(inUse()))}</em>` : ""));
-  $("s-off").hidden = !p || bare || !!tieSub; for (const id of ["s-power", "s-saving"]) if ($(id)) $(id).hidden = bare;
+  $("s-off").hidden = !p || bare || theirs() || !!tieSub; for (const id of ["s-power", "s-saving"]) if ($(id)) $(id).hidden = bare;
   // The ring, what the charger is doing beside it, and a line only when there is something to do or to know.
   const off = !!p && timerOff(), note = !p ? "" : p.faults ? `Charger fault: ${chargerFaults(p.faults).join("; ")}.` : off ? "Plug in power to turn it on." : !live ? "" : p.battery == null ? "On outside power a full battery and none look the same, until the timer sees one charge or run." : p.low && p.source === "battery" ? "It turns itself off at 3.3 V." : tempHeld(p) ? `Too ${p.cold ? "cold" : "hot"} to charge.` : "";
   morph($("bstat"), !p ? `<p class="faint" style="margin:0;padding:16px 18px">${!st?.timer ? flying() ? noChannelsYet() : "Waiting for the timer…" : "The timer does not report its battery (older firmware)."}</p>`

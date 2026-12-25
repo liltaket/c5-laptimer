@@ -107,7 +107,7 @@ async function upload() {
 // A restart asked for here: back when the timer answers with a new run.
 // Over the gate link the base station goes on, so there it is the timer's boot that changes.
 const RESTART_MS = () => direct() ? 30000 : 45000;
-const canRestart = () => direct() || st?.timer?.resting != null;   // over the gate link once the timer's state is read
+const canRestart = () => direct() || !theirs() && st?.timer?.resting != null;   // over the gate link once the timer's state is read
 
 const startIs = () => direct() ? run : boot();
 let restarting = null, restartSay = {text: "", cls: ""};   // {was, at, failed}

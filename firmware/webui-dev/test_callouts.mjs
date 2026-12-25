@@ -4,13 +4,13 @@
 //
 //     node firmware/webui-dev/test_callouts.mjs [another index.html [part of a name]]     (Node 22 or later, Google Chrome)
 //     BROWSER=webkit node …                                                                (playwright 1.66 and its WebKit)
-//     BROWSER=firefox node …                                                               (FIREFOX= for another with its engine)
+//     BROWSER=firefox node …                                                               (FIREFOX= for another with its engine, and PulseAudio, or it leaves out what listens)
 //     PART=2/3 node …                                                                      (the second third of them, beside the others)
 //
 // LANES=4 before it runs at most four tests at a time.
 // The page is served as http://<name>.test, not localhost: like on the timer, without what browsers keep for https.
 import {AsyncLocalStorage} from "node:async_hooks";
-import {execFileSync, spawn} from "node:child_process";
+import {execFileSync, spawn, spawnSync} from "node:child_process";
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import {createHash} from "node:crypto";
 import {createRequire} from "node:module";
@@ -78,7 +78,10 @@ async function stopMocks(which) {
 execFileSync("python3", ["-I", join(DIR, "mock_host.py")], {stdio: "inherit"});   // once, before several mock servers want it
 serve();   // 0: for the tests that do not race
 // The browsers find no sound server, sound card or system voice, so no test is heard: --mute-audio does not cover Chrome's speech, and WebKit has no such switch.
-const NOWHERE = join(profile, "none"), SILENT = {...process.env, PULSE_SERVER: `unix:${NOWHERE}`, PIPEWIRE_REMOTE: NOWHERE, SPEECHD_ADDRESS: `unix_socket:${NOWHERE}`, ALSA_CONFIG_PATH: NOWHERE};
+// Firefox plays nothing at all without a sound server. It gets one of its own, whose only output goes nowhere; without PulseAudio on the computer the tests that listen are left out there.
+const NOWHERE = join(profile, "none"), PULSE = process.env.PULSEAUDIO || "pulseaudio", SOUND = FIREFOX && !spawnSync(PULSE, ["--version"]).error && join(profile, "sound");
+const sound = SOUND && spawn(PULSE, ["-n", "--daemonize=no", "--use-pid-file=no", "--exit-idle-time=-1", "-L", "module-null-sink", "-L", `module-native-protocol-unix socket=${SOUND} auth-anonymous=1`], {stdio: "ignore", detached: true, env: {...process.env, HOME: profile, XDG_RUNTIME_DIR: profile, DBUS_SESSION_BUS_ADDRESS: `unix:path=${NOWHERE}`}});
+const SILENT = {...process.env, PULSE_SERVER: `unix:${SOUND || NOWHERE}`, PIPEWIRE_REMOTE: NOWHERE, SPEECHD_ADDRESS: `unix_socket:${NOWHERE}`, ALSA_CONFIG_PATH: NOWHERE};
 // Without a graphics card Chrome gives WebGL only when it is asked to draw it itself: --enable-unsafe-swiftshader (Chromium's docs/gpu/swiftshader.md).
 const browser = SAFARI ? null : FIREFOX ? firefox() : spawn(process.env.CHROME || "google-chrome", ["--headless=new", "--no-sandbox", "--mute-audio", "--no-first-run", "--enable-unsafe-swiftshader", `--remote-debugging-port=${DEBUG}`,
   `--user-data-dir=${profile}`, "--host-resolver-rules=MAP *.test 127.0.0.1", "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
@@ -90,14 +93,14 @@ function firefox() {
   writeFileSync(join(profile, "user.js"), Object.entries(prefs).map(x => `user_pref(${x.map(v => JSON.stringify(v)).join()});`).join("\n"));
   return spawn(process.env.FIREFOX || "firefox", ["--headless", "--no-remote", "--profile", profile, `--remote-debugging-port=${DEBUG + 1}`, "about:blank"], {stdio: "ignore", env: SILENT, detached: true});
 }
+process.on("exit", () => { if (browser) end("SIGKILL"); if (sound) end("SIGKILL", sound); mocks.forEach(m => end("SIGKILL", m)); });   // also after a crash, and when a browser cannot be started
 // WebKit and Firefox have no names of their own for this computer: they go through a proxy, which knows them.
 const proxy = (SAFARI || FIREFOX) && http.createServer((req, res) => { const {port, pathname, search} = new URL(req.url); req.pipe(http.request({port, host: "127.0.0.1", path: pathname + search, method: req.method, headers: req.headers}, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }).on("error", () => res.destroy())); }).listen(DEBUG, "127.0.0.1");
 const webkit = SAFARI && await createRequire(import.meta.url)("playwright").webkit.launch({env: SILENT, proxy: {server: `http://127.0.0.1:${DEBUG}`}});
 async function tidy() {   // every process of a browser writes to its profile, Chrome up to 170 MB, until it has ended
-  mocks.forEach(m => end("SIGTERM", m)); if (proxy) { proxy.close(); proxy.closeAllConnections(); } if (SAFARI) await webkit.close(); else { end("SIGTERM"); for (let i = 0; end(0); i++) { if (i === 50) end("SIGKILL"); await sleep(100); } }
+  mocks.forEach(m => end("SIGTERM", m)); if (sound) end("SIGTERM", sound); if (proxy) { proxy.close(); proxy.closeAllConnections(); } if (SAFARI) await webkit.close(); else { end("SIGTERM"); for (let i = 0; end(0); i++) { if (i === 50) end("SIGKILL"); await sleep(100); } }
   rmSync(profile, {recursive: true, force: true}); if (existsSync(profile)) throw new Error(`Left behind: ${profile}`);
 }
-process.on("exit", () => { if (browser) end("SIGKILL"); mocks.forEach(m => end("SIGKILL", m)); });   // also after a crash
 for (const [sig, n] of [["SIGINT", 2], ["SIGTERM", 15]]) process.on(sig, () => tidy().finally(() => process.exit(128 + n)));   // stopped halfway, as by timeout
 process.on("uncaughtException", e => { console.error(e); tidy().finally(() => process.exit(1)); });
 // Update packages as firmware/tools/ota_package.py makes them, but not signed: the mock does not look.
@@ -167,12 +170,14 @@ async function ownWindow() {
   const id = await new Promise(r => { ws.onmessage = ({data}) => { const m = JSON.parse(data); if (m.id) r(m.result.targetId); }; ws.send(JSON.stringify({id: 1, method: "Target.createTarget", params: {url: "about:blank", newWindow: true}})); }); ws.close();
   return until("its window", () => fetch(`http://127.0.0.1:${DEBUG}/json`).then(r => r.json()).then(all => all.find(x => x.id === id)));
 }
+const GONE = "the line to the browser is closed";   // what is sent on it then is dropped without a word: Node 22.24 closes one after 4096 messages
 // A tab in either browser: js, go, tap, size, insets, finger, close, and the errors of its page. first: a script before the page's own.
 async function chromeTab(first, finger) {
   const target = await (finger ? ownWindow() : until("Chrome", () => fetch(`http://127.0.0.1:${DEBUG}/json/new?about:blank`, {method: "PUT"}).then(r => r.json())));
   const ws = new WebSocket(target.webSocketDebuggerUrl); await new Promise(r => ws.onopen = r);
   let id = 0; const waiting = new Map(), errors = [];
-  const cdp = (method, params = {}) => new Promise(r => { waiting.set(++id, r); ws.send(JSON.stringify({id, method, params})); });
+  const cdp = (method, params = {}) => new Promise((r, no) => { if (ws.readyState > 1) return no(Error(GONE)); waiting.set(++id, m => m ? r(m) : no(Error(GONE))); ws.send(JSON.stringify({id, method, params})); });
+  ws.onclose = () => waiting.forEach(r => r());
   ws.onmessage = ({data}) => {
     const m = JSON.parse(data);
     if (m.id) waiting.get(m.id)(m);
@@ -192,16 +197,18 @@ async function chromeTab(first, finger) {
     weigh: async () => { await cdp("HeapProfiler.collectGarbage"); const {nodes, jsEventListeners} = (await cdp("Memory.getDOMCounters")).result; return {heap: (await cdp("Runtime.getHeapUsage")).result.usedSize, nodes, listeners: jsEventListeners}; },   // after a round of cleaning
     insets: insets => cdp("Emulation.setSafeAreaInsetsOverride", {insets}),
     finger: async (at, ms) => { await cdp("Input.dispatchTouchEvent", {type: "touchStart", touchPoints: [at]}); await sleep(ms); await cdp("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []}); },
-    close: () => { ws.close(); return fetch(`http://127.0.0.1:${DEBUG}/json/close/${target.id}`); }};
+    close: () => { waiting.clear(); ws.close(); return fetch(`http://127.0.0.1:${DEBUG}/json/close/${target.id}`); }};
 }
 // Firefox, through WebDriver BiDi: one connection for all windows.
-const fox = {id: 0, waiting: new Map(), errors: new Map(), send: (method, params = {}) => new Promise((r, no) => { fox.waiting.set(++fox.id, [r, no, params.context || params.target?.context, opened.getStore(), method]); fox.ws.send(JSON.stringify({id: fox.id, method, params})); })};
+const fox = {id: 0, waiting: new Map(), errors: new Map(), send: (method, params = {}) => new Promise((r, no) => { if (fox.ws.readyState > 1) return no(Error(GONE)); fox.waiting.set(++fox.id, [r, no, params.context || params.target?.context, opened.getStore(), method]); fox.ws.send(JSON.stringify({id: fox.id, method, params})); })};
 async function foxStart() {
   fox.ws = await until("Firefox", () => new Promise((r, no) => { const ws = new WebSocket(`ws://127.0.0.1:${DEBUG + 1}/session`); ws.onopen = () => r(ws); ws.onerror = () => no(Error("does not listen")); }), 40000);
+  fox.ws.onclose = () => { for (const [, no] of fox.waiting.values()) no(Error(GONE)); fox.waiting.clear(); };
   fox.ws.onmessage = ({data}) => {
     const m = JSON.parse(data), [r, no, context] = fox.waiting.get(m.id) || [];
     if (m.error === "no such frame" && !fox.errors.has(context)) return;   // asked of a page that its test has closed: Chrome says nothing then. Of an open one it is a fault.
-    if (r) { fox.waiting.delete(m.id); m.type === "error" ? no(Error(m.message)) : r(m.result); } else if (m.method === "log.entryAdded" && m.params.type === "javascript" && m.params.level === "error") fox.errors.get(m.params.source.context)?.push(m.params.text);
+    // A server elsewhere that is closed is a line in Firefox's console, as in the others', and no fault of the page.
+    if (r) { fox.waiting.delete(m.id); m.type === "error" ? no(Error(m.message)) : r(m.result); } else if (m.method === "log.entryAdded" && m.params.type === "javascript" && m.params.level === "error" && !/\(Reason: CORS request did not succeed\)/.test(m.params.text)) fox.errors.get(m.params.source.context)?.push(m.params.text);
   };
   await fox.send("session.new", {capabilities: {}}); await fox.send("session.subscribe", {events: ["log.entryAdded"]});
 }
@@ -226,9 +233,12 @@ async function firefoxTab(first) {
     type: text => fox.send("input.performActions", {context, actions: [{type: "key", id: "keys", actions: [...text].flatMap(value => [{type: "keyDown", value}, {type: "keyUp", value}])}]}),
     close: () => { fox.errors.delete(context); return fox.send("browsingContext.close", {context}); }};
 }
+// Linux's WebKit plays with GStreamer, which can take the page down with it. Whether it has a decoder for the film differs from computer to
+// computer: here it is given none to play, and says so as one without does. No test in WebKit is about the film.
+const NO_FILM = process.platform === "linux" ? `Object.defineProperty(HTMLMediaElement.prototype, "src", {set() {}}); Object.assign(HTMLMediaElement.prototype, {load() {}, play: () => Promise.reject(new DOMException("No film here", "NotSupportedError"))});` : "";
 // The pages of one test share what the browser keeps, as tabs do.
 async function webkitTab(first, finger) {
-  const context = await (opened.getStore().context ??= webkit.newContext({viewport: {width: 1300, height: 900}, hasTouch: finger})), tab = await context.newPage(), errors = []; tab.on("pageerror", e => errors.push(e.stack || e.message)); await tab.addInitScript(first);
+  const context = await (opened.getStore().context ??= webkit.newContext({viewport: {width: 1300, height: 900}, hasTouch: finger})), tab = await context.newPage(), errors = []; tab.on("pageerror", e => errors.push(e.stack || e.message)); await tab.addInitScript(NO_FILM + first);
   return {errors, go: url => tab.goto(url, {waitUntil: "commit"}), js: code => tab.evaluate(c => window.X(c), code), raw: code => tab.evaluate(code), tap: () => tab.mouse.click(700, 2),
     size: (width, height) => tab.setViewportSize({width, height}), finger: at => tab.touchscreen.tap(at.x, at.y), close: () => tab.close()};
 }
@@ -456,6 +466,12 @@ const TESTS = {
     if (called.length < 3) throw Error(`Only ${called.length} passes: too few to tell`);
     if (heard.flat().length !== called.length) throw Error(`${called.length} passes, heard ${JSON.stringify(heard)}`);
   },
+  async "two tabs that take over at the same moment say it once, also when they hear each other late"() {
+    const [a, b, c] = [await open("both"), await open("both"), await open("both")], n = async t => said(await t.heard()).length;
+    for (const t of [a, b, c]) { await t.tap(); await t.clear(); }
+    for (const t of [a, b]) await t.js(`{ const post = chan.postMessage.bind(chan); chan.postMessage = m => { if (m.claim || m.said) setTimeout(post, 120, m); else post(m); }; }`);
+    await c.js("chan.onmessage = null; 0"); await Promise.all([a, b].map(t => t.js(`callout({...${lap}, key: "both"})`))); await sleep(400); same("once", await n(a) + await n(b), 1);
+  },
   async "another tab takes over when the one that speaks is closed, or stops answering"() {
     const [a, b, c] = [await open("close"), await open("close"), await open("close")], n = async t => said(await t.heard()).length;
     for (const t of [a, b, c]) { await t.tap(); await t.clear(); }
@@ -568,6 +584,13 @@ const TESTS = {
     const said = await t.js(`{ const tick = performance.now, say = age => { const p = {boot: boot(), seat: 0, ms: Math.round(timerNow() - age), n: 0, peak: 0}; passes.splice(0, passes.length, p); CALLED.length = 0; realAnnounce([p]); return CALLED.length > 0; };
       performance.now = () => hears + 1000; try { [say(1200), say(800)] } finally { performance.now = tick; } }`);
     same("before it was opened, and after", said, [false, true]);
+  },
+  async "several timers: one without a name of its own is called the same in every view"() {
+    const {t, settings} = await several("onename", "three"), id = "77E0A102", name = sel => t.js(`document.querySelector(${JSON.stringify(sel)})?.textContent`), go = v => t.js(`location.hash = "${v}"; 0`), says = {};
+    await settings(); says.settings = await name(`#mytimers .mt:has([data-id="${id}"]) span > b`);
+    await go("signal"); await until("its button", () => name(`[data-sigof="${id}"] .cut`)); says.signal = await name(`[data-sigof="${id}"] .cut`); await t.js(`document.querySelector('[data-sigof="${id}"]').click()`); await until("shown", () => name(".whose")); says.trigger = (await name(".whose")).replace("Trigger at ", "");
+    Object.assign(says, await t.js(`({sync: syncName("${id}"), place: placeName({id: "${id}", name: ""}, 1), panel: [...(openPop(true), document.querySelectorAll("#pop .cut"))].map(x => x.textContent).find(x => /timer/i.test(x))})`));
+    same("one name", says, Object.fromEntries(Object.keys(says).map(k => [k, "Bruno's timer"]))); same("all looked at", Object.keys(says).length, 6); same("no fault", t.errors, []);
   },
   async "signal: of several timers one is shown, its trigger goes to that one, and the laps stay where they were"() {
     const s = await signals("sigs-1"), {t, A, B} = s; same("both, the one that counts first", await s.bar(), ["Start gate*", "Back field"]);
@@ -1292,12 +1315,12 @@ const TESTS = {
     const t = await open("saved", {mock: i, path: "?mode=practice&quiet"}), rows = () => t.js(`[...document.querySelectorAll(".pt-open > span:nth-child(2)")].map(e => e.textContent)`), note = () => t.js(`[...document.querySelectorAll(".pt-note")].map(e => e.textContent)`);
     const list = async n => { await until(`${n} sessions`, async () => (await rows()).length === n && !await t.js("pastBusy")); return rows(); }, fold = () => t.js(`document.querySelector("#archbox summary").click()`), anew = async k => { await kind(k); await t.js("pastFor = null"); };
     await until("folded", () => t.js(`!!$("archbox") && !$("archbox").open`)); same("not read before", await t.js("past.recs.length"), 0); await fold();
-    same("by its starts, its rounds, a loan and a long silence", await list(6), ["1 round, R1 first", "2 rounds, R1 first", "Lent out, 10 laps", "Practice, 28 laps", "Practice, 11 laps", "4 rounds, 39 other laps, R1 first"]);
+    same("by its starts, its rounds, a loan and a long silence", await list(6), ["1 round, R1 first", "2 rounds, R1 first", "A friend, 10 laps", "Practice, 28 laps", "Practice, 11 laps", "4 rounds, 39 other laps, R1 first"]);
     same("a day nobody knows", await t.js(`[...document.querySelectorAll(".pt-open > :first-child")].map(e => e.textContent === "Date unknown")`), [false, false, false, false, true, false]);
     same("history only", await t.js("[passes.some(p => p.boot !== boot()), new Set(savedSessions(past.recs, false).map(d => d.boot)).has(boot())]"), [false, false]);
     // One of them was flown before this page, so it has the names, a round that does not count and a lap the timer has not.
     await t.js(`{ const d = pastSessions()[1], P = ["Ann", "Bo", "Cid", "Di"]; window.HAD = d.key; archiveSession({key: d.boot + ":7", saved: Date.now(), utcOff: null, rank: "best", rounds: [{...d.rounds[0], off: true}, d.rounds[1]], pilots: d.pilots.map((p, i) => ({...p, name: P[i], id: "p" + i, key: "p" + i})), passes: d.passes.slice(0, 5)}); drawPast(); }`);
-    same("one, not two", await list(6), ["1 round, R1 first", "1 round, Ann first", "Lent out, 10 laps", "Practice, 28 laps", "Practice, 11 laps", "4 rounds, 39 other laps, R1 first"]);
+    same("one, not two", await list(6), ["1 round, R1 first", "1 round, Ann first", "A friend, 10 laps", "Practice, 28 laps", "Practice, 11 laps", "4 rounds, 39 other laps, R1 first"]);
     await t.js(`document.querySelector('[data-past="' + HAD + '"]').click()`); same("who flew it", await t.js(`[...document.querySelectorAll(".arch ol b")].map(e => e.textContent)`), ["Ann", "Bo", "Cid", "Di"]);
     same("its CSV", await t.js(`sessionCsv(pastSessions()[1]).split("\\n").filter(l => /,Ann,/.test(l) && /T.*Z/.test(l)).length`), 3); same("laps beside the rounds too", await t.js(`sessionCsv(pastSessions()[5]).split("\\n").filter(l => /^practice/.test(l)).length`), 39);
     // Cleared after a question. It is not shown as done before it is, and what this browser kept stays.
@@ -1698,8 +1721,7 @@ const TESTS = {
     same("no colour left as the light turns white", await t.js("SEEN.some(n => n)"), false); same("not without a name", await t.js(`$("pairown").querySelector(".go").disabled`), true);
     await owner('Åsa "Å" & co, the owner of it'); same("the timer after its owner", await named(), "Åsa 'Å' + co, the owne's timer"); await said("Lap times in your goggles");
     same("what a name may be: 24 bytes", [(await pair()).owner, Buffer.byteLength((await pair()).owner)], ["Åsa 'Å' + co, the owne", 24]); same("a pilot too", await t.js("people().map(p => p.name)"), ["Åsa 'Å' + co, the owne"]);
-    await press("land"); await until("back in Settings", () => t.js(`!$("pair")`)); await until("said there", () => t.js(`/Owner for now/.test($("mytimers").textContent) && /Keep this owner/.test($("mytimers").textContent)`));
-    await press("later"); same("not asked again in this tab", await t.js(`/Keep this owner/.test($("mytimers").textContent)`), false);
+    await press("land"); await until("back in Settings", () => t.js(`!$("pair")`)); await until("said there", () => t.js(`/Owner/.test($("mytimers").textContent) && !!document.querySelector("#mytimers [data-tie=forget]")`));
     // A search is asked for again when no answer came before it ended, as on a computer with much to do.
     same("all that was sent", (await pair()).mock.map(x => x.do).filter((x, i, all) => x !== "find" || all[i - 1] !== "find"), ["find", "blink", "cancel", "find", "blink", "add", "owner"]);
   },
@@ -1758,7 +1780,6 @@ const TESTS = {
     const {t, set, pair, said, press, named} = await tied("second", "one"), at = `http://127.0.0.1:${(await t.js("location.port")) - PORT + MOCK}`, line = id => t.js(`[...document.querySelectorAll('.mt:has([data-id="${id}"]) :is(small, .lk)')].map(e => e.textContent).join()`), next = "0C0C0C0C", start = "1A2B3C4D";
     const boot = await t.js("boot()"), add = async () => { await press("search"); await press("blink", next); await said("Same on the timer?"); await press("add"); }; await add(); same("on to its name", await named("Back field"), "Bruno's timer 2"); await until("in Settings", () => t.js(`!$("pair")`));
     same("the first one counts", [(await pair()).id, (await pair()).timers.map(x => [x.name, x.use]), await t.js("[inUse().id, boot(), online()]")], [start, [["", true], ["Back field", false]], [start, boot, true]]); same("both have a line", await line(start), "Counts laps,Connected"); await until("connected", async () => await line(next) === "Not used yet,Connected");
-    same("how to keep each, and one put off", await t.js(`(() => { ties.timers.forEach(x => { x.kept = false; }); drawTies(); const n = () => document.querySelectorAll("#mytimers .keeper").length, out = [n()]; document.querySelector("#mytimers [data-tie=later]").click(); ties.timers.forEach(x => { x.kept = false; }); drawTies(); out.push(n()); document.querySelector("#mytimers [data-tie=later]").click(); ties.timers.forEach(x => { x.kept = false; }); drawTies(); out.push(n()); return out; })()`), [2, 1, 0]);
     // The one that counts is off: the new one takes over.
     await set("scene=one"); await until("one again", () => t.js("ties.timers.length === 1 && online()")); await fetch(`${at}/mock/link?up=0`, {method: "POST"}); await until("no link", () => t.js("!online()")); await add(); await named(); await until("the new one counts", async () => (await pair()).id === next && t.js(`inUse().id === "${next}"`)); same("no fault on the way", t.errors, []);
   },
@@ -1796,11 +1817,10 @@ const TESTS = {
     for (let k = 0; k < 5 && (await kinds())[0] !== "tim real"; k++) { await t.js("closePair()"); await until("called off again", () => t.js(`!tieBusy() && !!document.querySelector("[data-tie=first]")`)); await press("first"); await said("Is this your timer?"); }   // it waits half a second for the picture: a busy computer can need more
     same("asked for again the next time", await kinds(), ["tim real"]);
   },
-  async "pairing: a timer with older firmware near by, a loan that ended, and commands while the radio is used"() {
+  async "pairing: a timer with older firmware near by, and commands while the radio is used"() {
     const {t, pair, set, said, press} = await tied("older", "one", "older=1&find_s=2"), text = () => t.js(`$("mytimers").textContent`), out = () => until("over", async () => (await pair()).step === "idle" && t.js("!tieBusy()"));
     await press("search"); await until("it searches", async () => (await pair()).step === "finding"); same("not said before it is known", /needs new firmware/.test(await text()), false); same("no command meanwhile", await t.js(`api("/api/cmd", "cmd=power&x=1").then(() => "", e => e.message)`), "a timer is being paired");
     await out(); await until("the way to it", async () => /may be an older timer near.*Bruno's timer can wait while you update it/.test(await text())); await press("home");
-    await set("scene=borrowed"); await until("the borrowed one", async () => /Kalle/.test(await text())); await press("search"); await until("locked", () => t.js(`!!document.querySelector("button.tm[data-id='77E0A102']")`)); await press("how", "77E0A102"); same("why, and how", /may have taken it back. To borrow it again, press Pair with a dongle on/.test(await text()), true); await press("home");
     await set("scene=none&find_s=1"); await until("no timer", () => t.js(`!!document.querySelector("[data-tie=first]:not(:disabled)")`)); await press("first"); await said("No timer found"); same("sure of it now", /There may be an older timer near. It needs new firmware first/.test(await t.js(`document.querySelector("#pair .mid").textContent`)), true); await t.js("closePair()");
     // After a start with another timer in use the dongle does not ask the added one by itself: the card stands, and Add again asks.
     await set("scene=pending&older=0"); await until("the card", async () => /may have been added/.test(await text())); same("idle", (await pair()).step, "idle"); await press("again"); await until("added", async () => (await pair()).pending === null && (await pair()).timers.length === 2);
@@ -1848,34 +1868,31 @@ const TESTS = {
     same("not yet", await sub().then(([text, cut]) => [/^Earlier passes/.test(text), cut]), [true, false]); await t.js("OLDER = false"); await until("then said", async () => (await sub())[1]);
   },
   async "pairing: a timer that is held already is paired again only after its old key is given up, and none past one that is pending"() {
-    const {t, pair, set, said, press} = await tied("again", "again", "find_s=2"), text = () => t.js(`$("mytimers").textContent`), sent = async () => (await pair()).mock.map(x => [x.do, x.alone, x.id].filter(Boolean).join(" "));
-    // Borrowed last week, and open for a loan again: one press.
-    await press("search"); await until("said before the press", async () => /Ready to borrow again. The old loan here is gone then/.test(await text())); await press("renew", "77E0A102"); await said("Same on the timer?");
-    same("forgotten, found, then blinked", await sent(), ["find", "forget 1 77E0A102", "find", "blink 77E0A102"]); await press("add"); await until("borrowed", async () => (await pair()).step === "added"); same("one of it", (await pair()).timers.map(x => x.id), ["1A2B3C4D", "77E0A102"]);
-    await until("the page knows", () => t.js(`!!tieOf("77E0A102")`)); await t.js("closePair()"); same("closed as it was added: at the timers, not in the search", await t.js("tieSub"), "");
+    const {t, pair, set, said, press} = await tied("again", "freed", "find_s=2"), text = () => t.js(`$("mytimers").textContent`), sent = async () => (await pair()).mock.map(x => [x.do, x.alone, x.id].filter(Boolean).join(" "));
     // Its own, which is heard as free: that may be somebody else's word, so it is asked first.
-    await set("scene=freed&find_s=2"); await until("the list", async () => (await pair()).timers.length === 1 && /Kept|Owner/.test(await text())); await press("search"); await press("anew", "1A2B3C4D"); await until("asked", async () => /Its old key here is gone after that/.test(await text())); same("nothing yet", (await sent()).includes("forget 1 1A2B3C4D"), false);
-    await press("unsure"); same("still held", (await pair()).timers.length, 1); await press("anew", "1A2B3C4D"); await press("yes"); await said("Same on the timer?"); await press("no"); await t.js("closePair()"); await press("home");
+    await until("the list", async () => /Owner/.test(await text())); await press("search"); await press("anew", "1A2B3C4D"); await until("asked", async () => /Its old key here is gone after that/.test(await text())); same("nothing yet", (await sent()).includes("forget 1 1A2B3C4D"), false);
+    await press("unsure"); same("still held", (await pair()).timers.length, 1); await press("anew", "1A2B3C4D"); await press("yes"); await said("Same on the timer?"); same("forgotten, found, then blinked", (await sent()).slice(-4), ["find", "forget 1 1A2B3C4D", "find", "blink 1A2B3C4D"]); await press("add"); await until("added", async () => (await pair()).step === "added"); same("one of it", (await pair()).timers.map(x => x.id), ["1A2B3C4D"]);
+    await until("the page knows", () => t.js(`!!tieOf("1A2B3C4D")`)); await t.js("closePair()"); same("closed as it was added: at the timers, not in the search", await t.js("tieSub"), ""); await press("search"); await press("home");
     // The dongle's own word, where the page did not know it: back to the list with the way on.
     await set("scene=freed&find_s=2"); await until("its own", async () => (await pair()).timers.length === 1 && t.js("ties.timers.length === 1")); await press("search"); await until("found", () => t.js("tieFound().some(f => f.id === '1A2B3C4D')")); const blinks = async () => (await sent()).filter(x => x === "blink 1A2B3C4D").length, before = await blinks(); await t.js(`TIE.blink("1A2B3C4D")`); await until("refused", async () => await blinks() > before); await until("the list again", () => t.js(`!$("pair") && !!document.querySelector("[data-tie=anew]")`)); await press("home");
     // One that is pending: only it, until it is added or given up.
     await set("scene=pending&find_s=2"); await until("the card", async () => /may have been added/.test(await text())); same("no other way", await t.js(`document.querySelectorAll("[data-tie=search],[data-tie=first]").length`), 0);
     await t.js("seekTimers()"); await until("also in the list", () => t.js(`tieFound().length > 1 && /may have been added/.test($("mytimers").textContent)`)); same("no Blink", await t.js(`document.querySelectorAll("[data-tie=blink]").length`), 0); await press("giveup"); await press("yes"); await press("blink", "0C0C0C0C"); await said("Same on the timer?"); await t.js("closePair()"); await press("home");
     // While a timer is forgotten no command goes: it would reach that one.
-    await set("scene=many"); await until("three", () => t.js("ties.timers.length === 3 && online() && !tieBusy()")); await press("row", "77E0A102"); await press("forget", "77E0A102"); await press("yes"); await until("held back", () => t.js(`tieStep() === "forgetting" && !online()`)); same("as the dongle does", await t.js(`api("/api/cmd", "cmd=power&x=1").then(() => "", e => e.message)`), "a timer is being forgotten"); await until("over", () => t.js("ties.timers.length === 2 && online()")); same("no fault", t.errors, []);
+    await set("scene=two"); await until("two", () => t.js("ties.timers.length === 2 && online() && !tieBusy()")); await press("row", "5D5D5D5D"); await press("edit", "owner"); await press("forget", "5D5D5D5D"); await press("yes"); await until("held back", () => t.js(`tieStep() === "forgetting" && !online()`)); same("as the dongle does", await t.js(`api("/api/cmd", "cmd=power&x=1").then(() => "", e => e.message)`), "a timer is being forgotten"); await until("over", () => t.js("ties.timers.length === 1 && online()")); same("no fault", t.errors, []);
   },
-  async "pairing: several timers, each with its own channels, and a loan that ends"() {
+  async "pairing: several timers, each with its own channels, and one that does not answer when it is forgotten"() {
     const {t, pair, set, press} = await tied("several", "many"), text = () => t.js(`$("mytimers").textContent`), id = "77E0A102", settled = () => until("heard", () => t.js("online() && !!st.slots && !tieBusy()"));
     await settled(); await t.js(`addPasses([{boot: boot(), seat: 0, ms: 5, peak: 9}]); window.WAS = boot(); setInterval(() => { if (inUse()?.id === "${id}" && boot() === WAS && st.timer) window.CARRIED = true; }, 20)`);
     await press("use", id); await until("followed", async () => (await pair()).id === id); await until("its own start", () => t.js("boot() && boot() !== WAS")); same("nothing of the other one shown as its", await t.js("!!window.CARRIED"), false);
-    await sleep(500); same("no word of a restart", await t.js(`alerts().some(x => x.id === "restarted")`), false); same("a borrowed one is its owner's to update", await t.js("tmDiff()"), false); await settled();
-    await set("fail=forgetting"); await press("row", id); await press("forget", id); same("asked first", (await pair()).timers.length, 3); await press("yes"); await until("no answer: this end alone?", async () => /Forget it here anyway/.test(await text())); await press("yes"); await until("gone", async () => (await pair()).timers.length === 2);
-    await settled(); await set("fail=forgetting"); await press("row", "1A2B3C4D"); await press("forget", "1A2B3C4D"); await press("yes"); await until("why", async () => /did not answer: it may still hold the pair/.test(await text())); same("one that is kept is never forgotten here alone", [/anyway/.test(await text()), (await pair()).timers.length], [false, 2]);
-    await set("scene=lentround"); await until("lent", async () => /Has borrowed it, and is in a round/.test(await text())); await until("no alarm", () => t.js(`!alerts().some(x => x.id === "link") && linkQuality(st.link).word === "Lent"`)); await press("take"); same("asked first", (await pair()).step, "idle"); await press("yes"); await until("back", async () => (await pair()).timers[0].lent === null);
+    await sleep(500); same("no word of a restart", await t.js(`alerts().some(x => x.id === "restarted")`), false); same("a friend's is its owner's to update", await t.js("tmDiff()"), false); await settled();
+    await press("row", id); await press("forget", id); await until("given back, and nothing asked", async () => (await pair()).timers.length === 2);
+    await settled(); await set("fail=forgetting"); await press("row", "1A2B3C4D"); await press("edit", "owner"); await press("forget", "1A2B3C4D"); await press("yes"); await until("why, and this end alone?", async () => /The timer does not answer.*Forget it here anyway/.test(await text())); same("asked first", (await pair()).timers.length, 2); await press("yes"); await until("gone", async () => (await pair()).timers.length === 1);
+    await set("scene=one"); await settled();
     await until("a name", () => t.js(`!!document.querySelector("[data-tie=edit]")`)); await t.js(`document.querySelector("[data-tie=edit]").click(); $("tieform").querySelector("input").value = "<b>Start</b>"; $("tieform").requestSubmit()`); await until("as text", () => t.js(`$("mytimers").querySelector(".pown").textContent.includes("<b>Start</b>")`));
   },
   async "pairing: the timer just chosen is connecting everywhere, and not heard only after a while"() {
-    const {t, set, press} = await tied("chosen", "again", "", true), id = "77E0A102";
+    const {t, set, press} = await tied("chosen", "two", "", true), id = "5D5D5D5D";
     // The corner, the warnings, its card in Settings, the panel of a round, the TV, the update card and its facts, and the one before it on a course.
     const said = () => t.js(`(() => { const o = ota, c = course, f = followed, words = x => x.replace(/<[^>]+>|&nbsp;/g, " ").replace(/\\s+/g, " ").trim();
       ota = {...o, link: false, timer: null}; const update = words(upHero()), facts = words(upFacts()); ota = o; tv = "dark"; drawTv(); const board = $("tv").querySelector(".tvtime span"), on = [board.textContent, board.className]; tv = null; renderLink();
@@ -1890,20 +1907,20 @@ const TESTS = {
   async "pairing: a timer on another channel than the one in use says what helps, until it has moved"() {
     const {t, set, press, follow, again, rows, help} = await apart("full"), id = "00000002", other = async () => (await rows()).filter(x => /channel/.test(x)).length;
     await until("said, without a course", async () => (await help()).length > 0); same("the rest are with the one in use: it is this one that moves", await help(), ["Not heard beside Start gate. Press Count laps here, and it changes channel after 5 minutes without laps. If not, update it."]); same("only of that one", await other(), 1);
-    await press("use", id); await until("in use", () => t.js(`inUse()?.id === "${id}"`)); same("nothing said by what was read of the one before", [await other(), await help()], [0, []]);
+    await t.stop(); await press("use", id); await until("in use", () => t.js(`inUse()?.id === "${id}"`)); same("nothing said by what was read of the one before", [await other(), await help()], [0, []]); await t.go();   // before the page has asked again
     await again(); await until("it is alone now", async () => await other() === 7); same("said once", await help(), ["Not heard beside Gate 2. They get the same channel after 5 minutes without laps. If not, update the timers."]);
     // While another one is asked the dongle is on that one's channel, and calls the rest apart.
-    await set("key_s=2"); await press("row", id); await press("forget", id); await press("yes"); await until("asked", () => t.js(`tieStep() === "forgetting"`)); await again(); await t.js("askFollowed()"); same("no word meanwhile", [await other(), await help()], [0, []]); await until("over", () => t.js("!tieBusy()"));
+    await set("key_s=2"); await press("row", id); await press("edit", "owner"); await press("forget", id); await press("yes"); await until("asked", () => t.js(`tieStep() === "forgetting"`)); await again(); await t.js("askFollowed()"); same("no word meanwhile", [await other(), await help()], [0, []]); await until("over", () => t.js("!tieBusy()"));
     await follow("follow=up"); await again(); await t.js("askFollowed()"); await until("it has moved", async () => await other() === 0); same("nothing more to say", await help(), []);
     await follow("follow=channel"); await again(); await until("apart again", async () => (await help()).length === 1); await t.js(`document.querySelector("#mytimers .keeper a").click()`); await until("the way to the update", () => t.js(`setPage === "update"`)); same("no fault on the way", t.errors, []);
   },
-  async "pairing: a borrowed timer on another channel does not move, and a lent one is left alone"() {
-    const {t, set, follow, again, rows, help, press} = await apart("many"), kalles = "77E0A102", said = x => [`Not heard beside ${x}. A borrowed timer cannot change channel: give it back, then borrow it again with its cable.`]; await until("the borrowed one", async () => (await rows()).includes("Not used yet, Other channel")); same("its cable", await help(), said("Start gate"));
+  async "pairing: a friend's timer on another channel stays there, and one that a friend uses is left alone"() {
+    const {t, set, follow, again, rows, help, press} = await apart("many"), kalles = "77E0A102", said = x => [`Not heard beside ${x}. A friend's timer stays on its channel.`]; await until("the friend's", async () => (await rows()).includes("Not used yet, Other channel")); same("no way to it", await help(), said("Start gate"));
     await t.phone(360, 760); await until("its name on one line, over its button", () => t.js(`{ const r = document.querySelector('.mtw:has([data-id="${kalles}"])'), n = r.querySelector("b").getBoundingClientRect(), k = r.querySelector(".btn").getBoundingClientRect(); n.height < 30 && k.top >= n.bottom && k.right <= r.getBoundingClientRect().right; }`)); await press("row", kalles);
-    // It does not answer: said with it, and not with the one in use.
-    await set("fail=forgetting"); await press("forget", kalles); same("asked in the place of the help", await help(), []); await press("yes"); await until("this end alone?", () => t.js(`/Forget it here anyway/.test($("mytimers").textContent)`)); await press("unsure");
+    // One of two does not do what it is asked: said with it, and not with the one in use.
+    await set("friend=alone"); await t.js(`tieWhy = "The timer did not answer."; tieWhyAt = "${kalles}"; drawTies(); 0`);
     await until("why", () => t.js(`document.querySelector("#mytimers .note.bad")?.closest(".mtw").querySelector(".mt b").textContent === "Kalle's timer"`)); same("said once", await t.js(`document.querySelectorAll("#mytimers .note.bad").length`), 1);
-    await press("use", kalles); await until("in use", () => t.js(`inUse()?.id === "${kalles}"`)); await again(); await until("the other way round", async () => (await rows()).includes("Not used yet, Other channel")); same("nor when it is the one in use", await help(), said("Kalle's timer")); same("the lent one is left alone", (await rows()).filter(x => /^Lent to Ann/.test(x)).length, 1); same("no fault on the way", t.errors, []);
+    await press("use", kalles); await until("in use", () => t.js(`inUse()?.id === "${kalles}"`)); await again(); await until("the other way round", async () => (await rows()).includes("Not used yet, Other channel")); same("nor when it is the one in use", await help(), said("Kalle's timer")); same("the one Ann uses is left alone", (await rows()).filter(x => /^Ann uses it/.test(x)).length, 1); same("no fault on the way", t.errors, []);
   },
   async "the mock: each timer goes on by itself while another is used, and is as it was when it is used again"() {
     const i = serve("--gate"), at = `http://127.0.0.1:${MOCK + i}`, set = q => fetch(`${at}/mock/${q}`, {method: "POST"}), use = id => fetch(`${at}/api/pair`, {method: "POST", body: `do=use&id=${id}`}), told = () => fetch(`${at}/api/state?since=0`).then(r => r.json());
@@ -2156,7 +2173,7 @@ const TESTS = {
       const seen = b => [...b.children].map((e, i) => { const n = [...e.textContent], full = e.scrollWidth <= e.clientWidth; if (full) return e.textContent; const c = document.createElement("span"); c.style.cssText = "position:absolute;visibility:hidden;white-space:pre;font:" + getComputedStyle(e).font + ";letter-spacing:" + getComputedStyle(e).letterSpacing; document.body.append(c); let k = 0; while (k < n.length && (c.textContent = n.slice(0, k + 1).join("") + "…", c.offsetWidth <= e.clientWidth)) k++; c.remove(); return n.slice(0, k).join("") + "…"; }).join("");
       const S = names.map(seen); if (new Set(S).size < S.length) out.push("alike: " + S); if (names.some(b => !b.title)) out.push("no whole name"); return out; })()`);
     for (const [w, h] of [[320, 568], [360, 760], [390, 844], [844, 390], [900, 800], [1100, 800], [1300, 900]]) { await t.phone(w, h); await t.js("openPop(true); 0");
-      for (const l of LISTS) { same(`${w} x ${h}, ${l.length}: ${l[0]}`, await bad(`const L = ${JSON.stringify(l)}; window.ALL ??= ties.timers; ties.timers = ALL.slice(0, L.length).map((t, i) => ({...t, name: L[i], borrowed: false}))`), []); } }
+      for (const l of LISTS) { same(`${w} x ${h}, ${l.length}: ${l[0]}`, await bad(`const L = ${JSON.stringify(l)}; window.ALL ??= ties.timers; ties.timers = ALL.slice(0, L.length).map((t, i) => ({...t, name: L[i], mine: true}))`), []); } }
     await t.js("ties.timers = ALL; 0"); for (const q of ["up=0", "resting=1", "charge=fast&source=poe", "low=1&bat_pct=4"]) { await again(`timers?id=5D5D5D5D&${q}`); same(`one line: ${q}`, await bad(), []); }
     const joins = `joinAt = performance.now(); followed = {...followed, timers: followed.timers.map(f => ({...f, up: false}))}; st.link.up = false`; same("Connecting", await bad(joins), []); same("said", await t.js(`{ ${joins}; renderLink(); document.querySelector("#pop .mt small").textContent; }`), "Connecting");
     same("what is typed fits", await t.js(`(tieEdit = ties.timers[0].id, /maxlength="16"/.test(tieNamed(ties.timers[0])))`), true); same("no fault", t.errors, []);
@@ -2181,7 +2198,7 @@ const TESTS = {
     const {t, set, settings, corner, lines, again} = await several("crew", "four"), full = "Counts laps, Connected, ";
     await until("the corner", async () => (await corner())[0].length === 4); await until("all", async () => (await corner())[1] === "4 timers"); same("each is told of", (await corner())[2], "Start gate: Connected, Back field: Connected, Long straight: Connected, Hairpin: Connected");
     await again("timers?id=0C0C0C0C&up=0"); await again("timers?id=77E0A102&snr=-12&loss=20&bat_pct=12&low=1"); same("one without a link, one weak", [(await corner())[0].slice(1), (await corner())[1]], ["310", "3 of 4"]);
-    await t.js("openPop(true)"); const panel = () => t.js(`[...document.querySelectorAll("#pop .mt")].map(e => [".gg text", "b", "small", ".lk"].map(s => e.querySelector(s).textContent.trim()).filter(Boolean).join(" "))`); same("the panel", await panel(), [`${await t.js("power().bat_pct")} Start gate Counts laps`, "81 Back field Not used yet", "12 Long straight Weak", "– Hairpin No link"]); same("the rest is the one's that counts", await t.js(`[document.querySelector("#pop .mtn").textContent, !!document.querySelector("#pop [data-sys=link]"), !!document.querySelector("#pop [data-sys=rx]")]`), ["Start gate", false, true]);
+    await t.js("openPop(true)"); const panel = () => t.js(`[power().bat_pct].concat([...document.querySelectorAll("#pop .mt")].map(e => [".gg text", "b", "small", ".lk"].map(s => e.querySelector(s).textContent.trim()).filter(Boolean).join(" ")))`); const [charge, ...rows] = await panel(); same("the panel", rows, [`${charge} Start gate Counts laps`, "81 Back field Not used yet", "12 Long straight Weak", "– Hairpin No link"]); same("the rest is the one's that counts", await t.js(`[document.querySelector("#pop .mtn").textContent, !!document.querySelector("#pop [data-sys=link]"), !!document.querySelector("#pop [data-sys=rx]")]`), ["Start gate", false, true]);
     await settings(); same("in the menu", await t.js(`tickSetNav(), document.querySelector("[data-sum=link]").textContent`), "3 of 4 connected"); const both = "Add to course + Count laps here", now = await lines();
     same("the one that counts", now[0].startsWith(`Start gate, ${full}`) && now[0].endsWith(", "), true); same("the others", now.slice(1), [`Back field, Not used yet, Connected, 81, ${both}`, `Long straight, Not used yet, Weak, 12, ${both}`, "Hairpin, Not used yet, No link, –, "]);
     same("whose battery", await t.js(`document.querySelector("#s-battery h2").textContent`), "BatteryStart gate"); same("low is red, no link is not: it has no part yet", await t.js(`[!!document.querySelector("#mytimers .mtw:nth-child(3) .pm.low"), document.querySelector("#mytimers .mtw:nth-child(4) .lk").className]`), [true, "lk wait"]);
@@ -2190,7 +2207,7 @@ const TESTS = {
     same("rests", await mark("resting=1"), ["rest", false]); same("not told whether it rests", await mark("resting="), ["batt", false]); same("charges", await mark("source=usb&charge=fast"), ["cable", true]); same("on a cable, charging not told", await mark("source=usb&charge="), ["cable", false]); same("no battery", await mark("battery=0&bat_pct="), ["cable only", null]); same("nothing told", await mark("battery=&source="), ["unk", false]);
     // One of the course without a link is missed: red.
     await set("course?scene=two"); await t.js("readCourse().then(() => renderLink())"); await again("timers?id=5D5D5D5D&up=0"); await until("missed", async () => (await lines())[1] === "Back field, Split times, No link, –, "); same("in red", await t.js(`document.querySelector("#mytimers .mtw:nth-child(2) .lk").className`), "lk bad");
-    same("each by its whole name where two are low", await t.js(`(() => { ties.timers.forEach(x => { x.name = ""; }); followed.timers.forEach(x => { x.up = true; x.low = /^(5D|0C)/.test(x.id); }); return alerts().find(x => x.id === "low").title.replaceAll("&#39;", "'"); })()`), "Bruno's timer 2 and Bruno's timer 3: battery low"); same("no fault on the way", t.errors, []);
+    same("each by its whole name where two are low", await t.js(`(() => { ties.timers.forEach(x => { x.name = ""; }); followed.timers.forEach(x => { x.up = true; x.low = /^(5D|0C)/.test(x.id); }); return alerts().find(x => x.id === "low").title.replaceAll("&#39;", "'"); })()`), "Bruno's timer 2 and Bruno's timer 4: battery low"); same("no fault on the way", t.errors, []);
   },
   async "several timers: what the dongle does not tell, or told a while ago, is not shown, and one timer is as it was"() {
     const {t, settings, corner, lines, again, set} = await several("crewold", "two"); await settings(); await until("two", async () => (await corner())[1] === "2 timers");
@@ -2226,11 +2243,60 @@ const TESTS = {
     for (const [w, h] of [[320, 568], [360, 760], [390, 844], [844, 390], [900, 800], [1100, 800], [1300, 900]]) { await t.phone(w, h); await t.js("renderLink()"); await until(`all four, ${w} x ${h}`, async () => (await corner())[0].length === 4); await until("at rest", () => t.js(`![...document.querySelectorAll(".si")].some(e => e.getAnimations().length)`)); same(`${w} x ${h}`, await bad(), []); }
     await t.phone(390, 844); same("the two buttons side by side", await t.js(`(b => b.length === 2 && b[0].getBoundingClientRect().top === b[1].getBoundingClientRect().top)(document.querySelectorAll("#mytimers .mtw:nth-child(3) .mtd .btn"))`), true); await t.phone(1300, 900); same("no fault on the way", t.errors, []);
   },
+  async "pairing: the way to give a timer away is behind the owner's pen, and no link is said once"() {
+    const {t, pair, press} = await tied("giveaway", "one"), words = () => t.js(`document.body.innerText`), quiet = () => t.js(`document.querySelector("#mytimers .tq")?.textContent || ""`);
+    await until("its owner", () => t.js(`/Owner/.test($("mytimers").textContent)`)); same("not beside the name", [await quiet(), await t.js(`!!document.querySelector("#mytimers [data-tie=forget]")`)], ["", false]); await press("edit", "owner"); same("behind the pen", await quiet(), "Remove owner"); await press("edit", "owner"); await until("away again", async () => await quiet() === "");
+    await fetch(`http://127.0.0.1:${MOCK - PORT + +await t.js("location.port")}/mock/link?up=0`, {method: "POST"}); await until("no link", () => t.js(`/No link/.test($("mytimers").textContent) && alerts().some(x => x.id === "link")`), 20000); await t.js("alertSeen.set('link', -Infinity); renderLink(); 0"); same("said where the timers are, and not above them", /No timer connected/.test(await words()), false);
+    await press("edit", "owner"); same("what can be done then", await quiet(), "Forget this timer"); await press("alone"); await until("asked, and why", () => t.js(`/The timer does not answer.*Its owner must then be removed/.test($("mytimers").textContent)`)); same("still there", (await pair()).timers.length, 1); await press("unsure");
+    await t.js(`document.querySelector("[data-nav=practice]").click()`); await until("elsewhere it is said", async () => /No timer connected/.test(await words())); same("no fault on the way", t.errors, []);
+  },
+  async "the dongle's number: where it will be is said before and after it moves, and what stops it"() {
+    const {t, api} = await tied("number", "one"), at = `http://127.0.0.1:${MOCK - PORT + +await t.js("location.port")}`, mock = q => fetch(`${at}/mock/${q}`, {method: "POST"}), text = () => t.js(`$("s-address").innerText`), act = a => t.js(`document.querySelector('#s-address [data-act="${a}"]').click()`);
+    const pick = n => t.js(`{ const s = document.querySelector("[data-addr]"); s.value = "${n}"; s.dispatchEvent(new Event("change", {bubbles: true})); }`), chosen = () => t.js(`document.querySelector("[data-addr]").value`);
+    await until("asked", () => t.js("!!addr")); same("not on an ordinary day", await t.js(`$("s-address").checkVisibility()`), false); await t.js("flipExpert()"); same("with Expert", await t.js(`$("s-address").checkVisibility()`), true); same("its number", await chosen(), "1");
+    await pick(2); same("where it will be", /laptimer-2\.local or 192\.168\.72\.1/.test(await text()), true); await act("addrno"); same("left as it was", [await chosen(), (await api("/api/address")).number], ["1", 1]);
+    // Not now, and then not after all.
+    await t.js(`api("/api/pair", "do=find")`); await pick(2); await act("addrgo"); await until("why not", async () => /A timer is being paired: finish/.test(await text())); same("still the first", await chosen(), "1"); await t.js(`api("/api/pair", "do=cancel")`);
+    await mock("address?refuse=a+round+began"); await pick(3); await act("addrgo"); await until("moves", () => t.js("!!addrGone")); await until("it did not", async () => /A round began\./.test(await text()), 20000); same("the first still", await chosen(), "1");
+    // Its answer is lost: it can be at either. Then a page opened anew, and it moves.
+    await mock("address"); await pick(2); await act("addrgo"); await until("moved", async () => /number 2 now/.test(await text())); await until("out of reach", () => t.js("!reachable"), 20000);
+    same("the way there stays, and nobody calls it lost", [/laptimer-2\.local or 192\.168\.72\.1/.test(await text()), await t.js("alerts().length"), await t.js(`document.querySelector("[data-si=link]").textContent`)], [true, 0, "Moved"]); same("no fault", t.errors, []);
+    const u = await tied("numberlost", "one"), there = `http://127.0.0.1:${MOCK - PORT + +await u.t.js("location.port")}`; await until("asked", () => u.t.js("!!addr")); await fetch(`${there}/mock/address?lost=1`, {method: "POST"}); await u.t.js("flipExpert(); pickAddress(2); moveAddress()"); await until("either", () => u.t.js(`/did not answer.*laptimer-2\.local.*still at.*laptimer\.local/s.test($("s-address").innerText)`), 20000);
+    const old = await tied("numberold", "one"); await fetch(`http://127.0.0.1:${MOCK - PORT + +await old.t.js("location.port")}/mock/address?old=1`, {method: "POST"}); await old.t.js("addr = null; addrAsked = false; flipExpert(); drawAddress()"); await until("no number", () => old.t.js(`addrAsked && $("s-address").hidden`));
+  },
+  async "a friend's timer: used with one press while its owner is away, without what is its owner's, and back by itself"() {
+    const {t, pair, set, press, station} = await tied("friend", "one", "friend=alone"), at = `http://127.0.0.1:${MOCK - PORT + +await t.js("location.port")}`, mock = q => fetch(`${at}/mock/${q}`, {method: "POST"}), page = () => t.js("document.body.innerText"), nav = v => t.js(v === "settings" ? `location.hash = "settings"; 0` : `document.querySelector("[data-nav=${v}]").click()`), own = "1A2B3C4D", his = "77E0A102";
+    await t.js("prefs.expert = true; savePrefs(); renderSettings(); askFollowed(); 0"); await sleep(400); same("nothing of it while one's own answers", /Friends|Kalle/.test(await page()), false); await t.js("window.WAS = boot(); 0");
+    await mock("link?up=0"); await until("in the list", () => t.js(`/Friends' timers.*Kalle's timer.*Free to use/.test($("mytimers").textContent)`)); await nav("practice"); await until("said with a button", () => t.js(`[...document.querySelectorAll("[data-tie=guest]")].some(e => e.offsetParent && e.textContent === "Use Kalle's timer")`)); same("said once", (await page()).match(/Use Kalle's timer/g).length, 1);
+    // It does not answer: said, and offered again.
+    await set("fail=joining&why=it+did+not+answer"); await press("guest", his); await until("why", () => t.js(`$("toast").textContent === "It did not answer."`)); same("still one's own", (await pair()).id, own);
+    await until("offered again", () => t.js(`!!document.querySelector("[data-tie=guest]:not(:disabled)")`)); await press("guest", his); await until("in use", () => t.js("theirs() && online() && !!st.slots"), 20000); same("one press, nothing asked", (await pair()).mock.map(x => x.do), ["guest", "guest"]); same("its own laps", await t.js("boot() !== WAS && passes.every(p => p.boot === boot() || p.boot === WAS)"), true);
+    await nav("settings"); await until("no page for what is its owner's", () => t.js(`setPages().map(x => x[0]).join() === "pilots,callouts,link,sim,update,channels,race"`)); await press("row", his); same("nor a name, a restart or an off", await t.js(`[!!document.querySelector('[data-tie=edit][data-id="${his}"]'), $("s-restart")?.hidden ?? true, $("s-off").hidden, tmDiff()]`), [false, true, true, false]);
+    same("and the dongle would not", await t.js(`api("/api/cmd", "cmd=detect&mode=auto").then(() => "", e => e.message)`), "only its owner may"); await inFront(t); await nav("signal"); await until("its own one is read as well", () => t.js(`!!mates.get("${own}")?.st?.slots`), 20000); same("Sync leaves how it finds passes alone", await t.js(`mates.get("${own}").st.detect.mode = "auto", syncItems("${own}", "${his}", true).filter(x => x.about === "detect").length`), 0);
+    // Its owner is back: this dongle's own again, and it says so once.
+    await nav("practice"); await set("friend=owner"); await until("said", () => t.js(`$("toast").textContent === "Kalle is back. Bruno's timer counts laps now"`)); await until("one's own", () => t.js(`inUse()?.id === "${own}" && !theirs()`)); await nav("settings"); await until("all pages again", () => t.js(`setPages().some(x => x[0] === "detect")`)); same("no fault on the way", t.errors, []);
+  },
+  async "a friend's timer: found in a search, with why it cannot be used, and for a dongle without one of its own"() {
+    const {t, pair, set, press} = await tied("friends", "one", "friend=flew&wait_s=240&find_s=2"), text = () => t.js(`$("mytimers").textContent`), at = MOCK - PORT + +await t.js("location.port"), up = v => fetch(`http://127.0.0.1:${at}/mock/link?up=${v}`, {method: "POST"});
+    await press("search"); await until("why, and for how long", async () => /Kalle's timer *Somebody just flew there, free in 4 min/.test(await text())); same("no button that does nothing", await t.js(`document.querySelectorAll("#mytimers [data-tie=guest]").length`), 0); await until("over", async () => (await pair()).step === "idle");
+    for (const [why, say] of [["old", "Needs an update"], ["owner", "Kalle is here"], ["guest", "Somebody else uses it"], ["round", "In a round"], ["link", "Does not answer"]]) { await set(`friend=${why}`); await t.js("followedAt = -Infinity; 0"); await until(why, async () => (await text()).includes(`Kalle's timer${say}`)); }
+    await set("friend=alone"); await t.js("followedAt = -Infinity; 0"); await press("guest", "77E0A102"); await until("used from the search", () => t.js("theirs() && online()"), 20000); await until("at the timers", () => t.js("!tieSub"));
+    await up(0); await set("scene=none"); await set("friend=alone"); await until("no owner", () => t.js(`!inUse()`)); await t.js(`document.querySelector("[data-nav=practice]").click()`); await until("offered without one of its own", () => t.js(`!!$("out")?.querySelector("[data-tie=guest]")`), 20000); await press("guest", "77E0A102"); await until("its timer", () => t.js("theirs()"), 20000); await up(1); await until("the only one", () => t.js("theirs() && ties.timers.length === 1 && online()"), 20000);
+    await t.js(`location.hash = "settings"; 0`); await press("forget", "77E0A102"); await until("done with it", async () => !(await pair()).timers.length); same("no fault on the way", t.errors, []);
+  },
+  async "a friend's round on one's own timer: who, one press to stop it, and Start says why it waits"() {
+    const {t, pair, set, press} = await tied("visitor", "one"), nav = v => t.js(v === "settings" ? `location.hash = "settings"; 0` : `document.querySelector("[data-nav=${v}]").click()`);
+    await set("scene=guestround"); await until("in the list", () => t.js(`/Alex is in a round/.test($("mytimers").textContent)`)); same("once", await t.js(`(document.body.innerText.match(/Alex is in a round/g) || []).length <= 2 && !alerts().some(x => /guest|link/.test(x.id))`), true);
+    await nav("practice"); await until("beside the laps", () => t.js(`/Alex is in a round/.test(document.body.innerText)`)); await press("stop", "1A2B3C4D"); await until("asked at once", async () => (await pair()).step === "stopping"); await until("back", () => t.js("!inUse().guest && online()"), 20000);
+    // Not in a round: it comes back by itself, and there is no button.
+    await set("guest=Alex"); await until("used", () => t.js("!!inUse().guest"), 20000); same("nothing to stop", await t.js(`!!document.querySelector("[data-tie=stop]") || alerts().some(x => x.id === "link")`), false); await set("guest="); await until("back again", () => t.js("!inUse().guest && online()"), 20000);
+    await nav("race"); const start = () => t.js(`[document.querySelector("#panel .main")?.disabled, $("p-state")?.textContent]`); await until("ready", async () => JSON.stringify(await start()) === '[false,"Ready"]'); await set("start=flew&wait_s=60"); await until("why", async () => JSON.stringify(await start()) === '[true,"Somebody just flew there, free in 1 min"]'); await set("start=1"); await until("ready again", async () => (await start())[0] === false); same("no fault on the way", t.errors, []);
+  },
   async "pairing: on the timer's own page"() {
     const i = serve(), set = q => fetch(`http://127.0.0.1:${MOCK + i}/mock/pair?${q}`, {method: "POST"}), t = await open("ownpage", {mock: i}), text = () => t.js(`$("dongles").textContent`), press = (a, id = "") => t.js(`document.querySelector('#dongles [data-tie="${a}"]${id && `[data-id="${id}"]`}').click()`);
     await until("asked", () => t.js("!!ties")); await t.js(`location.hash = "settings"`); await until("its page", () => t.js(`!!document.querySelector("[data-goto=dongle]")`)); await t.js(`document.querySelector("[data-goto=dongle]").click()`); await until("no owner", async () => /No owner/.test(await text()));
-    await press("open"); await until("open", async () => /Open for 10 minutes/.test(await text())); await set("by=Kalle"); await until("the colours here too", () => t.js(`$("dongles").querySelectorAll(".keys span").length === 4`)); await set("add=1"); await until("owned", async () => /Kalle.*Owner for now/.test(await text()));
-    await press("ask", "keep"); same("asked first", await t.js("ties.kept"), false); await press("yes"); await until("kept", () => t.js("ties.kept")); same("nothing removes them here", await t.js(`!!$("dongles").querySelector("[data-id=remove]")`), false);
+    same("the way to pair", await t.js(`$("dongles").querySelector("a.btn").href`), "http://192.168.7.1/#settings"); await set("by=Kalle"); await t.js("askTies()"); await until("the colours here too", () => t.js(`$("dongles").querySelectorAll(".keys span").length === 4`)); await set("add=1"); await until("owned", async () => /Kalle.*Owner/.test(await text()) && t.js(`!!$("dongles").querySelector("[data-id=remove]")`));
+    await set("owner=Kalle&guest=Alex"); await t.js("askTies()"); await until("who uses it", async () => /Alex uses it.*Until its owner is back/.test(await text())); await press("ask", "remove"); same("asked first", await t.js("ties.state"), "paired"); await press("yes"); await until("nobody's", async () => /No owner/.test(await text()));
   },
   async "splits: a course is set up, and each lap has its stretches, on boards by pilot"() {
     const i = serve("--gate"), at = `http://127.0.0.1:${MOCK + i}`, set = q => fetch(`${at}/mock/${q}`, {method: "POST"}); await until("the mock", () => set("pair?scene=four").catch(() => null)); await set("air?empty=1");
@@ -2496,7 +2562,7 @@ const TESTS = {
     const clips = words => words.replaceAll(",", "").replace("Bruno", "pilot_1").replace("fastest lap", "fastest_lap").replace(/\b[0-9]+/g, "n_$&");
     const [voice, pack] = await Promise.all([open("switches"), open("packswitches", {voice: false})]);
     await Promise.all([voice, pack].map(async t => {
-      await t.tap(); await until("ready", () => t.js(`performance.now() > 1500${t === pack ? " && !!pack" : ""}`));
+      await t.tap(); await until("ready", () => t.js(`performance.now() > 1500 && ac?.state === "running"${t === pack ? " && !!pack" : ""}`));
       for (const [on, want] of Object.entries(ALL)) for (const [i, laps] of LAPS.entries())
         same(`${t === pack ? "backup: " : ""}${on || "none"}, lap ${laps.length} of ${laps}`, await lapSaid(t, on, laps), !want[i] ? "chime" : t === pack ? `backup ${clips(want[i])} + chime` : `chime + ${want[i]}`);
     }));
@@ -2959,7 +3025,7 @@ try {
   // Playwright's WebKit has no finger that is held or lands late, no notch, and on Linux no film. Those tests are Chrome's alone.
   // Firefox plays nothing at all without a sound card, so what is to be heard is left to the two others.
   const [part, parts] = (process.env.PART || "1/1").split("/").map(Number);
-  const left = Object.entries(TESTS).filter(([name, test]) => name.includes(wanted || "") && !(FIREFOX && /heard|HEARD|TIMES|inTime|lapSaid|racer\(/.test(test) && !console.log(`skip  ${name}`)) && !((SAFARI || FIREFOX) && /^the screen|^a phone|^a finger(?!: a double tap)/.test(name) && !console.log(`skip  ${name}`))).filter((x, i) => i % parts === part - 1);
+  const left = Object.entries(TESTS).filter(([name, test]) => name.includes(wanted || "") && !(FIREFOX && !SOUND && /heard|HEARD|TIMES|inTime|lapSaid|racer\(/.test(test) && !console.log(`skip  ${name}`)) && !((SAFARI || FIREFOX) && /^the screen|^a phone|^a finger(?!: a double tap)/.test(name) && !console.log(`skip  ${name}`))).filter((x, i) => i % parts === part - 1);
   if (!Object.keys(TESTS).some(name => name.includes(wanted || "")) || !(part >= 1 && part <= parts)) { failed++; console.log(`FAIL  nothing to run: ${wanted || ""} ${process.env.PART || ""}`); }
   // Those with a film, a finger or a movement that is waited for go before them, one by one: Chrome loads no film in a tab behind the others, and draws it
   // seldom, so that a finger is heard late, and gives its page one timer a second. A window of its own is no help while other tests open tabs in it.

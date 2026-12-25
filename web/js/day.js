@@ -16,7 +16,7 @@ async function readModes(from) {
     const of = timerId(), old = modeLog.items, whole = !old.some(x => x.gap);
     while (more) {
       const r = await fetch(`/api/modes?before=${before}`, {cache: "no-store", signal: AbortSignal.timeout(READ_MS)});
-      if (r.status === 404 || r.status === 400) { modeLog = {items: [], more: false, state: "none"}; return; }   // older firmware, or a timer that is lent
+      if (r.status === 404 || r.status === 400) { modeLog = {items: [], more: false, state: "none"}; return; }   // older firmware
       if (!r.ok) throw Error(r.statusText);
       const j = await r.json(); if (of !== timerId() || (j.timer_id ?? null) !== of) return void (left = true);   // of the timer before a change
       if (!j.log?.works) { modeLog = {items: [], more: false, state: "broken"}; return; }
@@ -33,7 +33,7 @@ async function readModes(from) {
   // The day before was empty, and the one shown instead is not read to its start yet.
   const first = modeLog.items.findLast(x => x.utc != null)?.utc; if (modeLog.more && dayStart != null && dayBox && dayBox.day < dayStart && first >= dayBox.day) readModes(dayBox.day);
 }
-function seeDay() { if (!noBatt(power()) && setPage === pageOf("battery") && !flying() && performance.now() - modeLogAt > DAY_AGAIN) readModes(dayStart); else drawDay(); }
+function seeDay() { if (!noBatt(power()) && !theirs() && setPage === pageOf("battery") && !flying() && performance.now() - modeLogAt > DAY_AGAIN) readModes(dayStart); else drawDay(); }
 // Its stretches and battery readings, oldest first, with their times in ms.
 function dayParts() {
   const spans = [], batt = []; let was = null;
@@ -56,7 +56,7 @@ function drawDay() {
   const el = $("day"); if (!el) return;
   if (noBatt(power())) return void (el.hidden = true);
   const {spans, batt} = dayParts(), noDate = modeLog.items.length && !modeLog.items.some(x => x.utc != null);
-  el.hidden = modeLog.state !== "broken" && !spans.length && !noDate; if (el.hidden) return;   // a borrowed timer or an older one has nothing in it
+  el.hidden = modeLog.state !== "broken" && !spans.length && !noDate; if (el.hidden) return;   // an older timer has nothing in it
   if (modeLog.state === "broken" || !spans.length) { dayBox = null; return void morph(el, `<p>The timer's log ${noDate ? "has no dates yet" : "cannot be read"}.</p>`); }
   const days = [...new Set(spans.flatMap(s => [midnight(s.a), midnight(s.b - 1)]))].sort((a, b) => a - b), day = dayOf(days), end = midnight(day, 1), i = days.indexOf(day);
   const today = midnight(Date.now()), name = day === today ? "Today" : day === midnight(today, -1) ? "Yesterday" : new Date(day).toLocaleDateString("en-GB", {weekday: "short", day: "numeric", month: "short"});

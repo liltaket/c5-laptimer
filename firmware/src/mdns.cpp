@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <algorithm>
+
 namespace mdns {
 namespace {
 
@@ -39,6 +41,20 @@ size_t putRecord(uint8_t* out, const char* n, uint16_t type, uint16_t cls, size_
     put16(out + k + 8, (uint16_t)dataSize);
     return k + 10;
 }
+
+// Moves *pos past a name of any length.
+bool skipName(const uint8_t* msg, size_t size, size_t* pos) {
+    while (*pos < size) {
+        const uint8_t len = msg[*pos];
+        *pos += (len & 0xC0) == 0xC0 ? 2 : 1 + len;
+        if (!len || (len & 0xC0) == 0xC0) return *pos <= size;
+        if (len > 63) return false;
+    }
+    return false;
+}
+
+// Whether address a comes before b, both in network order.
+bool lower(uint32_t a, uint32_t b) { return memcmp(&a, &b, sizeof a) < 0; }
 
 }  // namespace
 
@@ -120,6 +136,76 @@ size_t buildAnswer(uint8_t* out, const char* n, uint32_t ip, uint16_t id, bool l
     k += encodeName(n, out + k);
     out[k] = 0, out[k + 1] = 1, out[k + 2] = 0x80 >> kTypeA;
     return k + 3;
+}
+
+size_t buildQuery(uint8_t* out, const char* name) {
+    memset(out, 0, 12);
+    put16(out + 4, 1);
+    size_t k = 12 + encodeName(name, out + 12);
+    put16(out + k, kTypeA);
+    put16(out + k + 2, kClassIn);
+    return k + 4;
+}
+
+bool givenTo(const uint8_t* msg, size_t size, const char* name, uint32_t ip, uint32_t* other) {
+    if (size < 12 || !(msg[2] & 0x80)) return false;
+    char want[kMaxName + 8], n[kMaxName + 8];
+    snprintf(want, sizeof want, "%s.local", name);
+    size_t pos = 12;
+    for (int i = get16(msg + 4); i; --i)
+        if (!skipName(msg, size, &pos) || (pos += 4) > size) return false;
+    for (int i = get16(msg + 6); i; --i) {
+        size_t start = pos;
+        if (!skipName(msg, size, &pos) || pos + 10 > size) return false;
+        const uint8_t* r = msg + pos;   // type, class, time to live, size, data
+        const size_t dataSize = get16(r + 8);
+        pos += 10 + dataSize;
+        if (pos > size) return false;
+        if (get16(r) != kTypeA || (get16(r + 2) & 0x7FFF) != kClassIn || dataSize != 4) continue;
+        if (!get16(r + 4) && !get16(r + 6)) continue;   // it gives the name up
+        if (!readName(msg, size, &start, n, sizeof n) || strcmp(n, want) || !memcmp(r + 10, &ip, 4)) continue;
+        memcpy(other, r + 10, 4);
+        return true;
+    }
+    return false;
+}
+
+void Shared::start(uint32_t ip, uint32_t ms) {
+    if (ip == ip_) return;
+    ip_ = ip;
+    state_ = ip ? State::Asking : State::Off;
+    left_ = kAsks;
+    atMs_ = ms;
+}
+
+void Shared::heard(const uint8_t* msg, size_t size, uint32_t ms) {
+    uint32_t other;
+    if (state_ == State::Off || !givenTo(msg, size, name_, ip_, &other)) return;
+    if (state_ == State::Ours && lower(ip_, other)) {   // the other one hears it and gives way
+        left_ = std::max(left_, 1);
+        atMs_ = ms;
+        return;
+    }
+    state_ = State::Others;
+    atMs_ = ms + kSilentMs;
+}
+
+Shared::Do Shared::step(uint32_t ms) {
+    if (state_ == State::Off || (int32_t)(ms - atMs_) < 0) return Do::Nothing;
+    if (state_ == State::Others) state_ = State::Asking, left_ = kAsks;
+    if (state_ == State::Asking) {
+        if (left_) {
+            --left_;
+            atMs_ = ms + kAskMs;
+            return Do::Ask;
+        }
+        state_ = State::Ours;
+        left_ = kAnnounces;
+    }
+    if (!left_) return Do::Nothing;
+    --left_;
+    atMs_ = ms + kAnnounceMs;
+    return Do::Announce;
 }
 
 }  // namespace mdns

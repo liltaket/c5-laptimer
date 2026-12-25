@@ -3,7 +3,7 @@
 // the channels, how passes are found, and the triggers, if they are wanted: as dB over each timer's own quiet level, as the page says them.
 let sync = null;   // open: {from, skip: the ids left out, to: null, or what was written to each by id: {name, items, has: how many it has, say, was: all it had before, state: "wait", "on", "good", "bad", "back" or "undone"}}
 const TRIG_ALIKE = 1.5 * DB, QUIET_MS = 4000;   // a quiet level moves by itself; and a channel just changed has none at first
-const syncName = id => tieName(tieOf(id), true);
+const syncName = id => tieName(tieOf(id));
 // Whether the triggers go along between two timers: as chosen for the pair before, else when both are of a kind.
 const pairOf = (a, b) => [a, b].sort().join(" "), sameKind = (a, b) => { const x = nowOf(a)?.board, y = nowOf(b)?.board; return !x || !y ? null : x === y; };
 const withTrig = (a, b) => prefs.syncTrig[pairOf(a, b)] ?? sameKind(a, b) === true;
@@ -14,16 +14,16 @@ const setSlot = (id, i, to, has) => ({about: "seat", body: () => slotForm(i, {..
 // order it is written, null while one of them is still read. trig: with the triggers; those it cannot tell yet are left as they are.
 function syncItems(from, to, trig) {
   const A = stateOf(from), B = stateOf(to); if (!A?.slots || !B?.slots || A.detect === null || B.detect === null) return null;
-  const items = [], D = A.detect, E = B.detect, set = (what, k, show) => items.push({seat: null, what, show: oldNew(show(E[k]), show(D[k])), about: "detect", body: () => `cmd=detect&${k}=${+D[k]}`, has: s => s.detect?.[k] === D[k], trig: true});
-  if (D && E && D.mode !== E.mode) items.push({seat: null, what: "Detection", show: oldNew(MODES[E.mode][0], MODES[D.mode][0]), about: "detect", body: () => `cmd=detect&mode=${D.mode}`, has: s => s.detect?.mode === D.mode});
+  const own = tieOf(to).mine, items = [], D = A.detect, E = B.detect, set = (what, k, show) => items.push({seat: null, what, show: oldNew(show(E[k]), show(D[k])), about: "detect", body: () => `cmd=detect&${k}=${+D[k]}`, has: s => s.detect?.[k] === D[k], trig: true});
+  if (own && D && E && D.mode !== E.mode) items.push({seat: null, what: "Detection", show: oldNew(MODES[E.mode][0], MODES[D.mode][0]), about: "detect", body: () => `cmd=detect&mode=${D.mode}`, has: s => s.detect?.mode === D.mode});
   const chan = s => s.on ? label(s.mhz) : "Off";
   A.slots.forEach((a, i) => { const b = B.slots[i]; if (onAt(a) !== onAt(b)) items.push({seat: i, what: "ch", show: oldNew(chan(b), chan(a)), ...setSlot(to, i, () => ({on: a.on, mhz: a.on ? a.mhz : b.mhz}), s => onAt(s.slots[i]) === onAt(a))}); });
-  if (!trig) return items;
+  if (!trig || !own && (D?.mode ?? "manual") !== (E?.mode ?? "manual")) return items;   // how a friend's timer finds passes is its owner's
   if ((D?.mode ?? "manual") === "manual") A.slots.forEach((a, i) => {
     const over = a.on ? overQuiet(from, i) : null, had = B.slots[i].on && (E?.mode ?? "manual") === "manual" ? overQuiet(to, i) : null; if (over == null || had != null && onAt(a) === onAt(B.slots[i]) && Math.abs(over - had) < TRIG_ALIKE) return;
     let t = null; items.push({seat: i, what: "trig", trig: true, show: oldNew(had == null ? "–" : overDb(had, 0), overDb(over, 0)), ...setSlot(to, i, () => ({t: t = clampT(within(to, () => floorOf(i)) + over)}), s => s.slots[i].t === t), ready: () => within(to, () => floorOf(i)) != null});
   });
-  if (!D || !E) return items;
+  if (!D || !E || !own) return items;
   if (D.mode === "manual" && D.drop !== E.drop) set("Pass end", "drop", dB);
   if (D.mode === "tuned") {
     if (D.sens !== E.sens) set("Weakest pass", "sens", dB);
