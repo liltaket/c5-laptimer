@@ -1,7 +1,7 @@
 // The base station's API behind a small web server on this computer: its own
 // code, from the answers of station/src/main.cpp (page_host.py cuts them out)
 // down to the link, over test_pairs.cpp's simulated air to three timers with
-// the timer's own code. test_mock.py compares the page's mock server with it,
+// the timer's own code, and a friend's base station if one is asked for. test_mock.py compares the page's mock server with it,
 // and the page's random presses run against it (firmware/webui-dev/
 // test_callouts.mjs, DONGLE=1).
 //
@@ -185,6 +185,7 @@ struct Dongle {
     World w;
     std::vector<std::unique_ptr<Flyer>> all;
     Set* set = nullptr;
+    Set* friends = nullptr;   // a second one, Alex's, from when it is first asked for
     FakeFlash keptFlash{8};
     std::unique_ptr<kept::Kept> kept;
     goggles::Goggles goggles;
@@ -389,7 +390,32 @@ static double wall() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.
 static double aheadMs = 0;   // simulated beside real time
 static void quick(uint32_t ms) { dongle->run(ms), aheadMs += ms; }
 
-// ?run=ms, pair=<n>, use=<n>, pass=<seat>&timer=<n>[&ago=ms], boot=<number>&timer=<n>, there=0|1&timer=<n>, flies=0|1, restart=1, sim=0|1, lend..
+// What a friend's base station does, called Alex: adds timer n as its owner, uses it as a guest,
+// gives it back, runs a round or stops it, is switched off or on.
+static std::string friendDoes(const std::string& what, Flyer& t) {
+    Dongle& d = *dongle;
+    if (!d.friends) d.friends = &d.w.add(), d.w.post(*d.friends, "do=owner&name=Alex");
+    Set& s = *d.friends;
+    const auto asks = [&](const char* path, const char* form) {
+        static char out[16384];
+        size_t len = 0;
+        s.gate().api("POST", path, form, s.trial, s.sim, d.w.now, out, sizeof out, &len);
+        return std::string(out, len).find("\"ok\":true") != std::string::npos;
+    };
+    const uint32_t was = d.w.now;
+    bool ok = true;
+    if (what == "own") ok = d.w.pair(s, t), d.w.post(s, "do=cancel");
+    else if (what == "use") ok = d.w.visit(s, t);
+    else if (what == "leave") ok = asks("/api/pair", "do=forget");
+    else if (what == "start") ok = asks("/api/cmd", "cmd=start&delay=0");
+    else if (what == "stop") ok = asks("/api/cmd", "cmd=stop");
+    else if (what == "off") d.w.leaves(s);
+    else if (what == "on") s.sim = false;
+    else return "own, use, leave, start, stop, off or on";
+    aheadMs += d.w.now - was;
+    return ok ? "ok" : "refused";
+}
+// ?run=ms, pair=<n>, use=<n>, pass=<seat>&timer=<n>[&ago=ms], boot=<number>&timer=<n>, there=0|1&timer=<n>, flies=0|1, restart=1, sim=0|1, friend=<what>[&timer=<n>]
 static void restartNow() {   // as esp_restart() does
     saveKept();
     dongle->restart();
@@ -446,6 +472,7 @@ static void control() {
         aheadMs += d.w.now - was;
         say = in ? "paired" : "not paired";
     }
+    if (web.hasArg("friend")) say = friendDoes(web.arg("friend"), t);
     if (web.hasArg("boot")) t.again(d.w.now, (uint16_t)num("boot"));
     if (web.hasArg("there")) t.there = num("there"), d.here();
     if (web.hasArg("flies")) for (auto& f : d.all) f->flies = num("flies");
