@@ -495,6 +495,13 @@ const TESTS = {
     const u = await updater("again"); await u.press(); await until("the dongle's image", async () => (await u.station()).waits, 30000); await u.t.js("location.reload()"); await sleep(500);
     await until("the update again", async () => /of 2/.test(await u.hero())); await u.both();
   },
+  async "Update both: gone on with after the link failed, the dongle's own button is there and nothing says it still updates"() {
+    const u = await updater("goon"), {t} = u; await u.press(); await until("sending", async () => (await u.ota()).step === "send", 30000); await u.mock("ota?fail=send"); await until("Continue", () => t.js(`!!$("upbtns").querySelector("[data-act=upstart]:enabled")`), 30000);
+    await t.js(`window.SEEN = []; setInterval(() => { const x = [document.querySelector("#uphero b")?.textContent, $("upbtns").textContent, pageSum("update"), ota?.step].join("|"); if (SEEN.at(-1) !== x) SEEN.push(x); }, 20); $("upbtns").querySelector("[data-act=upstart]").click()`);
+    await until("the dongle's button", () => t.js(`!!$("upbtns").querySelector("[data-act=stget]:enabled")`), 40000); await sleep(1500);
+    const seen = await t.js("SEEN"), done = seen.filter(x => x.startsWith("Updated|")); if (!done.length) throw Error(`Never said Updated: ${seen.join(" / ")}`);
+    same("Updated, and what is left", done.filter(x => !/^Updated\|Update dongle to 9.0.0/.test(x)), []); same("not still updating", seen.filter(x => /\|Updating…\|(done|idle)/.test(x)), []);
+  },
   async "Update both: a race that has begun when the timer is done keeps the dongle's firmware, and it says so"() {
     const u = await updater("race"), was = await u.station(); await u.press(); await until("the dongle's image", async () => (await u.station()).waits, 30000); await u.mock("laprf?client=1&race=2");
     await until("why not", () => u.t.js("/The timer now runs 9.0.0. The dongle was not updated: LiveTime runs a race/i.test($('upnote').textContent)"), 30000); same("the dongle", (await u.station()).id, was.id);
@@ -1375,6 +1382,42 @@ const TESTS = {
     await t.js(`window.was = tvView; window.made = (n, more) => { tvView = () => { const v = was(), k = v.rows; v.rows = Array.from({length: n}, (_, i) => ({...k[i % k.length], p: {...k[i % k.length].p, key: "k" + i, seat: i, name: "Pilot " + i}, n: 10, last: 98760 + more, best: 98760 + more, avg: 98760 + more, gap: i ? "+123.45" : "Winner", pos: i + 1})); v.race = {...v.race, laps: 10}; return v; }; drawTv(); }`); await sizes("a race");
     await t.js(`dispatchEvent(new KeyboardEvent("keydown", {key: "Escape"}))`); same("back on the page", [await t.js(`[$("tv").hidden, $("main").inert, tv]`), await url()], [[true, false, null], "?mode=practice&quiet="]); same("no fault", t.errors, []);
   },
+  async "a phone 360 px wide: what a lost command says over the list makes nothing wider than the window"() {
+    const t = await open("narrow", {mock: serve("--gate")}); await until("the laps", () => t.js("practiceView().total > 0")); await t.phone(360, 800);
+    await t.js(`notSaved.seat = {at: performance.now(), text: "The timer did not confirm channel 1."}; tickPractice()`); same("said", await t.js(`/did not confirm/.test($("p-off").textContent)`), true); same("as wide as the window", await t.js("[innerWidth, document.documentElement.scrollWidth]"), [360, 360]);
+    same("the choice under it", await t.js(`(() => { const a = $("p-off").getBoundingClientRect(), b = $("rankseg").getBoundingClientRect(); return [b.top >= a.bottom, b.right <= 360, b.width > 300]; })()`), [true, true, true]);
+  },
+  async "nothing is ready, and nothing starts, while the receiver stands still or the timer has no link"() {
+    const own = serve(), gate = serve("--gate"), post = (i, q) => fetch(`http://127.0.0.1:${MOCK + i}/mock/${q}`, {method: "POST"}), t = await open("stopped", {mock: own, path: "?mode=practice&quiet"}), g = await open("nolink", {mock: gate, path: "?mode=practice&quiet"});
+    const signal = x => x.js(`[$("sigsum").textContent, [...document.querySelectorAll("[data-k=pill]")].filter(e => e.textContent).length]`), show = (x, v) => x.js(`document.querySelector("[data-nav=${v}]").click()`), start = () => t.js(`[$("p-sessbtn").disabled, $("p-dot").hidden || $("p-dot").classList.contains("still")]`);
+    same("at work", await start(), [false, false]); await post(own, "scan?state=RADIO%20FAULT"); await until("it stopped", () => t.js("receiverDown()")); await until("no session", async () => (await start()).every(Boolean));
+    await show(t, "signal"); await until("Stopped", async () => JSON.stringify(await signal(t)) === '["Stopped",0]'); await post(own, "scan?state="); await until("ready again", async () => /ready/i.test((await signal(t))[0])); await show(t, "practice");
+    await post(own, "safe?on=1"); await until("safe mode", () => t.js("safeMode()")); await until("no session in safe mode", async () => (await start()).every(Boolean));
+    await show(g, "signal"); await until("ready", async () => /ready/i.test((await signal(g))[0])); await post(gate, "link?up=0"); await until("No link", async () => JSON.stringify(await signal(g)) === '["No link",0]', 20000);
+    await show(g, "practice"); await until("nor a search", () => g.js(`document.querySelector("[data-hunt=start]")?.disabled === true`)); same("no fault", [...t.errors, ...g.errors], []);
+  },
+  async "a pair that is damaged: every view says that the timer cannot be read, and none that it waits"() {
+    const i = serve("--gate"), post = q => fetch(`http://127.0.0.1:${MOCK + i}/mock/${q}`, {method: "POST"}); const t = await open("damaged", {mock: i, path: "?mode=practice&quiet"}); await post("pair?scene=damaged"); await t.js("location.reload()"); await sleep(500);
+    await until("read", () => t.js(`ties?.state === "damaged"`)); const text = () => t.js(`[$("main"), $("live")].map(e => e.innerText).join(" ")`), waits = /Reading|Waiting|Connecting/;
+    for (const v of ["practice", "race", "signal"]) { await t.js(`document.querySelector("[data-nav=${v}]").click()`); await until(`${v} says so`, async () => /cannot be read/i.test(await text())); same(v, (await text()).match(waits)?.[0], undefined); }
+    await t.js(`location.hash = "settings"`); await until("Settings", () => t.js(`!!$("mytimers")`)); await t.js(`openPage("link")`); await sleep(300); same("no battery to wait for", [await t.js(`$("s-battery").offsetParent === null`), (await text()).match(waits)?.[0]], [true, undefined]);
+  },
+  async "simulator: Start in Settings asks there, and Start in the panel asks in the panel"() {
+    const {t} = await simmed("simask", "controller=1", "?mode=practice"), at = () => t.js(`[!!document.querySelector("#s-sim .simq"), !!document.querySelector("#simsec .simq")]`), press = q => t.js(`document.querySelector(${JSON.stringify(q)}).click()`);
+    await t.js("flownJust = () => true; 0").catch(() => 0); await until("laps", () => t.js("practiceView().total > 0")); await t.js(`location.hash = "settings"`); await until("Settings", () => t.js(`!!$("s-sim")`)); await t.js(`openPage("sim")`); await until("its button", () => t.js(`!!document.querySelector("#s-sim [data-sim=turn]")`));
+    await press("#s-sim [data-sim=turn]"); await until("the question where it was pressed", async () => JSON.stringify(await at()) === "[true,false]"); same("Start has the focus", await t.js(`document.activeElement.matches("#s-sim [data-sim=sure]")`), true); await press("#s-sim [data-sim=no]"); same("gone", await at(), [false, false]);
+    await press("#s-sim [data-sim=turn]"); await until("again", async () => (await at())[0]); await t.js(`document.querySelector("[data-nav=practice]").click()`); await until("not asked any more", () => t.js("!simAsk"));
+    await press("#live"); await press("#simsec [data-sim=turn]"); await until("in the panel", async () => JSON.stringify(await at()) === "[false,true]");
+  },
+  async "heats: a pilot who was picked up is put back with Cancel"() {
+    const t = await open("putback", {mock: serve(), path: "?mode=race&quiet"}); await t.js(`${HEATS(["Ann", "Bo", "Cy", "Di"], [0, 1])} renderTiming()`); const was = await t.js("JSON.stringify(prefs.heats)");
+    await t.js(`document.querySelector("[data-spot]:not(.free)").click()`); await until("picked up", () => t.js("!!moving")); await t.js(`document.querySelector("[data-act=stay]").click()`); same("as before", await t.js("[moving, JSON.stringify(prefs.heats), !!document.querySelector('[data-spot].free')]"), [null, was, false]);
+  },
+  async "pairing: Cancel stands beside Blink at every step until the colours, and calls it off"() {
+    const {t, pair, set, said, press} = await tied("cancel"), no = () => t.js(`(() => { const g = document.querySelector("#pair .ghost"); return [g.textContent, g.dataset.tie, getComputedStyle(g).visibility, g.disabled]; })()`), CANCEL = ["Cancel", "shut", "visible", false];
+    await set("find_s=2"); await press("first"); await until("while it looks", async () => JSON.stringify(await no()) === JSON.stringify(CANCEL)); await said("Is this your timer?"); same("before Blink", await no(), CANCEL); await set("fail=exchanging&why=the+timer+did+not+answer"); await press("blink"); same("while it asks", await no(), CANCEL);
+    await until("why", () => t.js(`/did not answer/.test(document.querySelector("#pair .mid").textContent)`), 20000); same("after a fault", await no(), CANCEL); await press("blink"); await until("asked again", async () => (await pair()).step === "exchanging"); await press("shut"); same("closed", await t.js(`!!$("pair")`), false); await until("and called off", async () => (await pair()).step === "idle");
+  },
   async "pairing: the first timer, from the search to its owner's name, and the way out"() {
     const {t, pair, said, press, owner, named} = await tied("first"); same("nothing asked of the dongle", (await pair()).mock, []); same("its battery's level", await t.js(`$("bstat").querySelector(".gg text").textContent === String(power().bat_pct)`), true); same("no owner yet", /No owner/.test(await t.js(`$("mytimers").textContent`)), true);
     // It turns once, for 1.6 s, and a slow computer draws two pictures of that: so the page notes it, as a look now and then may miss it.
@@ -1655,7 +1698,7 @@ const TESTS = {
   },
   async "kept in the browser: what is not as it should be is left out, and the rest is used"() {
     const w = await twoTimers("shape"), t = w.t; await w.sit("Anna", 0); await until("handed over", () => t.js("!keptLate && !keptBusy && kept.tag === keptTag")); await t.stop();
-    const again = async (what, key, text) => { await t.js(`{ savePrefs = () => {}; saveLineups = () => {}; keepSession = () => {}; storeCopy = () => {}; localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(text)}); location.reload(); }`); await until(what, () => t.js(`document.readyState === "complete" && online() && !!st.slots`).catch(() => false), 15000); same(`${what}: no fault`, [await t.js("fault"), t.errors.splice(0).filter(e => !/api.kept|AudioContext/.test(e))], ["", []]); };
+    const again = async (what, key, text) => { await t.js(`{ savePrefs = () => {}; saveLineups = () => {}; keepSession = () => {}; storeCopy = () => {}; keepWrite = () => {}; localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(text)}); location.reload(); }`); await until(what, () => t.js(`document.readyState === "complete" && online() && !!st.slots`).catch(() => false), 15000); same(`${what}: no fault`, [await t.js("fault"), t.errors.splice(0).filter(e => !/api.kept|AudioContext/.test(e))], ["", []]); };
     for (const x of [{profiles: null}, {profiles: [null, 3, {id: "a"}], seated: null}, {heats: [null], heatNext: "x"}, {flew: 3, session: null, race: []}, {callouts: null, minLap: "a"}, {flew: {boot: 1, log: null}, session: {boot: 1, from: null}}]) await again(JSON.stringify(x), "c5gate", JSON.stringify(x));
     same("another setting stays", await (async () => { await again("a good one beside", "c5gate", JSON.stringify({profiles: null, callouts: {rate: 1.5}})); return t.js("prefs.callouts.rate"); })(), 1.5);
     for (const [k, x] of [["c5gate", "[]"], ["c5lineups", '{"1:1":null}'], ["c5races", '{"a":1}'], ["c5races", "[null,{}]"], ["c5passes", '{"boot":1}'], ["c5passes", "[]"], ["c5kept", "[]"]]) await again(`${k} ${x}`, k, x);
