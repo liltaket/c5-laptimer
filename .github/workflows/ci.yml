@@ -63,6 +63,8 @@ jobs:
         env:
           BROWSER: ${{ matrix.browser }}
           PART: ${{ matrix.part }}
+          # At once: these computers are slow, and Firefox here stops answering when twelve start together.
+          LANES: ${{ matrix.browser == 'firefox' && '2' || '5' }}
         run: node firmware/webui-dev/test_callouts.mjs
 
   cloud-tests:
