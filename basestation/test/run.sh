@@ -104,3 +104,4 @@ fi
 "$out/test_sim"
 "$out/test_receiver"
 python3 -B -m unittest discover -s test -p 'test_gate_bridge.py'
+python3 -B test/test_mock.py
