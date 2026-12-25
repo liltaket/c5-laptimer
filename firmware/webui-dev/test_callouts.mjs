@@ -1152,7 +1152,7 @@ const TESTS = {
     await until("said", () => t.js(`/may still be there/.test($("toast").textContent)`)); same("not clearing any more", await t.js("!!past.saved.clearing"), false); await t.js("pastAt = -Infinity; GETS = 0"); await until("asked again", () => t.js(`GETS > 0 && !pastBusy && document.querySelectorAll(".pt-open").length === 6`));
   },
   async "the timer's own settings: an older reading never replaces a newer one"() {
-    const i = serve(), t = await open("hworder", {mock: i, path: "?mode=practice&quiet"});
+    const i = serve(), t = await open("hworder", {mock: i, path: "?mode=practice&quiet"}); await inFront(t);
     await t.js(`{ const real = fetch; window.HELD = []; window.fetch = (u, o) => /^.api.hw/.test(u) ? new Promise(go => HELD.push(n => go(new Response(JSON.stringify({...HW, uptime_s: n}))))) : real(u, o); }`);
     await t.js(`(async () => { const go = window.fetch; window.HW = await (await new Promise(r => { const x = new XMLHttpRequest(); x.open("GET", "/api/hw"); x.onload = () => r({json: () => JSON.parse(x.responseText)}); x.send(); })).json(); })()`);
     await t.js(`location.hash = "settings"`); await until("asked", () => t.js("(window.FIRST = HELD.length) > 0")); await t.js(`document.dispatchEvent(new Event("visibilitychange"))`); await until("asked again", () => t.js("HELD.length > FIRST"));
@@ -1798,6 +1798,33 @@ const TESTS = {
       const got = await items(), id = await t.js("timerId()"), own = {}; for (const k of ["flew", "session"]) if (at === "the same start") { own[k] = got[`${k}/${id}`]; own[k] &&= {...own[k], boot: own[k].boot % 65536}; } else own[k] = got[k];
       const rest = x => Object.fromEntries(Object.entries(x).filter(([k]) => !/^(flew|session)/.test(k)).sort()); same(`people and settings, ${at}`, rest(got), rest(now)); same(`earlier practice, ${at}`, own, {flew: now.flew, session: now.session}); same("no fault", t.errors, []);
     }
+  },
+  async "kept: two pages with a full list of who flew come to the same, and stop writing"() {
+    const i = serve("--gate"), at = `http://127.0.0.1:${MOCK + i}`, path = "?mode=practice&quiet"; await until("the mock", () => fetch(`${at}/mock/pair?scene=two&hear_s=0`, {method: "POST"}).catch(() => null)); const [a, b] = await Promise.all(["full-a", "full-b"].map(n => open(n, {mock: i, path}))), both = f => Promise.all([a, b].map(f));
+    await both(t => until("read", () => t.js("!!kept && listRead() && !!ties?.timers"))); await a.js(`{ addPerson("Anna"); addPerson("Bo"); }`); await until("both know them", () => b.js(`!!pilotNamed("Bo")`));
+    // Rows of the same moment, as a heat writes them, and more of them than the dongle has room for; each page has some that the other has not.
+    await both((t, n) => t.js(`{ const id = [pilotNamed("Anna").id, pilotNamed("Bo").id, ""], rows = []; for (let k = 0; k < 30; k++) for (const s of ${n ? "[7, 5, 3, 1]" : "[1, 3, 5, 7]"}) rows.push([1000 + 2000 * k, s, id[(k + s) % 3]]); rows.push([70000 + ${n}, ${n}, id[0]]); prefs.flew = keepStart(prefs.flew, boot(), rows); savePrefs(); }`));
+    const head = async () => JSON.parse((await (await fetch(`${at}/api/kept`)).text()).split("\n")[0]).rev; await sleep(4000); const rev = await head(); await sleep(4000); same("at rest", await head(), rev);
+    const what = t => t.js("itemsNow()[`flew${ofStart(boot())}`]"); same("the same on both", await what(a) === await what(b), true); same("with what each wrote last", /\[70000,0,.*\[70001,1,/.test(await what(a)), true);
+    // Two rows of the same moment on the same channel: the last one counts, also after the first one was cut.
+    same("whose it is stays", await a.js(`{ const all = [[1000, 0, "x"], [5000, 0, "anna"], [5000, 0, "bo"], [9000, 1, "x"]], cut = all.slice(2); JSON.stringify([joinFlew(cut, all), joinFlew(all, cut)].map(l => l.map(x => x[2]).join())); }`), '["x,anna,bo,x","x,anna,bo,x"]'); same("no fault", [a.errors, b.errors], [[], []]);
+  },
+  async "kept: Practice that names no timer is not written over by that of another start"() {
+    const w = await twoTimers("unnamed", "pair?scene=two&hear_s=0"), t = w.t, items = async () => Object.fromEntries((await (await fetch(`${w.at}/api/kept`)).text()).split("\n").slice(1).filter(l => /^(flew|session)/.test(l)).map(l => l.split("\t")).map(([k, , v]) => [k, v])), calm = async () => { await t.js("savePrefs()"); await sleep(400); await until("handed over", () => t.js("!keptLate && !keptBusy && kept.tag === keptTag"), 15000); };
+    const old = {flew: `{"boot":501,"log":[[1000,0,"anna"]]}`, session: `{"boot":501,"from":1000,"stops":[40000]}`}; await calm(); await fetch(`${w.at}/api/kept?store=${await t.js("kept.store")}`, {method: "POST", body: Object.entries(old).map(x => x.join("\t")).join("\n")}); await until("read", () => t.js("!!kept.items.flew && !keptBusy"));
+    const both = async () => { const {flew, session} = await items(); return {flew, session}; };
+    await t.js(`prefs.flew = {60001: [[5, 0, "bo"]], ...prefs.flew}; prefs.session = {60001: {from: 7, stops: []}, ...prefs.session}; 0`); await calm(); same("beside an older one of this browser", await both(), old);
+    // One that is not paired: it has a place of its own.
+    await w.set("pair?no_id=1"); await until("not named", () => t.js("timerId() === null && online()")); await t.js("setPractice({from: 3, stops: []})"); await calm(); same("beside a timer without a name", await both(), old); same("which is kept too", JSON.parse((await items())["session/00000000"]).from, 3); same("no fault", t.errors, []);
+  },
+  async "two tabs: one with a page from before several timers changes nothing of who flew when"() {
+    const w = await twoTimers("oldtab"), t = w.t; await w.sit("Bo", 0); await w.fly(0, 90000, 100000); await until("his", async () => (await w.laps())[0] === "Bo 10000"); await t.js("setPractice({from: 5, stops: []})"); const was = await t.js("[prefs.flew, prefs.session]");
+    await t.js(`{ const x = JSON.stringify({...prefs, mph: true, flew: {boot: 501, log: [[0, 0, "anna"]]}, session: {boot: 0, from: 0, stops: []}}); localStorage.setItem("c5gate", x); dispatchEvent(new StorageEvent("storage", {key: "c5gate", newValue: x})); }`);
+    same("its other changes are taken", await t.js("prefs.mph"), true); same("who flew is as it was", await t.js("[prefs.flew, prefs.session]"), was); await t.js("savePrefs()"); same("also after a write", await t.js("[prefs.flew, prefs.session]"), was); same("no fault", t.errors, []);
+  },
+  async "several timers: a question about one is gone when another one is chosen, and one fault does not make the dongle an older one"() {
+    const {t, settings} = await several("asked", "two"); await settings(); await t.js(`showBox("rsconfirm"); showBox("offconfirm")`); await t.js(`tieDo("do=use&id=5D5D5D5D")`); await until("the other", () => t.js(`timerId() === "5D5D5D5D"`)); same("no question about the one before", await t.js(`["rsconfirm", "offconfirm"].map(id => $(id).hidden)`), [true, true]);
+    await t.js(`{ const f = fetch; window.fetch = (u, o) => { if (!/api.timers/.test(u)) return f(u, o); window.fetch = f; return Promise.resolve(new Response('{"ok":false,"error":"no memory"}', {status: 500})); }; followedAt = -Infinity; askFollowed().then(() => 1); }`); same("one fault says nothing of it", await t.js("followed !== false"), true); await t.js("followedAt = -Infinity; askFollowed().then(() => 1)"); same("it tells of both", await t.js("followed?.timers?.length > 0"), true); same("no fault", t.errors, []);
   },
   async "kept: Practice that names no timer waits for its own, also when another one is in use at the first opening"() {
     const i = serve("--gate"), at = `http://127.0.0.1:${MOCK + i}`, post = (q, body) => fetch(`${at}/${q}`, {method: "POST", body}), text = async () => (await fetch(`${at}/api/kept`)).text(), keys = async () => (await text()).split("\n").map(l => l.split("\t")[0]).filter(k => /^(flew|session)/.test(k)).sort(), calm = async () => { await t.js("tiesNow().then(() => { savePrefs(); return 1; })"); await sleep(500); await until("handed over", () => t.js("!keptLate && !keptBusy && kept.tag === keptTag"), 15000); };
@@ -2467,7 +2494,7 @@ const TESTS = {
     const mock = serve("--gate"), path = "?mode=practice&quiet", a = await open("kept-23a", {mock, path}), b = await open("kept-23b", {mock, path}); await until("both have the list", async () => await a.js("!!kept && listRead()") && await b.js("!!kept && listRead()"));
     // What b knows each time it sets out to do something by itself: whether the list it has is the one the answer names, whether it believes so, and whether the dongle kept the question.
     await b.js(`{ window.ACTS = []; let tag = null, kept4 = false; const f = fetch, act = arrange; window.fetch = async (u, o) => { if (/api.kept/.test(u) && !o?.method) await new Promise(r => setTimeout(r, 1000)); const r = await f(u, o); if (/api.state/.test(u)) { tag = r.headers.get("X-Kept"); kept4 = r.headers.get("X-Ask") === "0"; } return r; }; arrange = () => { if (tag != null) ACTS.push([kept.tag === tag, listRead(), kept4].join()); return act(); }; }`);
-    await sleep(600); await a.js(`addPerson("Eva")`); await until("b has read it", () => b.js(`!!pilotNamed("Eva")`)); await sleep(600);
+    await until("b has done something before", () => b.js("ACTS.at(-1) === 'true,true,true'")); await a.js(`addPerson("Eva")`); await until("b has read it", () => b.js(`!!pilotNamed("Eva")`)); await sleep(600);
     const acts = await b.js("ACTS"), turns = acts.filter((x, i) => x !== acts[i - 1]); same("the list, before, while it is read and after", turns, ["true,true,true", "false,false,true", "true,true,true"]); same("no fault", [a.errors, b.errors], [[], []]);
   },
   async "kept: with heats, two pages know the same pilots in a round, also one that learns of the next heat first"() {

@@ -1338,8 +1338,9 @@ function fitPrefs(from) {
   if (bad.length) console.warn(`Kept settings that could not be read: ${bad}`); 
   return p;
 }
-const readPrefs = () => fitPrefs(keepJson("c5gate", {}));
-const saved = readPrefs();
+const saved = fitPrefs(keepJson("c5gate", {}));
+// As another tab wrote them. One with a page from before several timers knows of one start only: who flew when is left as it is here.
+function readPrefs() { const x = keepJson("c5gate", {}), p = fitPrefs(x); if (["flew", "session"].some(k => isObj(x[k]) && "boot" in x[k])) delete p.flew, delete p.session; return p; }
 let prefsWas = copy(saved);   // as last read or written here
 let flownOf = null;           // everyone's laps in Practice, until something they come from changes
 const prefs = {...DEFAULTS, ...saved, race: {...DEFAULTS.race, ...(saved.race || {})},
@@ -1385,10 +1386,14 @@ function itemsNow(as = kept?.as) {   // as: what the dongle has, for what is too
   prefs.seated.forEach((id, i) => { if (id) put(`seat/${i}`, id); });
   prefs.clipAt.forEach((x, i) => { if (x) put(`clip/${i}`, x); });
   // Of the timers that the dongle has, and of those not in use only while there is room. What it holds of one goes only when its
-  // list of them, whole, is without that one; what an older page wrote names none, and stays.
-  const whole = timerId() && ties?.timers && !ties.damaged, goes = (b, k) => +b === boot() || keptOthers && (!!ties?.timers?.some(t => ofStart(b) === `/${t.id}`) || as?.[k] !== undefined && !(whole && ofStart(b)));
-  for (const [b, log] of Object.entries(prefs.flew)) { const k = `flew${ofStart(b)}`, most = +b === boot() || !ofStart(b) ? KEPT_ITEM - 100 : 600; if (goes(b, k)) put(k, {boot: +b, log: shortFlew(log, l => JSON.stringify(l).length <= most)}); }
+  // list of them, whole, is without that one.
+  const all = timerId() && ties?.timers && !ties.damaged, goes = (b, k) => +b === boot() || keptOthers && b >= STARTS && (!!ties?.timers?.some(t => ofStart(b) === `/${t.id}`) || as?.[k] !== undefined && !all);
+  for (const [b, log] of Object.entries(prefs.flew)) { const k = `flew${ofStart(b)}`, most = +b === boot() ? KEPT_ITEM - 100 : 600; if (goes(b, k)) put(k, {boot: +b, log: shortFlew(log, l => JSON.stringify(l).length <= most)}); }
   for (const [b, {out, ...x}] of Object.entries(prefs.session)) { const k = `session${ofStart(b)}`; if (goes(b, k)) put(k, {boot: +b, ...x, ...(out && {out: packOut(out)})}); }
+  // What names no timer, of an older page or of one that is not paired, stays as it is until the timer it is of is here at that start.
+  if (keptOthers) for (const what of ["flew", "session"]) for (const k of [what, `${what}/00000000`]) if (out[k] === undefined && as?.[k] !== undefined) {
+    const n = +/"boot":(\d+)/.exec(as[k])?.[1]; if (!Object.keys(prefs[what]).some(b => startNo(b) === n && (b >= STARTS || +b === boot()))) out[k] = as[k];
+  }
   if (prefs.heatsSet || prefs.raceUse) put("heats", {h: prefs.heats, set: prefs.heatsSet, use: prefs.raceUse, out: prefs.benched});
   set("next", prefs.heatNext, 0); set("raced", !!prefs.raced, false);
   set("lap", {min: prefs.minLap, max: prefs.maxLap}, {min: D.minLap, max: D.maxLap}); set("race", prefs.race, D.race);
@@ -1404,7 +1409,7 @@ function packOut(out) {
   return Object.fromEntries(Object.keys(by).sort().map(s => [s, by[s].sort((a, b) => a - b).map((ms, i, all) => (ms - (all[i - 1] || 0)).toString(36)).join(".")]));
 }
 const unpackOut = by => Object.fromEntries(Object.entries(by).flatMap(([s, list]) => { let ms = 0; return list.split(".").map(d => [`${s}:${ms += parseInt(d, 36)}`, 1]); }));
-const ofStart = b => b < STARTS ? "" : `/${Math.floor(b / STARTS).toString(16).toUpperCase().padStart(8, "0")}`;   // the end of an item's key: whose it is
+const ofStart = b => `/${Math.floor(b / STARTS).toString(16).toUpperCase().padStart(8, "0")}`;   // the end of an item's key: whose it is, 00000000 for one that is not paired
 function takeItems(I, same) {   // {key: text}: what is not there is as on the first day. same: of the dongle that this list is of already
   const D = copy(DEFAULTS), get = (k, or) => { try { return I[k] === undefined ? or : JSON.parse(I[k]); } catch (e) { console.warn(e); return or; } };
   const each = name => Object.fromEntries(Object.keys(I).filter(k => k.split("/")[0] === name).map(k => get(k, null)).filter(x => x?.boot).map(({boot, ...x}) => [boot, x]));
@@ -1616,7 +1621,7 @@ async function api(path, body, signal) {
   if (path.startsWith("/api/state")) { news = r.headers.get("X-News") || ""; askNow = r.headers.get("X-Ask") === "0"; }
   if (path.startsWith("/api/state")) queueMicrotask(() => { syncKept(r.headers.get("X-Kept"), asked); syncSplits(r.headers.get("X-Splits")); });   // once st has it
   if (j.other_timer) pokeRefresh();   // it was meant for another timer than the one in use now: this page has not seen the change yet
-  if (!r.ok) throw Object.assign(new Error(j.sim ? SIM_ON : j.error || r.statusText), {reading: !!j.reading, refused: !!j.refused, sim: !!j.sim});
+  if (!r.ok) throw Object.assign(new Error(j.sim ? SIM_ON : j.error || r.statusText), {status: r.status, reading: !!j.reading, refused: !!j.refused, sim: !!j.sim});
   return j;
 }
 // Given up after LOST_MS without an answer, so that nothing waits for it for ever; a race's command when the page says it
@@ -1916,8 +1921,13 @@ const raceOwns = () => !!flewLog().findLast(x => x[1] === -1)?.[2];
 function noteFlew(...rows) {
   prefs.flew = keepStart(prefs.flew, boot(), shortFlew(joinFlew(flewLog(), rows), l => l.length <= 400)); flownOf = null;
 }
-// Two of them made one: nothing in it is ever taken back, so all that either has counts. Of the same moment, the first one's order.
-const joinFlew = (a, b) => [...a, ...b.filter(x => !a.some(y => alike(x, y)))].map((x, k) => [x, k]).sort(([x, i], [y, j]) => x[0] - y[0] || i - j).map(([x]) => x);
+// Two of them made one: nothing in it is ever taken back, so all that either has counts. Each page comes to the same order, or two
+// would cut different rows of a full list and put back the other's for ever. Of the same moment on the same channel the last one
+// counts: they stand as in the first list, and what only the second has stands before the row that it is before there.
+function joinFlew(a, b) {
+  const A = new Map(a.map((x, k) => [JSON.stringify(x), k])), at = b.map(x => A.get(JSON.stringify(x))), next = k => at.find((n, j) => j > k && n !== undefined && b[j][0] === b[k][0] && b[j][1] === b[k][1]);
+  return [...a.map((x, k) => [x, k]), ...b.flatMap((x, k) => at[k] === undefined ? [[x, (next(k) ?? a.length + k + 1) - .5]] : [])].sort(([x, i], [y, j]) => x[0] - y[0] || x[1] - y[1] || i - j).map(([x]) => x);
+}
 // As long as it may be: the oldest go, but for the last one of each channel.
 function shortFlew(log, fits) {
   while (!fits(log)) { const k = log.findIndex((x, k) => log.some((y, j) => j > k && y[1] === x[1])); if (k < 0) break; log = log.filter((_, j) => j !== k); }
@@ -2360,7 +2370,7 @@ function askedFor(n) { const a = lineups[sessKey(st.race || {})]?.plan; return a
 addEventListener("storage", e => {
   if (e.key === ARCHIVE && st) { recalled = older.is = ""; recall(); }
   if (e.key === LINEUPS && e.newValue) takeLineups(keptLineups() || {});
-  if (e.key === "c5gate" && e.newValue) { takePrefs(JSON.parse(e.newValue)); arrange(); if (view === "timing") renderTiming(); else if (view === "settings") renderPilots(); }
+  if (e.key === "c5gate" && e.newValue) { takePrefs(readPrefs()); arrange(); if (view === "timing") renderTiming(); else if (view === "settings") renderPilots(); }
 });
 
 // The live dots: a place per channel, lit in its colour when someone flies there; those in the air breathe.
@@ -5678,6 +5688,7 @@ function otherTimer() {
   modeLog = {items: [], more: false, state: ""}; modeLogAt = -Infinity; dayStart = null;
   for (const k in sigEdit) delete sigEdit[k]; for (const k in sigLost) delete sigLost[k]; for (const k in notSaved) delete notSaved[k];
   if ($("psheet")?.firstElementChild) closeSheets();
+  for (const id of ["rsconfirm", "offconfirm"]) if ($(id)) showBox(id, false);   // asked about the one before
 }
 // The dongle greets a timer that it did not follow anew when it is chosen: not heard is no fault yet. Simulated, one of two was heard
 // after 1.5 to 7 s, and one of four within 10 s 19 times in 20. While the dongle still reads what it needs of it, the time starts over.
@@ -6226,7 +6237,7 @@ let followed = null, followedAt = -Infinity, followedGot = -Infinity;
 async function askFollowed() {
   if (followed === false || !(onCourse() || ties?.timers?.length > 1) || performance.now() - followedAt < 5000) return;
   followedAt = performance.now();
-  try { followed = await api("/api/timers"); followedGot = performance.now(); } catch (e) { if (e.sim) followed = null; else if (!unheard(e)) followed = false; }
+  try { followed = await api("/api/timers"); followedGot = performance.now(); } catch (e) { if (e.sim) followed = null; else if (!unheard(e) && !(e.status >= 500)) followed = false; }
   renderLink(); drawCourse(); drawSplits();
 }
 // Why a place on the course has no times now: [in a word, in a sentence, what to do], in HTML, or null.
