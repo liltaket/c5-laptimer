@@ -372,6 +372,7 @@ class Board:
 
     def boot(self):
         self.safe = False
+        self.searching = None  # gate, the radio is pairing: (since, the last answer heard, the last pass there)
         self.quiet_until = 0.0   # gate: nothing heard of the timer it follows, until then
         self.t0 = time.monotonic() - BOOT_S
         self.sim_ms = 0
@@ -743,6 +744,15 @@ class Board:
         return {"via": "gate", "timer_id": self.pair.use, "run": self.base_run, "link": link, "older_coming": False, "timer": None, "slots": None, "detect": None,
                 "find": None, "air": None, "race": None, "race_mode": None, "cmd": out["cmd"], "passes": [], "next": 0}
 
+    def last_heard(self, since):
+        """The base station's state while its radio is used for pairing: what it heard last of the timer, which soon counts as lost."""
+        at, was, last = self.searching
+        gone, out = time.monotonic() - at, self.state(since)
+        passes = [p for p in out["passes"] if p["id"] <= last]
+        return {**out, **{k: was[k] for k in ("timer", "slots", "detect", "find", "air", "race", "race_mode") if k in was}, "passes": passes,
+                "next": passes[-1]["n"] if passes else min(since, last + 1 - self.first_n),
+                "link": {**was["link"], "up": gone < (10 if was["link"]["idle"] else 2), "age": was["link"]["age"] + int(1000 * gone)}}
+
     def hw_report(self):
         up = self.now_ms() // 1000
         out = {
@@ -1008,6 +1018,9 @@ class Handler(BaseHTTPRequestHandler):
             if b.gate and (b.pair.silent() or time.monotonic() < b.quiet_until):
                 with b.lock:
                     b.pair.follow()
+                    if b.searching and b.pair.radio():
+                        since = parse_qs(url.query).get("since", ["0"])[0]
+                        return self.send(200, json.dumps(b.last_heard(int(since) if since.isdigit() else 0)))
                     return self.send(200, json.dumps(b.not_heard(True)))
             if not self.ota.back("heard"):
                 with b.lock:
@@ -1449,6 +1462,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(code, json.dumps(answer))
             if path == "/api/pair":
                 busy = "a race is running" if b.session.state != "idle" else "LiveTime runs a race" if b.laprf["race"] else None
+                if b.gate and not b.pair.radio():   # what was heard last, should this take the radio
+                    heard = b.pair.use and not b.pair.silent() and time.monotonic() >= b.quiet_until and not b.unheard
+                    b.searching = (time.monotonic(), b.state(0), b.next_id - 1) if heard else None
                 why = b.pair.act(self.form(), busy or "an update is running" if b.gate and self.ota.blocks() else busy)
                 return self.ok(why is None, why or "")
             if path == "/api/goggles" and b.gate and not b.old_goggles:
