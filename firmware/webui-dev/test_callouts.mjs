@@ -71,7 +71,8 @@ execFileSync("python3", ["-I", join(DIR, "mock_host.py")], {stdio: "inherit"}); 
 serve();   // 0: for the tests that do not race
 // The browsers find no sound server, sound card or system voice, so no test is heard: --mute-audio does not cover Chrome's speech, and WebKit has no such switch.
 const NOWHERE = join(profile, "none"), SILENT = {...process.env, PULSE_SERVER: `unix:${NOWHERE}`, PIPEWIRE_REMOTE: NOWHERE, SPEECHD_ADDRESS: `unix_socket:${NOWHERE}`, ALSA_CONFIG_PATH: NOWHERE};
-const browser = SAFARI ? null : FIREFOX ? firefox() : spawn(process.env.CHROME || "google-chrome", ["--headless=new", "--no-sandbox", "--mute-audio", "--no-first-run", `--remote-debugging-port=${DEBUG}`,
+// Without a graphics card Chrome gives WebGL only when it is asked to draw it itself: --enable-unsafe-swiftshader (Chromium's docs/gpu/swiftshader.md).
+const browser = SAFARI ? null : FIREFOX ? firefox() : spawn(process.env.CHROME || "google-chrome", ["--headless=new", "--no-sandbox", "--mute-audio", "--no-first-run", "--enable-unsafe-swiftshader", `--remote-debugging-port=${DEBUG}`,
   `--user-data-dir=${profile}`, "--host-resolver-rules=MAP *.test 127.0.0.1", "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
   "--disable-backgrounding-occluded-windows", "--window-size=1300,900", "about:blank"], {stdio: "ignore", env: SILENT, detached: true});
 // With a profile of its own, where a tab behind the others is not slowed down.
@@ -282,6 +283,9 @@ async function tied(name, scene = "new", more = "", published = false) {
   return {t, set, api: path => fetch(at + path).then(r => r.json()).catch(() => null), station: q => fetch(`${at}/mock/station?${q}`, {method: "POST"}), owner, named, added, lose: how => { lost[i] = how; }, goggles: () => fetch(`${at}/api/goggles`).then(r => r.json()), pair: () => fetch(`${at}/api/pair`).then(r => r.json()), said: x => until(x, () => t.js(`[...document.querySelectorAll("#pair h1")].some(e => e.textContent === ${JSON.stringify(x)})`)),
     press: async (act, id) => { const s = `[data-tie="${act}"]${id ? `[data-id="${id}"]` : ""}:not(:disabled)`; await until(`the button ${act}`, () => t.js(`!!document.querySelector('${s}')`)); await t.js(`document.querySelector('${s}').click()`); }};
 }
+// Why the browser gives no WebGL, in its own words; "" when it does. It has five seconds, as one that has just started can need some.
+const noWebgl = t => t.js(`(async () => { for (let k = 0, why = "no reason given"; ; k++) { const c = document.createElement("canvas"); c.addEventListener("webglcontextcreationerror", e => { why = e.statusMessage || why; });
+  if (c.getContext("webgl")) return ""; if (k === 20) return why; await new Promise(r => setTimeout(r, 250)); } })()`);
 // Several timers without a course, the second on another channel than the rest. Before that the dongle is one that follows a single timer.
 async function apart(scene) {
   const all = await tied("apart", scene, "find_s=1"), {t} = all, at = MOCK - PORT + +await t.js("location.port");
@@ -1497,12 +1501,12 @@ const TESTS = {
     // It turns once, for 1.6 s, and a slow computer draws two pictures of that: so the page notes it, as a look now and then may miss it.
     await t.js(`{ window.TURNED = []; new MutationObserver(() => { if ($("pair")?.querySelector(".tim.real.turning > canvas.gl")) TURNED.push($("pair").querySelector(".off img").naturalWidth > 600); }).observe(document.body, {subtree: true, childList: true, attributes: true, attributeFilter: ["class"]}); }`);
     // The page waits half a second for the pictures and then draws the timer itself, which does not turn: here they have come first.
-    await t.js("askLooks()"); same("the pictures, and WebGL to turn them", await t.js(`[!!looks, !!document.createElement("canvas").getContext("webgl")]`), [true, true]);
-    await press("first"); await until("it comes", () => t.js("TURNED.length > 0")); same("the timer's own picture, which turns", await t.js("TURNED[0]"), true);
+    await t.js("askLooks()"); same("the pictures", await t.js("!!looks"), true); const none = await noWebgl(t); if (none) console.log(`      no WebGL in this browser (${none}): the timer does not turn, only its picture at rest is tested`);
+    await press("first"); if (!none) { await until("it comes", () => t.js("TURNED.length > 0")); same("the timer's own picture, which turns", await t.js("TURNED[0]"), true); }
     await said("Is this your timer?"); await until("it stands", () => t.js(`!$("pair").querySelector("canvas.gl")`));
     const mark = () => t.js(`(() => { const c = $("pair").querySelector(".off canvas"), w = c.getBoundingClientRect().width * devicePixelRatio; return [Math.abs(c.width - w) < 2, c.getContext("2d").getImageData(0, 0, c.width, c.height).data.some(v => v > 60), Math.round(w)]; })()`);
-    const at = await mark(); same("the logo is drawn for the screen's own pixels", at.slice(0, 2), [true, true]);
-    await t.js(`$("pair").querySelector(".tim").style.width = "150px"`); await until("again at another size", async () => { const m = await mark(); return m[2] < at[2] && m[0] && m[1]; }); await t.js(`$("pair").querySelector(".tim").style.width = ""`); await press("blink"); await said("Same on the timer?"); same("the timer's colours, in its order", (await t.js(`[...document.querySelectorAll("#pair .keys span")].map(e => e.textContent)`)).map(x => x.toLowerCase()), (await pair()).row);
+    const at = await mark(); same("the logo is drawn for the screen's own pixels", at.slice(0, 2), [true, !none]);
+    await t.js(`$("pair").querySelector(".tim").style.width = "150px"`); await until("again at another size", async () => { const m = await mark(); return m[2] < at[2] && m[0] && m[1] === !none; }); await t.js(`$("pair").querySelector(".tim").style.width = ""`); await press("blink"); await said("Same on the timer?"); same("the timer's colours, in its order", (await t.js(`[...document.querySelectorAll("#pair .keys span")].map(e => e.textContent)`)).map(x => x.toLowerCase()), (await pair()).row);
     // Left: neither end goes on with it.
     await t.js(`document.querySelector("[data-nav=signal]").click()`); await until("called off", async () => (await pair()).step === "idle"); same("gone", await t.js(`!!$("pair")`), false);
     await t.js(`location.hash = "settings"`); await until("the card", () => t.js(`!!document.querySelector("[data-tie=first]")`)); await press("first"); await said("Is this your timer?"); await press("blink"); await said("Same on the timer?");
@@ -1511,7 +1515,9 @@ const TESTS = {
     await owner('Åsa "Å" & co, the owner of it'); same("the timer after its owner", await named(), "Åsa 'Å' + co, the owne's timer"); await said("Lap times in your goggles");
     same("what a name may be: 24 bytes", [(await pair()).owner, Buffer.byteLength((await pair()).owner)], ["Åsa 'Å' + co, the owne", 24]); same("a pilot too", await t.js("people().map(p => p.name)"), ["Åsa 'Å' + co, the owne"]);
     await press("land"); await until("back in Settings", () => t.js(`!$("pair")`)); await until("said there", () => t.js(`/Owner for now/.test($("mytimers").textContent) && /Keep this owner/.test($("mytimers").textContent)`));
-    await press("later"); same("not asked again in this tab", await t.js(`/Keep this owner/.test($("mytimers").textContent)`), false); same("all that was sent", (await pair()).mock.map(x => x.do), ["find", "blink", "cancel", "find", "blink", "add", "owner"]);
+    await press("later"); same("not asked again in this tab", await t.js(`/Keep this owner/.test($("mytimers").textContent)`), false);
+    // A search is asked for again when no answer came before it ended, as on a computer with much to do.
+    same("all that was sent", (await pair()).mock.map(x => x.do).filter((x, i, all) => x !== "find" || all[i - 1] !== "find"), ["find", "blink", "cancel", "find", "blink", "add", "owner"]);
   },
   async "pairing: every step's field and buttons can be reached, on a wide window and on phones"() {
     const {t, said, press, owner, named} = await tied("reach");
@@ -1590,6 +1596,13 @@ const TESTS = {
     await press("blink"); await said("Same on the timer?"); await press("add"); await said("The timer did not say yes"); same("kept meanwhile", (await pair()).pending, "1A2B3C4D"); await t.js("closePair()");
     await until("said in Settings", () => t.js(`/may have been added/.test($("mytimers").textContent)`)); await press("giveup"); await sleep(300); same("asked first", (await pair()).pending, "1A2B3C4D"); await press("unsure"); await press("again"); await until("added", async () => (await pair()).state === "paired");
     await set("scene=none&find_s=1"); await until("empty", () => t.js(`/No owner/.test($("mytimers").textContent) && online()`)); await press("first"); await said("No timer found"); same("a timer from before pairing", /probably needs new firmware/.test(await text()), true);
+  },
+  async "pairing: in a browser without WebGL the timer's picture stands still, without its logo, and it is paired as ever"() {
+    const {t, said, press} = await tied("nowebgl"); await t.js(`{ const real = HTMLCanvasElement.prototype.getContext; window.ASKED = 0; HTMLCanvasElement.prototype.getContext = function (kind, ...x) { return /webgl/.test(kind) ? (ASKED++, null) : real.call(this, kind, ...x); };
+      window.TURNED = 0; new MutationObserver(() => { TURNED += !!document.querySelector(".turning"); }).observe(document.body, {subtree: true, childList: true, attributes: true, attributeFilter: ["class"]}); }`);
+    await t.js("askLooks()"); await press("first"); await said("Is this your timer?");
+    same("its own picture, which has not turned, and nothing left of the try", await t.js(`(() => { const e = $("pair").querySelector(".tim"), i = e.querySelector(".off img"); return [ASKED > 0, TURNED, e.className, i.naturalWidth > 600 && i.checkVisibility({visibilityProperty: true}), e.querySelectorAll("canvas.gl").length]; })()`), [true, 0, "tim real", true, 0]);
+    await press("blink"); await said("Same on the timer?"); await press("add"); await until("added", () => t.js(`!!document.querySelector("#pair .plate .tim.real")`)); await sleep(500); same("no turn there either, and no fault in the page", [await t.js("TURNED"), t.errors], [0, []]);
   },
   async "pairing: without the timer's picture there is a drawing of it"() {
     const {t, set, said, press} = await tied("drawn", "new", "picture=0"), kinds = () => t.js(`[...document.querySelectorAll("#pair .tim")].map(e => e.className + (e.querySelector(".tdraw") ? " drawn" : ""))`);
