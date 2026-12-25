@@ -35,10 +35,12 @@
 //                the channel the timer hears; then detectSum (changes when
 //                pass detection does, 1-255, 0 unknown), then what the timer
 //                can: bit 0 answer kCmdGetOlder, bit 1 kCmdGetSaved, bit 2
-//                kCmdGetModes, bit 3 kCmdNear, bit 4 kCmdListen; with it bit 5,
+//                kCmdGetModes, bit 3 was kCmdNear (up to alpha.25, whose radio
+//                may go deaf by it), bit 4 kCmdListen; with it bit 5,
 //                it listens, and bits 6-7 who::View::changes; then
 //                the low byte of the place of its newest saved record: a
-//                change means there is more to ask for. Older timers stop
+//                change means there is more to ask for; then what else it can:
+//                bit 0 kCmdNear. Older timers stop
 //                before any of these, and newer timers may append more bytes
 //                after it (ignored by older base stations that accept longer
 //                status packets).
@@ -141,7 +143,7 @@ constexpr uint32_t kNtpErrorMs = 150;
 constexpr uint8_t kRaceHeader = 0xFF;   // kCmdGetRace: the session, not rounds
 constexpr size_t kMaxArgs = lorapkt::kMaxBody - 8 - 4;   // 4: a sealed packet's tag (seal.h)
 constexpr size_t kPollBytes = lorapkt::kHeader + 8;   // a poll without a command, on the air
-constexpr size_t kStatusBytes = lorapkt::kHeader + 55;   // a status, on the air
+constexpr size_t kStatusBytes = lorapkt::kHeader + 56;   // a status, on the air
 constexpr size_t kSlotsBytes = lorapkt::kHeader + 23;   // seats, on the air
 // The longest reply, on the air: what the base station waits for. Polls
 // may be longer (an update's manifest), replies never.
