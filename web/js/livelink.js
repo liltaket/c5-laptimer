@@ -7,7 +7,8 @@ const CLOUD = "";
 // Laps wait in this browser while there is no coverage, and go up later, once each, in the order they were flown.
 // No request here is waited for by anything else on the page. README.md has the contract.
 
-/** @typedef {{id: string, p: string, ms: number, at: number, r?: string}} Lap  `at`: the end of the lap on the timer's clock */
+/** @typedef {{id: string, p: string, ms: number, at: number, r?: string, unsure?: boolean}} Lap  `at`: the end of the lap on the timer's clock,
+ *   `unsure`: the timer doubts a pass that it begins or ends with, and nobody has kept it: it is nobody's best */
 /** @typedef {{s: string, boot: string|number, now: number, kind: "practice"|"race", max: number, pilots: {k: string, name: string, ch: string, c: number}[],
  *   rounds: {k: string, n: number, final: boolean, by: "laps"|"mins", laps: number, mins: number, heat: string, start: number, end: number|null, who: string[]}[], laps: Lap[],
  *   age?: number, holes?: [number, number][], track?: {k: string, name: string, place: number}|null}} View  `holes`: from when to when the page may lack passes, on the timer's clock,
@@ -184,10 +185,10 @@ function makeShare({base, kind = "links", gap = GAP_MS, beat = 60000, read, writ
       for (const s of days) if (k.says[s] !== says) queue(s);
       k.says = Object.fromEntries([...days].map(s => [s, says]));
       for (const l of v.laps) {
-        const s = sOf(l), is = `${l.p} ${l.ms} ${l.r || ""}`, was = k.known[l.id]; here.add(l.id);
+        const s = sOf(l), is = `${l.p} ${l.ms} ${l.r || ""}${l.unsure ? " ?" : ""}`, was = k.known[l.id]; here.add(l.id);
         if (was && was[0] === s && (was[1] === is || !sure([s, is, l.at - l.ms, l.at]))) continue;
         if (was && (kind === "links" ? was[0] !== s || by(was) !== l.p : was[0] === s && by(was) !== l.p)) k.del.push({id: l.id, s: was[0], p: by(was)});   // it was somebody else's, or another session's
-        k.known[l.id] = [s, is, l.at - l.ms, l.at]; k.put[l.id] = {id: l.id, s, p: l.p, ms: l.ms, at: t(l.at), r: l.r || ""}; k.del = k.del.filter((/** @type {any} */ d) => d.id !== l.id || d.s !== s || d.p !== l.p); news = true; if (kind !== "links") queue(s);
+        k.known[l.id] = [s, is, l.at - l.ms, l.at]; k.put[l.id] = {id: l.id, s, p: l.p, ms: l.ms, at: t(l.at), r: l.r || "", ...(l.unsure ? {unsure: true} : {})}; k.del = k.del.filter((/** @type {any} */ d) => d.id !== l.id || d.s !== s || d.p !== l.p); news = true; if (kind !== "links") queue(s);
       }
       for (const id in k.known) if (!ours(k.known[id][0])) { if (kind !== "links" && !k.put[id]) delete k.known[id]; }   // years of laps are not kept here
         else if (!here.has(id) && who.has(by(k.known[id])) && sure(k.known[id])) { k.del.push({id, s: k.known[id][0], p: by(k.known[id])}); delete k.known[id]; delete k.put[id]; news = true; }
@@ -218,14 +219,14 @@ function shareView() {
   if (mode === "practice") {
     const {rows} = practiceView();
     return {s: `p${b}.${sessionFrom()}`, boot: b, now: timerNow(), age, kind: "practice", max: prefs.maxLap, holes, rounds: [], pilots: rows.map(r => pilot(r.p)).sort((x, y) => x.c - y.c),
-      laps: rows.flatMap(r => r.at.filter(x => x.lap).map(x => ({id: `${b}.${passId(x)}`, p: r.p.key, ms: x.lap, at: x.ms})))};
+      laps: rows.flatMap(r => r.at.filter(x => x.lap).map(x => ({id: `${b}.${passId(x)}`, p: r.p.key, ms: x.lap, at: x.ms, unsure: x.unsure})))};
   }
   const S = session(), views = S.rounds.filter(r => Number.isFinite(r.start) && !r.pending && !discarded(r)).map(rd => roundView(rd)), who = new Map(racePilots().map(p => [p.key, p]));
   if (S.rounds[0]?.n > 1) holes.push([0, S.rounds[0].start]);   // the timer keeps the last 32 rounds
   for (const v of views) for (const r of v.rows) who.set(r.p.key, r.p);
   return {s: `r${b}.${S.session ?? 0}`, boot: b, now: timerNow(), age, kind: "race", max: 600000, holes, pilots: [...who.values()].map(pilot),
     rounds: views.map(({rd, rows}) => ({k: `${rd.n}`, n: rd.n, final: !!rd.final, by: rd.end_by, laps: rd.laps, mins: rd.mins, heat: lineupOf(rd)?.l || "", start: rd.start, end: rd.end_ms ?? null, who: rows.map(r => r.p.key)})),
-    laps: views.flatMap(({rd, rows}) => rows.flatMap(r => r.lapAt.map(l => ({id: `${b}.${rd.n}.${r.p.seat}:${l.at}`, p: r.p.key, ms: l.ms, at: l.at, r: `${rd.n}`}))))};
+    laps: views.flatMap(({rd, rows}) => rows.flatMap(r => r.lapAt.map(l => ({id: `${b}.${rd.n}.${r.p.seat}:${l.at}`, p: r.p.key, ms: l.ms, at: l.at, r: `${rd.n}`, unsure: l.unsure}))))};
 }
 
 let shared = {step: "off", old: []}, shareSure = "", shareSaid = "";   // shared: as makeShare tells it; shareSure: what is pressed once more to delete, "erase" or "old"
