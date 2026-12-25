@@ -89,7 +89,7 @@ await Promise.all([
     await at("its new laps", start(c));
     await ask("/mock/pair?no_id=1"); await at("a dongle that does not name its timer", `${c.timer.boot}`); assert.ok(Object.keys(await theirs()).length); assert.equal((await friend.textContent("#status")).trim(), "Live");
   }),
-  part(6, "a pass the timer doubts, in Practice and in a round: marked for friends too, taken out, put back and kept", async ({home, pilot, friend}) => {
+  part(6, "a pass the timer doubts, in Practice and in a round: marked for friends and in the pack report too, taken out, put back and kept", async ({home, pilot, friend}) => {
     const SEAT = 0; let race = false;
     // The laps of this pilot, the latest first, as each page has them on the screen: the time, the word beside it, and whether it is marked.
     const lists = async () => [await pilot.evaluate(race => [...document.querySelectorAll(race ? ".lapl li:not(.struck,.brk)" : ".tile .t-laps li:not(.struck,.brk)")].filter(li => !li.querySelector(".two"))
@@ -103,17 +103,30 @@ await Promise.all([
       const ms = await until("the middle of a lap", async () => { const {timer, passes} = await (await fetch(`${home}/api/state?since=0`)).json(), on = timer.now - passes.findLast(p => p.seat === SEAT).ms; return (await lists())[1].length && on > 5300 && on < 6300 && Math.round(timer.now); }, 60000);
       const r = await fetch(`${home}/mock/pass?seat=${SEAT}&ms=${ms}&doubt=1`, {method: "POST"}); assert.ok(r.ok); return `${SEAT}:${ms}`;
     };
+    // The pack report, opened at the address the timer's page gives: the laps since the last landing, with the same marks.
+    const report = async () => {
+      await pilot.evaluate(() => { if (document.querySelector("#shcard").hidden) document.querySelector("#shr").click(); });
+      const [href, laps] = await until("a pack with both marks in it", () => pilot.evaluate(() => { const a = [...document.querySelectorAll(".shpack a")].find(a => a.title.startsWith("Ada")), all = [...document.querySelectorAll(".tile .t-laps li:not(.struck)")], end = all.findIndex(li => li.className === "brk");
+        return a?.getAttribute("href").split("%3F").length === 3 && [a.href, all.slice(0, end < 0 ? all.length : end).reverse().map(li => `${li.querySelector("b").textContent} ${li.classList.contains("unsure")}`)]; }));
+      const page = watch(await friend.context().newPage(), "report"); await page.goto(href); await page.locator(".report").waitFor();
+      assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll(".laps li")].map(li => `${li.querySelector("b").textContent} ${li.classList.contains("unsure") && li.querySelector("em").textContent === "?"}`)), laps);
+      const sure = laps.filter(l => l.endsWith("false")).map(l => +l.split(" ")[0]); assert.equal(await page.textContent(".big"), sure.length ? Math.min(...sure).toFixed(2) : "–");
+      assert.equal(await page.evaluate(() => [...document.querySelectorAll(".chart text")].filter(t => t.textContent === "?").length), 2); await page.close(); await pilot.evaluate(() => document.querySelector("#shr").click());
+    };
     const steps = async where => {
       const id = await doubt(); await alike(`${where}: the lap that ends with it is marked`, a => marks(a) === 1 && a[0].endsWith("? true"));
       assert.deepEqual(await friend.evaluate(() => [document.querySelector(".say").textContent, document.querySelector(".big").textContent === document.querySelector(".laps b").textContent]), ["?", true]);
-      const was = await alike(`${where}: and the one after it`, a => marks(a) === 2), i = was.findIndex(x => x.endsWith("? true")), time = x => +x.split(" ")[0];
+      const was = await alike(`${where}: and the one after it`, a => marks(a) === 2), i = was.findIndex(x => x.endsWith("? true")), time = x => +x.split(" ")[0]; if (!race) await report();
       await press("cut", id); const out = await alike(`${where}: taken out`, a => marks(a) === 0); const rest = out.length - (was.length - i - 2) - 1; assert.ok(Math.abs(time(out[rest]) - time(was[i]) - time(was[i + 1])) < .015, `${was} | ${out}`); await turn();
       await press("putback", id); await alike(`${where}: put back`, a => marks(a) === 2 && a.slice(-(was.length - i)).map(time).join() === was.slice(i).map(time).join()); await turn();
       await press("keep", id); await alike(`${where}: kept`, a => marks(a) === 0 && time(a[a.length - was.length + i + 1]) === time(was[i + 1]));
     };
     await pilot.locator(".tile", {hasText: "Ada"}).locator(".t-open").evaluate(b => b.click()); await friend.locator(".row", {hasText: "Ada"}).click(); await steps("Practice");
+    const told = await fetch(`${home}/api/cmd`, {method: "POST", body: "cmd=format&end_by=laps&laps=20"}); assert.ok(told.ok);   // more laps than a slow computer needs
+    const flown = () => friend.evaluate(() => +document.querySelector(".facts .n").textContent), before = await flown();   // in Practice: at least five by now
+    await until("a long round", async () => (await (await fetch(`${home}/api/state?since=0`)).json()).race.format.laps === 20);
     await pilot.click('[data-nav="race"]'); await pilot.locator('[data-act="start"]').first().click(); race = true;
-    await until("the round's laps", () => friend.evaluate(() => document.querySelector(".facts .n").textContent === "1"), 60000); await pilot.locator("#rows .row", {hasText: "Ada"}).evaluate(b => b.click()); await steps("a round");
+    await until("the round's laps", async () => { const n = await flown(); return n >= 1 && n < before; }, 60000); await pilot.locator("#rows .row", {hasText: "Ada"}).evaluate(b => b.click()); await steps("a round");
   }),
   part(4, "a history: kept on the dongle, opened in another computer, with a new key and a recovery link", async ({pilot, home, site}) => {
     const panel = p => p.locator("#hst-p"), h = (p, act) => p.locator(`[data-h="${act}"]`), laps = id => fetch(`${site}/api/history/${id.id}/look`, {method: "POST", body: JSON.stringify({key: id.key})}).then(r => r.json()).then(d => (d.sessions ?? []).flatMap(s => s.pilots.map(p => [p.name, s.track, p.runs.flat().length])));

@@ -60,6 +60,9 @@ Only live links and pack reports are open. `HISTORY` in `wrangler.jsonc` is empt
 and none can be made. `"open"` opens them, and nothing else does. The line about histories on the start page (`site/index.html`)
 comes with it, in the same commit: a test sees to that. The tests and the prototype run with histories open.
 
+To do before they open: a lap that the timer doubts (`unsure`) is stored with its mark, but the history's page is not told, and still
+counts it as a best lap.
+
 ## For the timer's page
 
 `web/js/livelink.js` has `page/share.js` (without `export`) and `shareView()` from `page/view.js`, and a Share button that
@@ -137,7 +140,8 @@ computer that tells of a start sets its clock, on the server's time, so a pass c
 The dongle has to keep 22 + 43 characters and give them only over USB, to its own page: no `Access-Control-Allow-Origin`,
 and no answer to a request for another host name. `prototype/run.mjs` plays that part at `/dongle`.
 
-A pack report needs no server and no upload: open `/r#` + `packHash({name, ch, c, at, laps})` from `site/laps.js`.
+A pack report needs no server and no upload: open `/r#` + `packHash({name, ch, c, at, laps, unsure})` from `site/laps.js`.
+`unsure` is true for a lap that the timer doubts, as in the view: "?" in the report, and neither the best nor the worst.
 
 ## The server's answers
 

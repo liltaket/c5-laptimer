@@ -269,11 +269,11 @@ function drawShare() {
   const old = s.old.filter(o => !o.erasing), packs = lastPacks();
   morph(c, `${s.qr && ["live", "ending"].includes(s.step) ? `<svg class="shqr" viewBox="-4 -4 ${+s.qr.n + 8} ${+s.qr.n + 8}" role="img" aria-label="Code to scan" shape-rendering="crispEdges"><path d="${qrPath(s.qr)}"/></svg>` : ""}<p role="status"><b class="${cls}">${word}</b>${line}</p>${acts ? `<div class="shacts">${acts}</div>` : ""}
     ${old.length && s.step !== "live" ? `<div class="shold"><span>${old.length} earlier link${old.length > 1 ? "s" : ""}</span>${btn("old", sure("old") ? "Delete?" : "Delete")}</div>` : ""}
-    ${packs.length ? `<div class="shpack">Pack report<span>${packs.map(({p, laps, end}) => `<a target="_blank" rel="noopener" title="${esc(p.name)}, ${lapsSay(laps.length)}" aria-label="${esc(p.name)}, ${lapsSay(laps.length)}" href="${CLOUD}/r#${esc(packHash(p, laps, end))}">${chip(p.seat, p.mhz)}</a>`).join("")}</span></div>` : ""}`);
+    ${packs.length ? `<div class="shpack">Pack report<span>${packs.map(({p, laps, end, unsure}) => `<a target="_blank" rel="noopener" title="${esc(p.name)}, ${lapsSay(laps.length)}" aria-label="${esc(p.name)}, ${lapsSay(laps.length)}" href="${CLOUD}/r#${esc(packHash(p, laps, end, unsure))}">${chip(p.seat, p.mhz)}</a>`).join("")}</span></div>` : ""}`);
 }
 // Each pilot's last pack: the laps since they last landed, for a page that is told all of it in its address and asks for nothing.
-const lastPacks = () => mode !== "practice" || !st?.slots ? [] : practiceView().rows.map(({p, at}) => ({p, laps: at.slice(at.findLastIndex(x => !x.lap) + 1).map(x => x.lap), end: at.at(-1)?.ms})).filter(x => x.laps.length > 2).sort((a, b) => a.p.seat - b.p.seat);
-const packHash = (p, laps, end) => String(new URLSearchParams({n: p.name, h: label(p.mhz), c: p.seat, t: Math.round((Date.now() - timerNow() + end) / 1000).toString(36), l: laps.map(l => Math.round(l).toString(36)).join(".")}));
+const lastPacks = () => mode !== "practice" || !st?.slots ? [] : practiceView().rows.map(({p, at}) => ({p, pack: at.slice(at.findLastIndex(x => !x.lap) + 1), end: at.at(-1)?.ms})).map(({pack, ...x}) => ({...x, laps: pack.map(l => l.lap), unsure: pack.map(l => l.unsure)})).filter(x => x.laps.length > 2).sort((a, b) => a.p.seat - b.p.seat);
+const packHash = (p, laps, end, unsure) => String(new URLSearchParams({n: p.name, h: label(p.mhz), c: p.seat, t: Math.round((Date.now() - timerNow() + end) / 1000).toString(36), l: laps.map((l, i) => Math.round(l).toString(36) + (unsure[i] ? "?" : "")).join(".")}));
 function openShare(open) {
   const c = $("shcard"), b = $("shr"); if (open === !c.hidden) return;
   if (!open && c.contains(document.activeElement)) b.focus({preventScroll: true});

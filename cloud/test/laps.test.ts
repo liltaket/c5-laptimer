@@ -43,9 +43,15 @@ describe("a pack", () => {
     expect(packStats([12000, 11000, 13000, 11500, 11200])).toMatchObject({ n: 5, best: 11000, bestAt: 1, avg: 11740, even: 500, lostAll: 3700, worst: 2, lost: [1000, 0, 2000, 500, 200] });
     expect(packStats([12000]).even).toBeNull();
   });
+  it("leaves a lap the timer is not sure of out of the best, the worst and the time lost, but not out of the laps", () => {
+    expect(packStats([12000, 3000, 13000, 30000], [false, true, false, true])).toMatchObject({ n: 4, best: 12000, bestAt: 0, avg: 14500, lost: [0, 0, 1000, 0], lostAll: 1000, worst: 2 });
+    expect(packStats([12000, 3000], [true, true])).toMatchObject({ n: 2, best: 0, bestAt: -1, avg: 7500, lost: [0, 0], lostAll: 0, worst: -1 });
+  });
   it("survives the way through a link, whatever the name", () => {
-    const p = { name: "Åsa & <b>#1", ch: "R1", c: 0, at: 1_790_000_000_000, laps: [12345, 11999] };
-    expect(readPack("#" + packHash(p))).toEqual(p);
+    const p = { name: "Åsa & <b>#1", ch: "R1", c: 0, at: 1_790_000_000_000, laps: [12345, 11999], unsure: [false, false] };
+    expect(readPack("#" + packHash(p))).toEqual(p); expect(packHash(p)).toBe(packHash({ ...p, unsure: undefined }));
+    const q = { ...p, unsure: [false, true] }; expect(readPack("#" + packHash(q))).toEqual(q);
+    expect(new URLSearchParams(packHash(q)).get("l")).toBe("9ix.99b?"); expect(parseInt("99b?", 36)).toBe(11999);   // as a report page from before reads it
   });
   it("takes nothing odd from a link", () => {
     for (const h of ["", "#", "#l=", "#l=zz.-1", "#l=!!", "#l=zzzzzzzzz"]) expect(readPack(h), h).toBeNull();
