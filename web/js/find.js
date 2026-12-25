@@ -78,5 +78,26 @@ function renderPack() {
   $("testBackup").disabled = !pack;
   $("browserVoice").hidden = !canSpeak; if (!canSpeak) $("callmore").open = true;
   $("packControls").hidden = browserSpeaks(); $("callmore").classList.toggle("xp", browserSpeaks());   // where the browser cannot speak it is the voice
-  renderVoices();
+  renderVoices(); drawNameVoice();
 }
+// The voice that says the pilots' names, where this browser has none that can: asked once in Practice, and always there on Callouts.
+const megs = n => Math.floor(n / 1e6);
+function namesAsk(v) {
+  const lnk = (act, text) => `<button class="lnk" data-names="${act}">${text}</button>`, size = megs(v.size);
+  if (askNameVoice()) return `<b>Say the pilots' names?</b> Needs a voice, ${size} MB, fetched once. ${lnk("fetch", "Fetch")}&emsp;${lnk("no", "No thanks")}`;
+  if (nameAnswer()) return "";   // the rest is for who pressed Fetch here
+  return v.state === "fetching" ? `<b>Fetching the voice for names</b> <span class="t">${megs(v.got)} of ${size} MB</span> ${lnk("cancel", "Cancel")}`
+    : v.state === "failed" ? `<b>No voice for names yet.</b> ${esc(v.why)}. ${lnk("fetch", "Try again")}&emsp;${lnk("no", "No thanks")}` : "";
+}
+function namesRow(v) {
+  const size = megs(v.size), [note, act, text] = {fetching: [`<span class="t">${megs(v.got)} of ${size} MB</span>`, "cancel", "Cancel"], here: [`${size} MB, kept in this browser`, "drop", "Remove"],
+    failed: [`${esc(v.why)}. Nothing was kept.`, "fetch", "Try again"]}[v.state] ?? [`${size} MB, fetched once. Names never leave this computer.`, "fetch", "Fetch"];
+  return srow("Voice for names", note, `<button class="btn" data-names="${act}">${text}</button>`);
+}
+function drawNameVoice() {
+  const ask = $("p-names"), row = $("namerow"); if (!ask && !row) return;
+  const v = nameVoice(); if (ask) morph(ask, v ? namesAsk(v) : ""); if (row) morph(row, v ? namesRow(v) : "");
+}
+const NAMES_DO = {fetch: fetchNameVoice, cancel: cancelNameVoice, drop: dropNameVoice, no: noNameVoice};
+let namesAt = -Infinity;   // a button here becomes its opposite: the second press of a double one is not for that
+function namesPress(act) { const t = performance.now(), twice = t - namesAt < 600; namesAt = t; if (!twice) NAMES_DO[act](); }

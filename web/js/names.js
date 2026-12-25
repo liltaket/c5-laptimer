@@ -166,7 +166,6 @@ function nameWorker() {
 
 // The page's side. What it is doing: "none", "fetching", "here" or "failed", and why it failed.
 const NAMES_SIZE = NAME_FILES.reduce((n, f) => n + f[2], 0), NAMES_ARE = NAME_FILES.map(f => f[3]).join(" ");
-function drawNameVoice() {}   // the question and the line in Settings
 const maker = {state: "none", got: 0, why: "", worker: null, tried: new Set()}, madeNames = new Map();   // name: its sound, null when it cannot be said
 const NAMES_LATER_MS = 10000;   // after the page has opened: the browser has told of its voices by then
 const onPhone = /Android|iPhone|iPad/.test(navigator.userAgent) || navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent);   // too little memory for it, and they have good voices
@@ -174,10 +173,10 @@ const wantsNames = () => !onPhone && !voices.length && performance.now() > NAMES
 const nameAnswer = () => keepRead("c5names");   // kept once it was answered, whatever it was: asked once in each browser
 const namesNow = (state, why = "") => { Object.assign(maker, {state, why, got: 0}); drawNameVoice(); };
 // Which names lack a sound: those who fly first. A recording of the user's own goes before one.
-const namesToMake = () => [...new Set([...sitting(), ...placed(), ...people().map(p => p.id)].filter(id => alive(id) && !clips.has(id) && !clipsOf(id).length).map(id => calledAs({id})))].filter(n => n && !madeNames.has(n) && !maker.tried.has(n));
+const namesToMake = (ids = [...sitting(), ...placed(), ...people().map(p => p.id)]) => [...new Set(ids.filter(id => alive(id) && !clips.has(id) && !clipsOf(id).length).map(id => calledAs({id})))].filter(n => n && !madeNames.has(n) && !maker.tried.has(n));
 // For the page: null where the browser speaks well itself, else {state, got, size: in bytes, why}.
 const nameVoice = () => wantsNames() || maker.state !== "none" && !voices.length ? {state: maker.state, got: maker.got, size: NAMES_SIZE, why: maker.why} : null;
-const askNameVoice = () => wantsNames() && maker.state === "none" && !nameAnswer() && !!pack && prefs.callouts.on && prefs.callouts.name && navigator.onLine && !raceState() && !busyState(session().state) && namesToMake().length > 0;
+const askNameVoice = () => wantsNames() && maker.state === "none" && !nameAnswer() && !!pack && prefs.callouts.on && prefs.callouts.name && navigator.onLine && !raceState() && !busyState(session().state) && namesToMake([...sitting(), ...placed()]).length > 0;
 function noNameVoice() { keepWrite("c5names", "no"); drawNameVoice(); }
 function startNames(job, told) {
   const w = maker.worker = new Worker(URL.createObjectURL(new Blob([[nameStore, sha256, wordReader, nameSounds, likePack, nameWorker].join("\n") + "\nnameWorker();"], {type: "text/javascript"})));
