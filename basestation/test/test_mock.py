@@ -252,6 +252,12 @@ def a_friend_uses_mine():
         p.real("friend=stop&timer=0", "run=15000")
         p.mock("pair?guest=")
         p.same("taken back after the round", (G, "/api/pair"), (G, "/api/timers"), (G, "/api/state?since=0"))
+        p.real("friend=use&timer=0", "run=5000", "friend=start&timer=0", "run=8000")
+        p.mock("pair?guest=Alex&round=1")
+        p.same("a friend's round is stopped", (O, "/api/pair", "do=stop&id={use}"))
+        p.real("run=60000")
+        time.sleep(3.2)
+        p.same("taken back out of the round", (G, "/api/pair"), (G, "/api/timers"), (G, "/api/state?since=0"))
     return p
 
 
