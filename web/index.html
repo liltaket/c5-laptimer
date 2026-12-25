@@ -2722,6 +2722,8 @@ function stopRace(act = "stop") {
 // The session as it stands, for a CSV and the archive: its rounds, its passes and who flew. Of Practice also who had which
 // channel when, with their names, and when it was stopped.
 const practiceNow = () => ({log: flewLog(), stops: stops(), out: takenOut()});
+// The same of a start that has ended: as it is kept, or as it was at the last answer if another tab has put the next one in its place.
+const practiceLast = ({boot, practice: was}) => ({log: prefs.flew[boot] || was.log, stops: prefs.session[boot]?.stops || was.stops, out: prefs.session[boot]?.out || was.out});
 function sessionData(S = session(), b = boot(), ps = racePilots(), utc = utcOff, P = practiceNow()) {
   const first = S.rounds[0]?.start ?? 0, L = lineups[sessKey(S, b)]?.r || {}, off = lineups[sessKey(S, b)]?.off || {};
   return {key: `${b}:${S.session}`, saved: Date.now(), utcOff: utc, rank: S.format.rank, rounds: S.rounds.filter(r => !r.pending).map(r => ({...r, off: undefined, ...(L[r.n] ? {who: L[r.n].s, heat: L[r.n].l} : {}), ...(off[r.n] ?? r.off ? {off: true} : {}), short: isShort(r, b)})),
@@ -3085,7 +3087,7 @@ function watchSession() {
   utcOff = st?.timer?.utc != null ? st.timer.utc - st.timer.now : lastSess && lastSess.boot !== boot() ? null : utcOff;
   if (!listRead()) return;   // the rest sets the heat that is up: with the next answer
   if (lastSess && lastSess.boot !== boot()) {   // the timer restarted: its session is gone, this page still has it. Or it is another timer
-    archiveSession(sessionData(lastSess.race, lastSess.boot, lastSess.pilots, lastSess.utcOff, lastSess.practice));
+    archiveSession(sessionData(lastSess.race, lastSess.boot, lastSess.pilots, lastSess.utcOff, practiceLast(lastSess)));
     const cut = sameTimer(lastSess.boot, boot()) && busyState(lastSess.state) && lineups[`${lastSess.boot}:${lastSess.race.session}`]?.r[lastSess.n]?.h;   // the heat that was up flies again
     if (Number.isInteger(cut) && prefs.heats[cut]) { prefs.heatNext = cut; savePrefs(); }
     lastSess = null;
