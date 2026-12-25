@@ -17,7 +17,7 @@ function heatWho(h) {
 // The channels that are on now, by who flies there in a race: with heats that is no one person.
 function racePilots() {
   const who = heatsOn() ? {} : heatWho(0), named = new Set(Object.values(who).map(p => p.id));
-  return seatsOn().map(seat => { const p = seatPilot(seat); return who[seat] ? {...p, ...who[seat], key: who[seat].id || `s${seat}`} : heatsOn() || named.has(p.id) ? {...p, id: "", name: label(p.mhz), key: `s${seat}`} : p; });
+  return seatsOn().filter(ours).map(seat => { const p = seatPilot(seat); return who[seat] ? {...p, ...who[seat], key: who[seat].id || `s${seat}`} : heatsOn() || named.has(p.id) ? {...p, id: "", name: label(p.mhz), key: `s${seat}`} : p; });
 }
 // Who is on each channel, for the signals and the panel. With heats: whoever flies now or next, once the timer has the race's channels.
 function pilots() {

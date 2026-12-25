@@ -17,6 +17,7 @@ class Course:
         self.deaf = False     # /mock/course?deaf=1: only the lap timer is heard, as a base station that follows one timer
         self.follow = "up"    # /mock/course?follow=none: it follows only the one in use, and has no /api/timers; down, channel, room or gone: what the second one is, of the course or, without one, of those it holds
         self.beside = {}      # /mock/timers?id=&..: what is told of one that is followed beside the one in use, by its id
+        self.speed = "none"   # /mock/timers?speed=fast, range or empty (it has only one now); none: a base station that does not tell
         self.bare = False     # /mock/timers?bare=1: a base station that does not tell what they run on, nor how well they are heard
         self.room = True      # /mock/course?room=0: no memory for a course, as after a start without it
         self.timers, self.rev = [], 1
@@ -153,9 +154,9 @@ class Course:
         return {"ok": True, "rev": self.rev, "max": MAX, "timers": [{**t, "heard": None if self.deaf and i else max(self.now - 1500, 0)} for i, t in enumerate(self.timers)],
                 **({"no_room": True} if stored and not self.timers else {})}
 
-    def followed(self, held, use, starts, others=(), back=None, start=(True, None, None)):
+    def followed(self, held, use, starts, others=(), back=None, start=(True, None)):
         """/api/timers: which of the timers it holds a base station follows, and those of others near by.
-        start: whether Start can be pressed on the one in use, why not and for how long."""
+        start: whether Start can be pressed on the one in use, and why not."""
         out, alone = [], (self.timers if len(self.timers) > 1 else held)[1:2]
         for t in held:
             second = any(t["id"] == x["id"] for x in alone)
@@ -165,18 +166,20 @@ class Course:
                 continue
             boot, run = starts.get(t["id"], (2395, 91823))
             row = {"id": t["id"], "name": t["name"], "use": t["id"] == use, "why": why, "board": self.beside.get(t["id"], {}).get("board"),
-                   "mine": t["mine"], "owner": t["owner"], "guest": t["guest"] and dict(t["guest"], age_s=3)}
-            can, no, wait = (False, "guest", None) if (t["guest"] or {}).get("round") else start if t["id"] == use else (not why, why and "link", None)
-            row |= {"start": can, "start_why": no, "start_wait_s": wait}
+                   "mine": t["mine"], "owner": t["owner"], "guest": t["guest"] and dict(t["guest"], age_s=3), "owner_seats": t["owner_seats"]}
+            can, no = (False, "guest") if t["guest"] else start if t["id"] == use else (not why, why and "link")
+            row |= {"start": can, "start_why": no}
             if not why:
                 it = {"up": True, "bat_pct": 81, "battery": True, "source": "battery", "low": False, "turning_off": False, "resting": False, "charge": "none", "snr": 6.0, "loss": 0, **self.beside.get(t["id"], {})}
-                up = it["up"] and not (second and self.follow == "down")
+                up = it["up"] and not (second and self.follow == "down") and not t["guest"]
+                if t["guest"]:   # nothing is known of it but what the friend's dongle says
+                    it |= {k: None for k in ("bat_pct", "battery", "source", "low", "turning_off", "resting", "charge", "loss")}
                 if not self.bare:
                     way = {"loss": it["loss"], "snr": it["snr"]}   # not heard any more: all of it stays as it was told last
-                    row |= {"age": 180 if up else 200000, **{k: it[k] for k in ("bat_pct", "battery", "source", "low", "turning_off", "resting", "charge")}, "to_timer": way, "from_timer": way}
+                    row |= {"age": 180 if up else 12000 if t["guest"] else 200000, **{k: it[k] for k in ("bat_pct", "battery", "source", "low", "turning_off", "resting", "charge")}, "to_timer": way | {"snr": None} if t["guest"] else way, "from_timer": way}
                 row |= {"up": up, "boot": boot if up else 0, "run": run, "next": 57 if up else 1, "sent_to": self.now if up else None, "race": 0}
             out.append(row)
-        return {"ok": True, "max": 4, "near": False, **({} if self.bare else {"snr_floor": -15.0}), "timers": out, "others": list(others), "back": back}
+        return {"ok": True, "max": 4, "near": self.speed == "fast", **({"speed": self.speed or None} if self.speed != "none" else {}), **({} if self.bare else {"snr_floor": -15.0}), "timers": out, "others": list(others), "back": back}
 
     def splits(self, since):
         news = sorted((l for l in self.laps.values() if l["n"] > since), key=lambda l: l["n"])

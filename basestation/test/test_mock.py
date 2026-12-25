@@ -115,6 +115,7 @@ class Pair:
     def start(self, timers):
         self.real(*(f"there=0&timer={i}" for i in range(timers, 3)), "run=8000", *(f"pair={i}" for i in range(timers)), "run=60000")
         if timers:
+            assert ask(self.ports[0], O, "/api/pair", "do=cancel")[0] == 200   # over with: it still says that the last one was added
             self.mock(f"pair?scene={'one' if timers == 1 else 'two'}&hear_s=0", "course?follow=up")
             if timers == 2:   # it follows one beside the one in use once that has been in use
                 self.use_other()
@@ -192,7 +193,10 @@ def two_timers():
         p.same("what cannot be taken back", *((O, "/api/laps", x) for x in ("", "timer={use}", "clear={newest}", "clear={newest}&area={area}", "clear={newest}&timer={use}", "clear={newest}&area={area}&timer={other}")),
                *((O, "/api/ota", x) for x in ("action=x", "action=start", "action=start&timer={other}", "action=start&timer={use}", "action=cancel&timer={other}")),
                (O, "/api/goggles", "seat=0&timer={other}"), (O, "/api/time", "utc=1766620800000&timer={other}"), (O, "/api/splits", "boot={boot}&out=&timer={other}"), (O, "/api/splits", "boot={boot}&out=&timer={use}"), (O, "/api/splits", "boot=1&out=&timer={use}"),
-               (O, "/api/pair", "do=use"), (O, "/api/pair", "do=use&id=FFFFFFFF"), (O, "/api/kept", ""), (O, "/api/kept?store=x", "a\tb"), (O, "/api/nothing", "x=1"))
+               *((O, "/api/pair", f"do={do}{x}") for do in ("use", "guest") for x in ("", "&id=FFFFFFFF")), (O, "/api/pair", "do=guest&id={use}"), *((O, "/api/pair", f"do={do}&id=FFFFFFFF") for do in ("take", "stop")),
+               *((O, "/api/pair", f"do=only{x}") for x in ("", "&on=x")), (O, "/api/pair", "do=only&on=1"), (G, "/api/pair"), (G, "/api/timers"), (O, "/api/pair", "do=only&on=0"), (G, "/api/pair"), (O, "/api/kept", ""), (O, "/api/kept?store=x", "a\tb"), (O, "/api/nothing", "x=1"))
+        for take in ("do=take", "do=stop", "do=take&id={use}", "do=stop&id={use}"):   # one's own with nobody else there
+            p.same("taking it back", (O, "/api/pair", take), (G, "/api/pair"))
         was = p.ids
         p.use_other()   # and what was meant for the one before
         p.until("/api/ota", lambda j: j["timer"])
@@ -263,6 +267,52 @@ def number():
     return p
 
 
+def a_friend_uses_mine():
+    with Pair(1) as p:
+        here = [*(q for q in READ if "wait" not in q[1]), *((O, "/api/cmd", f"cmd={c}&timer={{use}}") for c in ("stop", "start&delay=0", "find&on=1", "saving&rest_min=5", "x")),
+                (O, "/api/ota", "action=start&timer={use}"), (O, "/api/laps", "clear={newest}&area={area}&timer={use}"), (O, "/api/pair", "do=forget&id={use}")]
+        p.mock("pair?friend=owner")   # nobody else's can be used: it is not told of
+        p.real("friend=use&timer=0", "run=8000")
+        p.mock("pair?guest=Alex")
+        p.same("a friend uses it", *here)
+        p.real("friend=start&timer=0", "run=8000")
+        p.mock("pair?guest=Alex&round=1")
+        p.same("a friend's round", *here, (O, "/api/pair", "do=take&id={use}"), (G, "/api/pair"), (G, "/api/timers"))
+        p.real("friend=stop&timer=0", "run=15000")
+        p.mock("pair?guest=")
+        p.same("taken back after the round", (G, "/api/pair"), (G, "/api/timers"), (G, "/api/state?since=0"))
+        p.real("friend=use&timer=0", "run=5000", "friend=start&timer=0", "run=8000")
+        p.mock("pair?guest=Alex&round=1")
+        p.same("a friend's round is stopped", (O, "/api/pair", "do=stop&id={use}"))
+        p.real("run=60000")
+        time.sleep(3.2)
+        p.same("taken back out of the round", (G, "/api/pair"), (G, "/api/timers"), (G, "/api/state?since=0"))
+    return p
+
+
+def a_friends_timer():
+    with Pair(1) as p:
+        p.real("there=1&timer=1", "friend=own&timer=1", "run=20000", "friend=off", "run=20000")
+        p.mock("pair?friend=alone&find_s=60")
+        p.same("a search", (O, "/api/pair", "do=find"))
+        p.real("run=20000")
+        time.sleep(2.2)   # the one in use counts as lost
+        p.same("a friend has left one", (G, "/api/pair"), (G, "/api/timers"))
+        for port in p.ports:
+            free = next(o["id"] for o in ask(port, G, "/api/timers")[1]["others"])
+            assert ask(port, O, "/api/pair", f"do=guest&id={free}")[0] == 200
+        p.real("run=10000")
+        time.sleep(2.2)
+        p.names()
+        p.same("a friend's in use", (G, "/api/pair"), (G, "/api/timers"), (G, "/api/state?since=0"), (G, "/api/laps"), (G, "/api/modes"), (O, "/api/laps", "clear=1&area=1&timer={use}"), (O, "/api/ota", "action=start&timer={use}"),
+               *((O, "/api/cmd", f"cmd={c}&timer={{use}}") for c in ("power&max_ma=512", "saving&rest_min=5", "detect&mode=auto", "calibrate&seat=0&step=fly", "find&on=1", "find&on=0")),
+               *((O, "/api/pair", f"do={do}&id={{use}}") for do in ("take", "stop", "name&name=Gate")))
+        p.real("friend=on", "run=2000", "friend=take&timer=1", "run=20000")
+        p.mock("pair?friend=taken")
+        p.same("its owner took it back", (G, "/api/timers"), (G, "/api/state?since=0"))
+    return p
+
+
 def reading():
     """The 503 while it reads the timer's race after a restart: it names no timer."""
     with Pair(1) as p:
@@ -308,9 +358,9 @@ def timer_restarts():
                 time.sleep(0.1)
             else:
                 raise AssertionError("no pass after the timer's restart")
-            old = [x["n"] for x in j["passes"] if x["boot"] == was["timer"]["boot"]]
-            said.append({"the same `run`": j["run"] == was["run"], "keeps the passes before": old == [x["n"] for x in was["passes"]],
-                         "the next number": new[0]["n"] - was["next"], "the timer's own number": new[0]["id"]})
+            old = [x["n"] for x in j["passes"] if x["boot"] == was["timer"]["boot"]]   # and one that came before the restart was done
+            said.append({"the same `run`": j["run"] == was["run"], "keeps the passes before": old[:len(was["passes"])] == [x["n"] for x in was["passes"]],
+                         "the next number": new[0]["n"] - old[-1], "the timer's own number": new[0]["id"]})
         p.asked += 1
         p.bad += [f"the timer restarted: {k}: {said[0][k]}, in the mock {said[1][k]}" for k in said[0] if said[0][k] != said[1][k]]
     return p
@@ -318,7 +368,7 @@ def timer_restarts():
 
 if __name__ == "__main__":
     bad, asked = [], 0
-    for run in (two_timers, commands, searching, unpaired, simulator, number, reading, timer_restarts):
+    for run in (two_timers, commands, searching, unpaired, simulator, number, a_friend_uses_mine, a_friends_timer, reading, timer_restarts):
         try:
             p = run()
             bad, asked = bad + p.bad, asked + p.asked

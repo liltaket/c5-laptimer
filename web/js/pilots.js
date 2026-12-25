@@ -24,12 +24,14 @@ const placed = () => (prefs.heats || []).flatMap(x => Object.values(x)), sitting
 const practiceSeats = () => slotsNow().flatMap((_, i) => prefs.seated[i] || heardNow(i) ? [i] : []);
 // The ones a race has room on: those chosen by hand (prefs.raceUse), else any.
 const raceSeats = () => prefs.raceUse?.filter(i => slotsNow()[i]) || slotsNow().map((_, i) => i);
+// Not a channel of a friend's timer that is only its owner's: whoever flies there is not in the race.
+const ours = i => !hostSeats()?.includes(i) || !!prefs.seated[i] || !!prefs.heats?.some(h => h[i]);
 // The ones it is flown on, and that the timer gets at Start: Practice's while the heats follow it. With one heat a channel without a name flies too.
 function raceNeeds() {
   if (prefs.raceUse) return raceSeats();
-  if (!prefs.heatsSet) { const now = practiceSeats(); return now.length ? now : seatsOn(); }
+  if (!prefs.heatsSet) { const now = practiceSeats().filter(ours); return now.length ? now : seatsOn().filter(ours); }
   const need = new Set([...prefs.heats.flatMap(x => Object.keys(x).map(Number)), ...heatsOn() ? [] : practiceSeats().filter(i => !prefs.seated[i])]), use = raceSeats().filter(i => need.has(i));
-  return use.length ? use : seatsOn();
+  return use.length ? use : seatsOn().filter(ours);
 }
 // Where somebody would fly by choice: where they sit, else the channel they flew last.
 const ownSeat = id => { const i = prefs.seated.indexOf(id), mhz = profile(id)?.mhz; return i >= 0 ? i : mhz ? slotsNow().findIndex(s => s.mhz === mhz) : -1; };

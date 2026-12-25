@@ -4,12 +4,19 @@
 // one is closed, stops answering, or is hidden while the other is not. Another device, or the timer's page beside
 // the base station's, cannot be reached from here. (navigator.locks would do, but needs https.)
 const chan = window.BroadcastChannel ? new BroadcastChannel("c5voice") : null;
-const ANSWER_MS = 250, SETTLE_MS = 60, SAID_MS = 10000;
+const ANSWER_MS = 250, HEARD_MS = 1500, SETTLE_MS = 60, SAID_MS = 10000;
 let answered = null;               // called with true when the tab that speaks answers, with false when it gives way
 let settling = null;
 const saidElsewhere = new Map();   // callout: when another tab took it
 const asked = new Map();           // tab: {rank, at} of its last question who speaks
 let hears = 0;                     // performance.now() since which this tab hears the others: what was flown before that, another may have said
+let hearsOn = null;                // {boot, ms}: the latest that this can have been by the timer's clock
+// An answer to a question of `sent` tells the timer's clock at some moment after that. One read late says little of when it was, so the quickest one counts.
+function placeHears(sent) {
+  const now = st.timer?.now; if (now == null) return;
+  const ms = now + hears - sent; if (hearsOn?.boot !== boot()) hearsOn = {boot: boot(), ms}; else hearsOn.ms = Math.min(hearsOn.ms, ms);
+}
+const maybeSaid = ms => hearsOn?.boot === boot() && ms <= hearsOn.ms;   // flown before this page was opened and heard the other tabs, or it may have been
 let handing = null, handed = null;   // while the tab that spoke has not answered a tap here: word of what it has just said comes before its answer
 function elsewhere() { return !!speaker && speaker.id !== TAB; }
 // Who should speak: a tab the browser lets play sound (it has been tapped) before one in view.
@@ -67,8 +74,8 @@ if (chan) {
   };
   addEventListener("pointerdown", touched, true); addEventListener("keydown", touched, true);
   addEventListener("pagehide", () => { if (speaker?.id === TAB) { setSpeaker(null); chan.postMessage({bye: TAB}); } });
-  hears = performance.now();
-  addEventListener("pageshow", e => { if (e.persisted) hears = performance.now(); settleSpeech(); });
+  const from = () => { hears = performance.now(); hearsOn = null; }; from();
+  addEventListener("pageshow", e => { if (e.persisted) from(); settleSpeech(); });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) settleSpeech(); });
 }
 // A tab that stood still for longer than ANSWER_MS wakes up as the one that speaks, though another has taken over and said it.
@@ -78,10 +85,10 @@ const caughtUp = () => new Promise(resolve => { const c = new MessageChannel(); 
 function settleSpeech() {
   return settling ??= (async () => {
     if (speaker?.id === TAB) return;
-    const since = performance.now() - ANSWER_MS, answer = ask => new Promise(resolve => { answered = resolve; setTimeout(resolve, ANSWER_MS); ask?.(); });
-    let taken = await answer(() => chan.postMessage({ask: rank(), id: TAB}));
-    // Another tab that asked at the same time and comes before this one is let go first: on a slow computer its claim can come later than SETTLE_MS.
-    if (taken === undefined && [...asked].some(([id, a]) => a.at > since && (a.rank > rank() || a.rank === rank() && id > TAB))) taken = await answer();
+    const since = performance.now() - ANSWER_MS, answer = (ms, ask) => new Promise(resolve => { answered = resolve; setTimeout(resolve, ms); ask?.(); });
+    let taken = await answer(ANSWER_MS, () => chan.postMessage({ask: rank(), id: TAB}));
+    // Another tab that asked at the same time and comes before this one is let go first, and has longer: it is there, and on a slow computer its claim can come late.
+    if (taken === undefined && [...asked].some(([id, a]) => a.at > since && (a.rank > rank() || a.rank === rank() && id > TAB))) taken = await answer(HEARD_MS);
     if (!taken) { claimSpeech(); await new Promise(resolve => setTimeout(resolve, SETTLE_MS)); }   // time for a tab that asked at the same moment
   })().finally(() => { answered = settling = null; });
 }

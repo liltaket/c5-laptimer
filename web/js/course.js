@@ -32,15 +32,17 @@ function placeWhy(i) {
     : f.why === "room" ? ["No room", `No room for ${name}`, `${cap(server())} hears ${followed.max} timers at once. Turn off one that is not on the course.`] : !f.up ? joining() ? ["Connecting", `Connecting to ${name}`] : ["No link", `Waiting for ${name}`] : null;
 }
 // An answer from before a change, or between two, would put back what was just written over.
+let courseAt = 0;   // when it was read last
 async function readCourse() {
   const turn = courseTurn, a = await api("/api/course");
-  if (turn === courseTurn && !courseOut) course = a;
+  if (turn === courseTurn && !courseOut) { course = a; courseAt = Date.now(); }
 }
 // On every answer: tag is another when a lap is new or has changed, and null without a course.
-async function syncSplits(tag) {
+async function syncSplits(tag, asked) {
   if (direct() || splitsBusy || !st?.timer) return;
   const out = () => Object.keys(takenOut()).slice(-40).join();
   if (tag == null) {   // no course is followed: gone, or the dongle keeps one it had no memory for
+    if (asked <= courseAt) return;   // the dongle can have said so before it got the course
     const was = onCourse(); if (was) course = null; if (was || course === null && kept?.course) askCourse(); else if (course?.no_room) drawCourse();
     if (splits.run != null) splits = noSplits(); splitTag = null; return drawSplits();
   }
@@ -147,7 +149,7 @@ function drawCourse() {
     <div class="crl"><i></i><span class="inp"><input data-cfar="${i}" value="${t.m ?? ""}" placeholder="Length" aria-label="Length from ${esc(placeName(t, i))} to ${esc(placeAt(i + 1))}, in metres" inputmode="decimal" maxlength="7" autocomplete="off" enterkeyhint="done" ${off}><em>m</em></span><small>${!t.m || !auto ? "" : t.m < 25 ? "Too short for a speed" : t.m < 50 ? "50 m or more for the board" : ""}</small></div>`;
   morph(el, `<h2>Course<span class="beta">Beta</span></h2><p>The time from each timer to the next, on every lap. With a length also the speed.</p>
     ${noRoom() ? `<div class="card"><div class="sure"><p><b>Not enough memory for your course</b>Laps go on without splits.</p><div><button type="button" class="btn dark" data-course="again" ${off}>Try again</button><button type="button" class="btn" data-course="none" ${off}>Remove course</button></div></div></div>` : ""}
-    ${T.length ? `${use && T[0].id && T[0].id !== use.id && !courseTurns ? `<div class="card"><div class="sure"><p><b>The course starts at ${esc(placeAt(0))}</b>${esc(tieName(use))} counts the laps, so no stretches are timed.</p><div><button type="button" class="btn dark" data-course="turn" ${off}>Start at ${esc(tieName(use))}</button></div></div></div>` : ""}
+    ${T.length ? `${use && T[0].id && T[0].id !== use.id && !courseTurns && !tiesOut ? `<div class="card"><div class="sure"><p><b>The course starts at ${esc(placeAt(0))}</b>${esc(tieName(use))} counts the laps, so no stretches are timed.</p><div><button type="button" class="btn dark" data-course="turn" ${off}>Start at ${esc(tieName(use))}</button></div></div></div>` : ""}
       <div class="card crs">${T.map(place).join("")}<div class="crt end"><i></i><b>${esc(placeAt(0))}</b></div>${T.map((t, i) => placeWhy(i)).filter(w => w?.[2]).slice(0, 1).map(w => `<p class="note">${w[1]}. ${w[2]}</p>`).join("")}${T.some(t => t.m) && st?.detect && !auto ? `<p class="note">For speeds, turn on <a href="#settings" data-sec="detect">Auto detection</a>.</p>` : ""}</div>
       ${T.some(t => t.m) ? `<div class="card xp">${srow("Speeds in mph", "", sw(prefs.mph, 'data-act="mph"', "Speeds in mph"))}</div>` : ""}` : ""}
     <div class="addrow">${T.length ? `<button type="button" class="btn" data-course="none" ${off}>Remove course</button>` : ""}</div>`);
@@ -161,30 +163,50 @@ async function postCourse(what) {
   let sent = true;
   try { await api("/api/course", what, AbortSignal.timeout(LOST_MS)); } catch (e) { sent = false; toast(unheard(e) ? `${cap(server())} does not answer` : cap(e.message), {ms: 6000}); }
   courseTurn++; if (--courseOut) return;   // the next one holds this change too, and reads for both
-  try { await readCourse(); } catch (e) { if (!unheard(e)) course = false; else if (!sent) course = null; }   // not saved, so not shown: asked for again
+  for (let n = 1; ; n++) {   // it was saved: what is here is old until it is read back
+    try { await readCourse(); break; } catch (e) { if (!unheard(e)) { course = false; break; } if (!sent || n === 5) { course = null; break; } }   // not shown, and asked for again
+    await new Promise(r => setTimeout(r, 500)); if (courseOut) return;
+  }
   drawTies(); drawCourse();
 }
-function courseDo(what, i) {
+// What is changed next begins with what a button changed just before, once that has been read back. Where place i is then: -1 when it is gone.
+let courseStep = false;
+async function courseRead() {   // every change has got there and is read back
+  for (let was; was !== courseSent;) await (was = courseSent);
+  if (course === null) await readCourse().catch(e => console.warn(e));
+}
+async function courseNow(i) {
+  const id = course.timers[i]?.id; await courseRead();
+  return !course ? -1 : id ? course.timers.findIndex(t => t.id === id) : i;
+}
+async function courseDo(what, i) {
   if (what === "more" && courseOut) return;   // pressed twice
   if (what === "again") return sendCourse(JSON.parse(kept.course));
-  const T = course.timers.map(({id, name, m}) => ({id, name, m})), use = inUse(), held = ties.timers, add = t => ({id: t.id, name: "", m: null});
+  if (courseOut && /less|up/.test(what) && (i = await courseNow(i)) < (what === "up" ? 2 : 1)) return;   // it is there already
+  const T = course.timers.map(({id, name, m}) => ({id, name, m})), use = inUse(), at = what === "turn" && i || use?.id, held = ties.timers, add = t => ({id: t.id, name: "", m: null});
   if (what === "none") { const had = noRoom() ? JSON.parse(kept.course) : courseForm(T); sendCourse("n=0").then(() => { if (!onCourse()) toast("Course removed", {act: "Undo", ms: 10000, run: () => sendCourse(had)}); }); return; }
   if (what === "more") T.push(...T.length ? [] : [add(use)], add(held[i]));
   else if (what === "less") { T.splice(i, 1); T[i - 1].m = null; if (T.length < 2) T.length = 0; }   // two stretches became one
   else if (what === "up") { [T[i - 1], T[i]] = [T[i], T[i - 1]]; for (const k of [i - 2, i - 1, i]) T[k].m = null; }
-  else if (what === "turn") { const k = T.findIndex(t => t.id === use.id); if (k > 0) T.push(...T.splice(0, k)); else T[0] = {...T[0], id: use.id}; }
-  return sendCourse(courseForm(T));
+  else if (what === "turn") { const k = T.findIndex(t => t.id === at); if (k > 0) T.push(...T.splice(0, k)); else T[0] = {...T[0], id: at}; }
+  courseStep = true; await sendCourse(courseForm(T)); if (!courseOut) courseStep = false;
 }
 // The laps are counted at another timer now. If it is on the course, that begins there: the way round and the lengths are the same.
 // Else the course stays, and says that it begins at another.
 let courseTurns = false;   // laps are being moved to another timer: nothing is said about the course until it is done
-async function turnCourse(before) {
-  const use = inUse(), T = course?.timers;
-  if (use && onTrack(use.id) && T[0].id !== use.id) { T[0].id ??= before; await courseDo("turn"); }   // the first may be without an id: it was the one that counted
+async function turnCourse(before, to) {   // to: the timer that the dongle took, also when what it holds could not be read since
+  await courseRead();
+  const T = course?.timers;
+  if (to && onTrack(to) && T[0].id !== to) { T[0].id ??= before; await courseDo("turn", to); }   // the first may be without an id: it was the one that counted
   courseTurns = false; drawCourse();
 }
-function courseSet(t) {
-  const T = course.timers.map(({id, name, m}) => ({id, name, m})), i = +(t.dataset.cplace ?? t.dataset.cfar);
+async function courseSet(t) {
+  let i = +(t.dataset.cplace ?? t.dataset.cfar); const typed = t.value;
+  if (courseStep) {   // typed at a place that has moved since
+    const name = t.dataset.cplace, was = i; i = await courseNow(i); t.value = course?.timers[was]?.[name ? "name" : "m"] ?? ""; if (i < 0) return;
+    t = document.querySelector(`[data-${name ? "cplace" : "cfar"}="${i}"]`) || t; t.value = typed;
+  }
+  const T = course.timers.map(({id, name, m}) => ({id, name, m}));
   if (t.dataset.cplace) t.value = T[i].name = placeText(t.value);
   else {
     const v = t.value.trim().replace(",", "."), m = Math.round(v * 10) / 10; if (v && !(m >= 1 && m <= 5000)) { t.value = T[i].m ?? ""; return toast("A length is 1 to 5000 m"); }

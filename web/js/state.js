@@ -80,7 +80,7 @@ async function api(path, body, signal) {
   const j = JSON.parse(inOurWords(await r.text().catch(late)));
   const own = path.startsWith("/api/state") && !path.includes("timer=");   // of the one in use
   if (own) { news = r.headers.get("X-News") || ""; askNow = r.headers.get("X-Ask") === "0"; }
-  if (own) queueMicrotask(() => { syncKept(r.headers.get("X-Kept"), asked); syncSplits(r.headers.get("X-Splits")); });   // once st has it
+  if (own) queueMicrotask(() => { syncKept(r.headers.get("X-Kept"), asked); syncSplits(r.headers.get("X-Splits"), asked); });   // once st has it
   if (j.other_timer) pokeRefresh();   // it was meant for another timer than the one in use now: this page has not seen the change yet
   if (!r.ok) throw Object.assign(new Error(j.sim ? SIM_ON : j.error || r.statusText), {status: r.status, reading: !!j.reading, refused: !!j.refused, sim: !!j.sim});
   return j;
@@ -130,14 +130,14 @@ const canWait = () => st && !direct() && (!document.hidden || prefs.callouts.on)
 let fault = "";
 function ownFault(e) { reachable = true; if (fault !== `${e}`) console.error(e); fault = `${e}`; }
 async function refresh() {
-  const readWas = reading, first = !st, older = st?.older_coming; let heard = false;
+  const readWas = reading, first = !st, older = st?.older_coming; let heard = false, sent = performance.now();
   try {
     let s = ofTimer(await api(`/api/state?since=${next}${canWait() ? `&wait=250&news=${news}` : ""}`)); heard = true;
     if (ties && s.timer_id !== undefined && s.timer_id !== ties.id) { await tiesNow(); if (s.timer_id !== ties.id) return; }   // of the timer before a change, or another page has just made one
     if (s.run !== run) {   // the server started again: its pass numbers start again too
       const was = run;
       run = s.run; lastN = 0;
-      if (was !== null) { hist.forEach(h => h.length = 0); if (ties) await tiesNow(); restarted(); checkPage(); if (sim && !flying()) askSim(); gog = null; clockAt = -Infinity; if (stn && !stBusy) loadStation(); if (next > 0) { next = 0; heard = false; s = ofTimer(await api("/api/state?since=0")); heard = true; if (ties && s.timer_id !== undefined && s.timer_id !== ties.id) return void (run = null, next = 0); } }
+      if (was !== null) { hist.forEach(h => h.length = 0); if (ties) await tiesNow(); restarted(); checkPage(); if (sim && !flying()) askSim(); gog = null; clockAt = -Infinity; if (stn && !stBusy) loadStation(); if (next > 0) { next = 0; heard = false; sent = performance.now(); s = ofTimer(await api("/api/state?since=0")); heard = true; if (ties && s.timer_id !== undefined && s.timer_id !== ties.id) return void (run = null, next = 0); } }
     }
     reachable = true; stale = false;
     const fresh = addPasses(s.passes.filter(p => p.n > lastN));   // a restarted base station numbers the passes the page already has anew
@@ -147,7 +147,7 @@ async function refresh() {
       slotsWas = s.slots;
     }
     s = carry(s);
-    next = s.next; st = s; gotAt = performance.now(); reading = !st.race && st.race_mode !== false;
+    next = s.next; st = s; gotAt = performance.now(); placeHears(sent); reading = !st.race && st.race_mode !== false;
     if (online()) record();
     noteSure();
     takeStart(); const back = noteRestart();
@@ -163,7 +163,7 @@ async function refresh() {
     if (back || older && !st.older_coming) { if (view === "timing") renderTiming(); else if (view === "settings") renderRaceLocks(); }
     if (fresh.length) { announce(fresh); onPasses(); }
     syncRaceFlow(); sayResult(fresh); fault = "";
-  } catch (e) { if (heard) ownFault(e); else if (e.sim) { reachable = true; simTold(); } else if (e.reading) { reachable = stale = true; reading = !st?.race; joinAt = performance.now(); } else if (!updating() || performance.now() - gotAt > (stBusy || stn?.firmware?.beside && UP_LATE.includes(ota?.step) ? ST_BACK_MS : 20000)) { reachable = false; if (sim?.on) sim.state = ""; } }   // one slow answer during an update is no loss
+  } catch (e) { if (heard) ownFault(e); else if (e.sim) { reachable = true; simTold(); } else if (e.reading) { reachable = stale = true; reading = !st?.race; joinAt = performance.now(); } else if (!updating() || performance.now() - gotAt > (stBusy || fwChain?.beside || stn?.firmware?.waits ? ST_BACK_MS : 20000)) { reachable = false; if (sim?.on) sim.state = ""; } }   // one slow answer during an update is no loss, and the dongle is away for longer only when it starts its own new firmware
   if (startWait && performance.now() - startWait.at > START_WAIT_MS) dropStart("The timer took too long. Press Start again.");
   if (st && !heard) checkSent();   // what was sent ends, also when nothing answers any more
   if (raceSent && performance.now() - raceSent.at > RACE_SENT_MS) {   // sent, but the timer's state never changed

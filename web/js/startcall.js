@@ -129,7 +129,7 @@ function announce(list) {
   const fastest = mode === "practice" && c.best ? practiceView().fastest : 0;
   for (const p of list) {
     const age = now - p.ms, seat = p.seat;
-    if (p.boot !== boot() || age > MAX_AGE_MS || age > performance.now() - hears || !st?.slots?.[seat]?.on) continue;   // or flown before this page was opened and heard the other tabs
+    if (p.boot !== boot() || age > MAX_AGE_MS || maybeSaid(p.ms) || !st?.slots?.[seat]?.on) continue;
     const key = `${p.boot}:${seat}:${p.ms}`;
     if (mode === "race") {
       // Match the pass to its round even if this pass just ended the round.
@@ -158,11 +158,11 @@ const SPEED_AGE_MS = 8000, spedSaid = new Map();   // spedSaid: when each was sa
 function announceSpeeds(laps) {
   const c = prefs.callouts, S = session(), now = timerNow(), rounds = flownRounds(); if (!c.on || !c.speed || !canSpeak) return;
   for (const l of laps) for (const [i, g] of (l.legs || []).entries()) {
-    const key = `${boot()}:${l.seat}:${l.start}:${i}`, upTo = l.legs.slice(0, i + 1), age = now - upTo.reduce((t, g) => t + g.ms, l.start);
+    const key = `${boot()}:${l.seat}:${l.start}:${i}`, upTo = l.legs.slice(0, i + 1), end = upTo.reduce((t, g) => t + g.ms, l.start), age = now - end;
     if (!g.mps_sure || !upTo.every(g => g.ms) || age > SPEED_AGE_MS || spedSaid.has(key)) continue;
     for (const [k, at] of spedSaid) if (performance.now() - at > SPEED_AGE_MS) spedSaid.delete(k);
     spedSaid.set(key, performance.now());
-    if (age > performance.now() - hears || !st?.slots?.[l.seat]?.on || isStray({seat: l.seat, ms: l.start})) continue;
+    if (maybeSaid(end) || !st?.slots?.[l.seat]?.on || isStray({seat: l.seat, ms: l.start})) continue;
     if (mode === "practice" ? stoppedAt() != null || l.start < sessionFrom() : !S.rounds.some(r => l.start >= r.start && l.start <= (r.end_ms ?? Infinity))) continue;
     const id = flownBy({seat: l.seat, ms: l.start}, rounds);
     callout({key: `${key}:speed`, seat: l.seat, id, name: calledAs({id}), named: !c.name, rung: true, speed: perHour(g.mps)});

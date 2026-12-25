@@ -215,7 +215,12 @@ export function randomPresses({open, serve, until, sleep, lost, MOCK, PUB, chrom
       else if (what === "switch") await switchTo(x);
       else if (what === "dark") {   // the dongle is gone for longer than any command is waited for: nothing may still be on its way, or look live
         const how = x < .5 ? "refused" : "silent"; for (const t of tabs) net[t.no] = how; await sleep(16000);
-        for (const t of tabs) tellOf((await t.js("[...waits().filter(w => /onWay|start|race|seats|goggles|past|clock/.test(w)), ...online() ? ['still online'] : []]")).map(w => `16 s without the dongle: ${w}`), t, step);
+        // While an update runs the page holds on to the link for 20 s, and for 90 s when the dongle is about to start its own new firmware. Then it is said to be gone.
+        const live = t => t.js("online() ? [performance.now() - gotAt, !updating() ? 0 : stBusy || fwChain?.beside || stn?.firmware?.waits ? 90000 : 20000, JSON.stringify([ota?.step, ota?.active, ota?.resumable, upBusy?.what, stBusy, fwChain?.step])] : null");
+        for (const t of tabs) {
+          let on; for (; (on = await live(t)) && on[0] < on[1] + 4000 && on[1]; ) await sleep(500);
+          tellOf([...await t.js("waits().filter(w => /onWay|start|race|seats|goggles|past|clock/.test(w))"), ...on ? [`still online, ${Math.round(on[0] / 1000)} s after the last answer${on[1] ? `, an update runs: ${on[2]}` : ""}`] : []].map(w => `16 s without the dongle: ${w}`), t, step);
+        }
         for (const t of tabs) net[t.no] = 0;
       }
       else if (what === "clock") await t.js(`OFF = ${value}; 0`);
@@ -305,6 +310,7 @@ export function randomPresses({open, serve, until, sleep, lost, MOCK, PUB, chrom
   const judge = (seed, {found, trace, memory}) => {
     if (TRACE) { writeFileSync(join(TRACE, `random-${seed}.json`), JSON.stringify({seed, found, steps: trace}, null, 1)); }
     if (memory.length) console.log(`      seed ${seed}: ${memory.map(m => `${(m.heap / 1e6).toFixed(1)} MB ${m.nodes}`).join(", ")}`);
+    if (found.length) for (const s of trace.slice(Math.max(0, found[0].step - 25), found[0].step + 1)) console.log(`      ${JSON.stringify(s).slice(0, 220)}`);   // what was done before the first
     if (found.length) throw Error(found.map(f => `step ${f.step}, tab ${f.tab}: ${f.what}`).join("\n      "));
   };
   if (REPLAY) tests["random presses again"] = async () => {

@@ -284,7 +284,7 @@ function upHero() {
     return hero("Both devices", "Update available", "", `${ver} updates both: ${stationFirst() ? "dongle first, then timer" : "timer first, then dongle"}.`);
   }
   if (sn) {
-    const extra = tmUpToDate() ? "The timer is up to date." : !o.link ? joining() ? "The timer is connecting." : "The timer does not answer." : tmAhead() ? "The timer runs a newer version." : tmTest() ? "The timer runs an unpublished build and is left as it is." : "The timer is left as it is.";
+    const extra = tmUpToDate() ? "The timer is up to date." : !o.link ? awayNow() ? `${esc(guestSay(inUse().guest, "the timer"))}.` : joining() ? "The timer is connecting." : "The timer does not answer." : tmAhead() ? "The timer runs a newer version." : tmTest() ? "The timer runs an unpublished build and is left as it is." : "The timer is left as it is.";
     return hero("Dongle", "Update available", "", `Only the dongle. ${extra}`);
   }
   if (tn) {
@@ -330,7 +330,7 @@ function upFacts() {
   // Timer row
   const part = pub && t && t.id !== pub.id ? upPart(tmPackage().parts, t.id) : null;
   const partInfo = part ? `${kb(part.bytes)}, ~${upSecs(upTakesS(part.bytes, q.q === 1))}` : "";
-  let tmDot = "unk", tmOut = o?.link === false && !joining(), tmVal = tmOut ? "No answer" : joining() ? "Connecting" : "Asking…", tmSub = tmOut ? "turn timer on" : "&nbsp;";
+  let tmDot = "unk", tmOut = o?.link === false && !joining(), tmVal = tmOut ? awayNow() ? esc(guestSay(inUse().guest)) : "No answer" : joining() ? "Connecting" : "Asking…", tmSub = tmOut ? awayNow() ? "take it back first" : "turn timer on" : "&nbsp;";
   if (t) {
     tmVal = `${upVersion(t)}${t.update_mode ? " (update mode)" : t.on_trial && !upEarly() ? " (on trial)" : ""}`;
     if (fwMismatch()?.who === "timer") { tmDot = "bad"; tmSub = partInfo || "needs update"; }
@@ -575,7 +575,7 @@ function tickChain() {
 function chainLack() {
   if (!st || !stn || !ota || otaFailed) return ["Waiting for it to answer.", "It does not answer now."];
   if (!ota.modem_ok) return ["Waiting for its radio modem.", "Its radio modem did not answer."];
-  if (!ota.link) return ["Waiting for the link to update the timer.", "The timer did not answer: turn it on and bring it closer."];
+  if (!ota.link) return awayNow() ? [`${esc(guestSay(inUse().guest, "the timer"))}.`, `${guestSay(inUse().guest, "the timer")}: take it back first.`] : ["Waiting for the link to update the timer.", "The timer did not answer: turn it on and bring it closer."];
   if (!ota.timer || ota.timer.on_trial) return ["Asking the timer what it runs.", "The timer did not say which firmware it keeps."];
   if (reading) return ["Reading the race from the timer.", "The race could not be read from the timer."];
   if (pub?.id !== fwChain.timerId) return ["Trying to reach GitHub.", pub ? "GitHub has another version now." : `${pubWhy}.`];
