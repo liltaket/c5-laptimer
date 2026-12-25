@@ -15,10 +15,11 @@ namespace base {
 
 // What a connection has said so far, or its first kHead bytes: is it a request
 // to its end? One that stops half way would hold up all the others. A longer
-// one than that is taken for whole.
+// one than that is taken for whole, and so is one of which more has come than
+// can be seen: lwIP shows only the first piece of what waits.
 constexpr size_t kHead = 512;
-inline bool wholeRequest(const char* said, size_t n) {
-    if (n >= kHead) return true;
+inline bool wholeRequest(const char* said, size_t n, size_t come) {
+    if (n >= kHead || come > n) return true;
     for (size_t i = 0; i + 4 <= n; ++i)
         if (!memcmp(said + i, "\r\n\r\n", 4)) return true;
     return false;

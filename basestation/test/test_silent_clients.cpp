@@ -13,15 +13,19 @@ static int checks = 0, fails = 0;
 
 // As NetworkClient: copies share the connection, the last one closes it.
 struct Client {
-    struct Line { int id, bytes = 0; bool there = true; };
+    struct Line { int id, bytes = 0; bool there = true; int piece = 1 << 20; };
     std::shared_ptr<Line> line;
     explicit operator bool() const { return (bool)line; }
     int available() const { return line ? line->bytes : 0; }
     bool connected() const { return line && line->there; }
 };
-// Its first bytes, of which `bytes` have come.
+// Its first bytes, of which `bytes` have come, the first `piece` of them in a piece of their own.
 const std::string kRequest = "GET /api/state HTTP/1.1\r\nHost: x\r\n\r\n";
-bool asks(Client& c) { return c.line && base::wholeRequest(kRequest.data(), std::min<size_t>(c.line->bytes, kRequest.size())); }
+bool asks(Client& c) {
+    if (!c.line) return false;
+    const size_t seen = std::min({(size_t)c.line->bytes, (size_t)c.line->piece, kRequest.size()});   // only the first piece
+    return base::wholeRequest(kRequest.data(), seen, c.line->bytes > (int)kRequest.size() ? seen : (size_t)c.line->bytes);
+}
 constexpr int kAll = 80;   // the whole request
 using Clients = base::SilentClients<Client, asks>;
 
@@ -132,14 +136,25 @@ int main() {
         CHECK(all.next(2).line->id == 3 && all.count() == kPlaces - 2);
         CHECK(!all.next(Clients::kSilentMs) && !all.count());
     }
+    {   // A head that comes in two pieces, of which only the first can be looked at, is served when the second is there.
+        Clients all;
+        Browser b;
+        auto two = b.open(1, 12);
+        two.lock()->piece = 12;
+        all.take([&] { return b.accept(); }, 0);
+        CHECK(!all.next(0) && all.count() == 1);
+        two.lock()->bytes = (int)kRequest.size();
+        const Client c = all.next(5);
+        CHECK(c && c.line->id == 1 && !all.count());
+    }
     {   // Where a request ends, and one with a longer head than is looked at.
         const std::string s = kRequest;
-        CHECK(!base::wholeRequest(s.data(), 0) && !base::wholeRequest(s.data(), 3) && !base::wholeRequest(s.data(), s.size() - 1));
-        CHECK(base::wholeRequest(s.data(), s.size()));
+        CHECK(!base::wholeRequest(s.data(), 0, 0) && !base::wholeRequest(s.data(), 3, 3) && !base::wholeRequest(s.data(), s.size() - 1, s.size() - 1));
+        CHECK(base::wholeRequest(s.data(), s.size(), s.size()));
         const std::string upload = s + "body";
-        CHECK(base::wholeRequest(upload.data(), upload.size()));
+        CHECK(base::wholeRequest(upload.data(), upload.size(), upload.size()));
         const std::string longer(base::kHead, 'x');
-        CHECK(!base::wholeRequest(longer.data(), base::kHead - 1) && base::wholeRequest(longer.data(), base::kHead));
+        CHECK(!base::wholeRequest(longer.data(), base::kHead - 1, base::kHead - 1) && base::wholeRequest(longer.data(), base::kHead, base::kHead));
     }
     printf("test_silent_clients: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

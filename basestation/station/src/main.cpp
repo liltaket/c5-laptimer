@@ -162,7 +162,7 @@ modem::Parser parser;
 bool asks(NetworkClient& client) {
     char said[base::kHead];
     const int n = lwip_recv(client.fd(), said, sizeof said, MSG_PEEK | MSG_DONTWAIT);
-    return n > 0 && base::wholeRequest(said, (size_t)n);
+    return n > 0 && base::wholeRequest(said, (size_t)n, (size_t)client.available());
 }
 // The library's server, which waits for the request of one connection at a
 // time; here the one with a request comes first (common/silent_clients.h).
