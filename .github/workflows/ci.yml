@@ -14,14 +14,32 @@ permissions:
   contents: read
 
 jobs:
-  host-tests:
+  timer-tests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Timer firmware PC tests
         run: bash firmware/test/run.sh
+
+  basestation-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
       - name: Base station PC tests
         run: bash basestation/test/run.sh
+
+  # Each browser's tests in parts beside each other; together the parts are all
+  # of them.
+  page-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chrome, firefox, webkit]
+        part: [1/4, 2/4, 3/4, 4/4]
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -33,20 +51,19 @@ jobs:
       - name: Install what shortens the page
         run: pip install -r firmware/requirements-build.txt
       - name: The page as the devices serve it is the same page
+        if: matrix.browser == 'chrome' && matrix.part == '1/4'
         run: node --expose-internals firmware/webui-dev/test_page_cut.mjs
-      - name: Web page tests (headless Chrome)
-        run: node firmware/webui-dev/test_callouts.mjs
-      - name: Web page tests (Firefox)
-        env:
-          BROWSER: firefox
-        run: node firmware/webui-dev/test_callouts.mjs
-      - name: Web page tests (WebKit)
-        env:
-          BROWSER: webkit
+      - name: Install WebKit
+        if: matrix.browser == 'webkit'
         run: |
           npm install --no-save --prefix "$RUNNER_TEMP/webkit" playwright@1.66.1
           "$RUNNER_TEMP/webkit/node_modules/.bin/playwright" install --with-deps webkit
-          NODE_PATH="$RUNNER_TEMP/webkit/node_modules" node firmware/webui-dev/test_callouts.mjs
+          echo "NODE_PATH=$RUNNER_TEMP/webkit/node_modules" >> "$GITHUB_ENV"
+      - name: Web page tests
+        env:
+          BROWSER: ${{ matrix.browser }}
+          PART: ${{ matrix.part }}
+        run: node firmware/webui-dev/test_callouts.mjs
 
   cloud-tests:
     runs-on: ubuntu-latest
