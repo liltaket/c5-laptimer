@@ -7,6 +7,7 @@
 #include <algorithm>
 
 #include "form.h"
+#include "text_out.h"
 
 namespace find {
 namespace {
@@ -64,33 +65,29 @@ uint16_t channelFor(uint16_t mhz) {
 }
 
 size_t alsoJson(uint16_t mhz, char* out, size_t cap) {
-    size_t n = 0;
-    auto add = [&](int w) { n = w < 0 || n >= cap || (size_t)w >= cap - n ? cap : n + (size_t)w; };
-    add(snprintf(out, cap, "["));
+    TextOut j{out, cap};
+    j.add("[");
     const char* comma = "";
     for (uint16_t c : kList.mhz) {
         if (!c || c == channelFor(mhz) || abs(c - mhz) >= kAlikeMhz) continue;
-        if (n < cap) add(snprintf(out + n, cap - n, "%s%u", comma, c));
+        j.add("%s%u", comma, c);
         comma = ",";
     }
-    if (n < cap) add(snprintf(out + n, cap - n, "]"));
-    return n < cap ? n : 0;
+    j.add("]");
+    return j.length();
 }
 
 size_t json(const View& v, char* out, size_t cap) {
-    size_t n = 0;
-    auto add = [&](int w) { n = w < 0 || n >= cap || (size_t)w >= cap - n ? cap : n + (size_t)w; };
-    add(snprintf(out, cap, "{\"n\":%u,\"state\":\"%s\",\"left\":%u,\"signals\":[", v.n, stateName(v.state), v.left));
+    TextOut j{out, cap};
+    j.add("{\"n\":%u,\"state\":\"%s\",\"left\":%u,\"signals\":[", v.n, stateName(v.state), v.left);
     for (unsigned i = 0; i < v.count && i < 2; ++i) {
         const Signal& g = v.signals[i];
-        if (n < cap)
-            add(snprintf(out + n, cap - n, "%s{\"mhz\":%u,\"db\":%u,\"also\":", i ? "," : "", channelFor(g.mhz), g.db));
-        const size_t also = n < cap ? alsoJson(g.mhz, out + n, cap - n) : 0;
-        n = also ? n + also : cap;
-        if (n < cap) add(snprintf(out + n, cap - n, "}"));
+        j.add("%s{\"mhz\":%u,\"db\":%u,\"also\":", i ? "," : "", channelFor(g.mhz), g.db);
+        j.wrote(alsoJson(g.mhz, j.at(), j.room()));
+        j.add("}");
     }
-    if (n < cap) add(snprintf(out + n, cap - n, "]}"));
-    return n < cap ? n : 0;
+    j.add("]}");
+    return j.length();
 }
 
 const char* fromForm(const char* form, bool* on) {

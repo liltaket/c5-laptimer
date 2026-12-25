@@ -40,6 +40,7 @@ constexpr uint32_t kKeptSize = 0x8000;           // 32 KiB
 // not moved, so begin() takes their entries from it.
 constexpr uint32_t kAlpha9HeaderOffset = 0x0E0000;
 
+static_assert((kPackMp3MaxSize | kLapsSize | kPackJsonMaxSize | kPilotMaxSize) % kSector == 0, "whole sectors");
 static_assert(kPackMp3Offset + kPackMp3MaxSize == kLapsOffset, "the laps start right after pack.mp3");
 static_assert(kLapsOffset + kLapsSize == kPackJsonOffset, "pack.json starts right after the laps");
 static_assert(kPackJsonOffset + kPackJsonMaxSize == kHeaderOffset, "the header starts right after pack.json");

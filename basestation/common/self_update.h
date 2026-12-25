@@ -33,7 +33,6 @@ public:
     const char* why() const { return why_; }
     // Once the manifest is read: what the image is.
     const ota::Manifest& manifest() const { return manifest_; }
-    bool haveManifest() const { return step_ >= Step::Payload; }
 
 private:
     enum class Step : uint8_t { Header, Manifest, Payload, Done, Failed };

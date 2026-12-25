@@ -6,18 +6,17 @@
 #include <string.h>
 
 #include "form.h"
+#include "text_out.h"
 
 namespace detectjson {
 namespace {
 
 const char* boolText(bool b) { return b ? "true" : "false"; }
 
-size_t fitted(int n, size_t cap) { return n < 0 || (size_t)n >= cap ? 0 : (size_t)n; }
-
 // A level in wire units, or null while it is not known.
-int level(char* out, size_t cap, const char* key, float v) {
-    if (isnan(v)) return snprintf(out, cap, ",\"%s\":null", key);
-    return snprintf(out, cap, ",\"%s\":%.0f", key, (double)v);
+void level(TextOut& j, const char* key, float v) {
+    if (isnan(v)) j.add(",\"%s\":null", key);
+    else j.add(",\"%s\":%.0f", key, (double)v);
 }
 
 // A 0 or 1 field into *flag and `bit` of has; false if present but neither.
@@ -43,34 +42,26 @@ bool ranged(const char* form, const char* key, long lo, long hi, uint16_t* value
 }  // namespace
 
 size_t settings(const detect::Common& c, char* out, size_t cap) {
-    return fitted(snprintf(out, cap, "\"mode\":\"%s\",\"linked\":%s,\"adapt\":%s,\"sens\":%u,\"drop\":%u",
-                           detect::modeName(c.mode), boolText(c.linked), boolText(c.set.adapt), c.set.sens, c.drop),
-                  cap);
+    TextOut j{out, cap};
+    j.add("\"mode\":\"%s\",\"linked\":%s,\"adapt\":%s,\"sens\":%u,\"drop\":%u", detect::modeName(c.mode), boolText(c.linked),
+          boolText(c.set.adapt), c.set.sens, c.drop);
+    return j.length();
 }
 
 size_t seat(const detect::SeatView& v, char* out, size_t cap) {
-    size_t n = 0;
-    auto add = [&](int w) {
-        if (w < 0 || (size_t)w >= cap - n) {
-            n = cap;   // marks it as not fitting
-            return;
-        }
-        n += (size_t)w;
-    };
+    TextOut j{out, cap};
     const char* state = detect::stateName(v.state);
     const char* quote = state ? "\"" : "";
-    add(snprintf(out, cap, "{\"state\":%s%s%s,\"held\":%u,\"own\":%s,\"adapt\":%s,\"sens\":%u", quote,
-                 state ? state : "null", quote, v.held, boolText(v.own), boolText(v.set.adapt), v.set.sens));
-    if (n < cap) add(level(out + n, cap - n, "enter", v.enter));
-    if (n < cap) add(level(out + n, cap - n, "exit", v.exit));
-    if (n < cap) add(level(out + n, cap - n, "floor", v.floor));
-    if (n < cap) add(level(out + n, cap - n, "peak", v.peak));
-    if (n < cap) add(snprintf(out + n, cap - n, ",\"cal\":\"%s\"", detect::calName(v.cal)));
-    if (n < cap) {
-        if (v.hasCalAt) add(snprintf(out + n, cap - n, ",\"cal_at\":%llu}", (unsigned long long)(v.calAtUs / 1000)));
-        else add(snprintf(out + n, cap - n, ",\"cal_at\":null}"));
-    }
-    return n < cap ? n : 0;
+    j.add("{\"state\":%s%s%s,\"held\":%u,\"own\":%s,\"adapt\":%s,\"sens\":%u", quote, state ? state : "null", quote, v.held,
+          boolText(v.own), boolText(v.set.adapt), v.set.sens);
+    level(j, "enter", v.enter);
+    level(j, "exit", v.exit);
+    level(j, "floor", v.floor);
+    level(j, "peak", v.peak);
+    j.add(",\"cal\":\"%s\"", detect::calName(v.cal));
+    if (v.hasCalAt) j.add(",\"cal_at\":%llu}", (unsigned long long)(v.calAtUs / 1000));
+    else j.add(",\"cal_at\":null}");
+    return j.length();
 }
 
 const char* changeFromForm(const char* form, detect::Change* out) {

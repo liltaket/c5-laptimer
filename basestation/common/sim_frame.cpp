@@ -2,6 +2,8 @@
 
 #include <string.h>
 
+#include "../../firmware/src/bytes.h"
+
 namespace sim {
 namespace {
 constexpr uint8_t kHybridBit = 0x40;   // in the last content byte
@@ -23,14 +25,13 @@ bool decodeFollow(const uint8_t* data, size_t n, Follow* out) {
 }
 
 size_t encodeSpeed(uint32_t baud, uint8_t* out) {
-    for (unsigned b = 0; b < kSpeedBytes; ++b) out[b] = (uint8_t)(baud >> (8 * b));
+    bytes::put32(out, baud);
     return kSpeedBytes;
 }
 
 bool decodeSpeed(const uint8_t* data, size_t n, uint32_t* out) {
     if (n != kSpeedBytes) return false;
-    uint32_t baud = 0;
-    for (unsigned b = 0; b < kSpeedBytes; ++b) baud |= (uint32_t)data[b] << (8 * b);
+    const uint32_t baud = bytes::get32(data);
     for (uint32_t s : kSpeeds)
         if (s == baud) {
             *out = baud;
@@ -63,8 +64,7 @@ size_t encodeStatus(const Status& s, uint8_t* out) {
                              (uint8_t)s.ppm, (uint8_t)(s.ppm >> 8)};
     memcpy(out, head, sizeof head);
     const uint32_t counts[7] = {c.expected, c.received, c.gaps, c.longestGap, c.timesLost, c.syncs, c.failed};
-    for (unsigned i = 0; i < 7; ++i)
-        for (unsigned b = 0; b < 4; ++b) out[8 + 4 * i + b] = (uint8_t)(counts[i] >> (8 * b));
+    for (unsigned i = 0; i < 7; ++i) bytes::put32(out + 8 + 4 * i, counts[i]);
     return kStatusBytes;
 }
 
@@ -79,10 +79,7 @@ bool decodeStatus(const uint8_t* data, size_t n, Status* out) {
     out->ppm = (int16_t)(data[6] | data[7] << 8);
     elrs::Counts& c = out->counts;
     uint32_t* const counts[7] = {&c.expected, &c.received, &c.gaps, &c.longestGap, &c.timesLost, &c.syncs, &c.failed};
-    for (unsigned i = 0; i < 7; ++i) {
-        *counts[i] = 0;
-        for (unsigned b = 0; b < 4; ++b) *counts[i] |= (uint32_t)data[8 + 4 * i + b] << (8 * b);
-    }
+    for (unsigned i = 0; i < 7; ++i) *counts[i] = bytes::get32(data + 8 + 4 * i);
     return true;
 }
 

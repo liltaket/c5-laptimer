@@ -303,9 +303,9 @@ gate::State gateState() {
     race::snapshot(&s.race, &s.raceStartMs);
     int64_t utcMs;
     uint32_t errorMs;
-    if (gps::toUtcUs((int64_t)s.nowMs * 1000, &utcUs) && utcUs > 0) s.utcMs = (uint64_t)(utcUs / 1000);
+    if (gps::toUtcUs(nowUs - nowUs % 1000, &utcUs) && utcUs > 0) s.utcMs = (uint64_t)(utcUs / 1000);
     // As good as the base station takes it for: older, and it is left out.
-    else if (ntp::utc((int64_t)s.nowMs * 1000, &utcMs, &errorMs) && errorMs <= gate::kNtpErrorMs)
+    else if (ntp::utc(nowUs - nowUs % 1000, &utcMs, &errorMs) && errorMs <= gate::kNtpErrorMs)
         s.utcMs = (uint64_t)utcMs, s.utcNtp = true;
     static race::View session;   // this task only
     race::view(session);
@@ -402,7 +402,6 @@ void start(int64_t nowUs) {
     noiseCount = 0;
 }
 
-#if C5LT_LORA_TX
 // One packet to the base station, then receiving again.
 void send(const uint8_t* out, size_t n) {
     sx::TxResult tx;
@@ -414,7 +413,6 @@ void send(const uint8_t* out, size_t n) {
     }
     rxDone = false;
 }
-#endif
 
 // The rest of the timer, for its end of the link (timer_end.h).
 class Rest : public TimerEnd::Rest {
@@ -499,11 +497,9 @@ void followPairing() {
     isLent = keeper->lent();
     showPairing();
     if (!radio.ready()) return;
-#if C5LT_LORA_TX
     uint8_t out[sx::kMaxPayload];
     const size_t n = keeper->send(nowMs(), out, sizeof out);
     if (n) send(out, n);
-#endif
     if (keeper->waits() || !radio.ready()) return;
     const uint32_t khz = pairing::khz(timerEnd->channel(nowMs()));
     if (khz == radio.khz()) return;
@@ -527,9 +523,7 @@ void receive() {
         const TimerEnd::Heard h = timerEnd->hears(p.data, p.len, out, nowMs());
         shown.ours += h.ours;
         if (!h.n) continue;
-#if C5LT_LORA_TX
         send(out, h.n);
-#endif
         answered = true;
         if (h.poll) lastAnswerUs = esp_timer_get_time(), lastAnswerMs = nowMs() | 1;
         return;   // receiving again after it
@@ -698,7 +692,6 @@ bool beginUpdate(const uint8_t* manifest) {
 
 void snapshot(hw::Lora& out) {
     out = hw::Lora();
-    out.txEnabled = C5LT_LORA_TX;
     if (!lock) {
         out.state = "error";
         out.error = "no memory";
@@ -759,10 +752,6 @@ const char* pairFromPage(Pair what) {
 
 TxTest txTest() {
     TxTest r;
-#if !C5LT_LORA_TX
-    r.error = "this build does not transmit";
-    return r;
-#else
     if (!lock || !hal.spi) {
         r.error = "LoRa not running";
         return r;
@@ -809,7 +798,6 @@ TxTest txTest() {
     }
     xSemaphoreGive(lock);
     return r;
-#endif
 }
 
 void pass(uint8_t slot0Based, uint64_t peakMonoUs, uint16_t peak, uint16_t mhz) {

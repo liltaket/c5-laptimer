@@ -51,7 +51,7 @@ uint32_t numberOf(const uint8_t (&h)[kRecord], uint16_t* area) {
 Record decode(const uint8_t* b, uint32_t block) {
     Record r;
     const uint8_t kind = b[10] >> 4;
-    if (get32(b + 12) != crc32(b, 12, block) || kind < (uint8_t)Kind::Pass || kind > (uint8_t)Kind::Battery) return r;
+    if (get32(b + 12) != crc32(b, 12, block) || kind < (uint8_t)Kind::Pass || kind > (uint8_t)Kind::Owner) return r;
     r.kind = (Kind)kind;
     r.low = b[10] & 15;
     r.more = b[11];
@@ -177,6 +177,12 @@ Store::Wrote Store::write(const Record& r) {
             return Wrote::Yes;
         }
         ++failures_;
+        // If it stands there all the same, whole, it would be there twice.
+        const uint32_t at = block(now_) * kBlock + used_ * kRecord;
+        uint8_t b[kRecord];
+        if (flash_->read(at, b, sizeof b) && decode(b, now_).kind == Kind::None) continue;
+        memset(b, 0, sizeof b);
+        flash_->write(at, b, sizeof b);
     }
     return Wrote::Failed;
 }
@@ -260,13 +266,13 @@ bool Store::wipe(unsigned looks, bool alsoWrite) {
 
 bool Store::wipeSome() { return wipe(16, true) || (++failures_, false); }
 
-Place Store::before(Place at, Record* out) {
-    if (!flash_) return 0;
+int Store::before(Place* at, Record* out) {
+    if (!flash_) return -1;
     uint32_t number = now_;
     unsigned slot = used_;
-    if (at) {
-        const uint32_t n = at / 256;
-        if (n < number || (n == number && at % 256 < slot)) number = n, slot = at % 256;
+    if (*at) {
+        const uint32_t n = *at / 256;
+        if (n < number || (n == number && *at % 256 < slot)) number = n, slot = *at % 256;
     }
     for (;;) {
         if (number < oldest_) return 0;
@@ -274,32 +280,30 @@ Place Store::before(Place at, Record* out) {
             const Place place = number * 256 + slot;
             if (place <= cleared_) return 0;
             uint8_t b[kRecord];
-            if (!flash_->read(block(number) * kBlock + (slot + 1) * kRecord, b, sizeof b)) {
-                ++failures_;
-                continue;
-            }
+            if (!flash_->read(block(number) * kBlock + (slot + 1) * kRecord, b, sizeof b)) return ++failures_, -1;
             *out = decode(b, number);
-            if (out->kind != Kind::None) return place;
+            if (out->kind != Kind::None) return *at = place, 1;
         }
         --number;
         slot = kPerBlock;
     }
 }
 
-unsigned Store::run(Place at, Record* out, unsigned n, Place* first) {
+int Store::run(Place at, Record* out, unsigned n, Place* first) {
     unsigned k = 0;
     for (Place last = 0; k < n; ++k) {
-        at = before(at, &out[k]);
-        if (!at || (k && (after(at) != last || out[k].start != out[0].start))) break;
+        const int got = before(&at, &out[k]);
+        if (got < 0) return -1;
+        if (!got || (k && (after(at) != last || out[k].start != out[0].start))) break;
         if (!k) *first = at;
         last = at;
     }
-    return k;
+    return (int)k;
 }
 
-bool Store::all(void (*f)(void* me, Place at, const Record& r), void* me) {
+bool Store::all(void (*f)(void* me, Place at, const Record& r), void* me, Place block) {
     if (flash_)
-        for (uint32_t n = oldest_; n <= now_; ++n)
+        for (uint32_t n = block ? block / 256 : oldest_; n <= (block ? block / 256 : now_); ++n)
             if (!each(n, [&](unsigned slot, bool, const Record& r) {
                     if (r.kind != Kind::None) f(me, n * 256 + slot, r);
                 }))

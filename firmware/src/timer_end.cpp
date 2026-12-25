@@ -224,7 +224,7 @@ size_t TimerEnd::poll(const gate::Poll& q, uint8_t (&reply)[sx::kMaxPayload], ui
     // A seat request waits until the scan has applied the changes queued
     // before it, a race request until its reply can go out, and a seat
     // change until it can be queued: not done yet, so the base sends it again.
-    if (carried && station_.answers(q, s)) station_.done(q);
+    if (carried && (why != Refusal::None || station_.answers(q, s))) station_.done(q);
     if (carried && why != Refusal::None) station_.refuse(q, why);
     const size_t n = station_.reply(q, s, seq_++, reply, sizeof reply);
     rest_.guard(false);

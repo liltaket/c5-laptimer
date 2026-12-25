@@ -12,12 +12,13 @@ struct PowerCut {};
 
 struct FakeFlash : laps::Flash {
     std::vector<uint8_t> bytes;
-    unsigned writes = 0, erases = 0;
+    unsigned writes = 0, erases = 0, reads = 0;
     bool outside = false;
     long cutAfter = -1;            // bytes written or erased until the power goes, -1: never
     unsigned refuse = 0;           // this many writes fail
     uint32_t stuckAt = ~0u;        // a byte that cannot be cleared
     bool eraseFails = false, readFails = false;
+    unsigned readsLeft = ~0u;      // so many go well, the rest fail
     uint32_t dirtyAt = ~0u;        // a byte that an erase leaves cleared
 
     explicit FakeFlash(unsigned blocks, uint8_t with = 0xFF) : bytes(blocks * laps::kBlock, with) {}
@@ -32,7 +33,9 @@ struct FakeFlash : laps::Flash {
     }
     uint32_t size() const override { return (uint32_t)bytes.size(); }
     bool read(uint32_t at, void* out, size_t n) override {
-        if (!in(at, n) || readFails) return false;
+        ++reads;
+        if (!in(at, n) || readFails || !readsLeft) return false;
+        if (readsLeft != ~0u) --readsLeft;
         memcpy(out, &bytes[at], n);
         return true;
     }

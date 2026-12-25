@@ -626,10 +626,12 @@ esp_err_t savedLaps(httpd_req_t* req) {
         laps::Record r;
         to.add(",\"laps\":[");
         unsigned n = 0;
-        for (; n < kPassesPerAnswer && laplog::before(&at, &r); ++n) {
+        int got = 1;
+        for (; n < kPassesPerAnswer && (got = laplog::before(&at, &r)) > 0; ++n) {
             lapjson::record(at, r, out, sizeof out);
             to.add("%s%s", n ? "," : "", out);
         }
+        if (got < 0) return ESP_FAIL;   // the connection closes: the page sees an error
         to.add("],\"more\":%s", n == kPassesPerAnswer ? "true" : "false");
     }
     to.add("}");

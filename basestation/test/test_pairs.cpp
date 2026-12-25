@@ -74,7 +74,7 @@ struct BaseStore : base::Pairs::Keep {
     Bytes &pair = places[0], &pending = places[Pairs::kPending];
     std::string owner;
     uint8_t use = 0xFF;
-    bool full = false;
+    bool full = false, noUse = false;
     size_t load(unsigned at, uint8_t (&out)[Pairs::kStored]) override {
         const size_t n = places[at].size();
         if (n) memcpy(out, places[at].data(), n < sizeof out ? n : sizeof out);
@@ -82,7 +82,7 @@ struct BaseStore : base::Pairs::Keep {
     }
     bool save(unsigned at, const uint8_t* r, size_t n) override { return full ? false : (places[at].assign(r, r + n), true); }
     uint8_t loadUse() override { return use; }
-    bool saveUse(uint8_t at) override { return full ? false : (use = at, true); }
+    bool saveUse(uint8_t at) override { return full || noUse ? false : (use = at, true); }
     void loadOwner(char (&name)[pairing::kOwnerBytes + 1]) override { snprintf(name, sizeof name, "%s", owner.c_str()); }
     bool saveOwner(const char* name) override { return full ? false : (owner = name, true); }
 };
@@ -242,8 +242,9 @@ struct Timer : TimerEnd::Rest {   // as lora.cpp has it
         if (notNow) return --notNow, false;
         *p = gate::SavedPage();
         p->before = before, p->area = laps->area(), p->clearing = laps->clearing();
-        p->count = (uint8_t)laps->run(before, p->records, gate::kSavedPerReply, &p->first);
-        return true;
+        const int n = laps->run(before, p->records, gate::kSavedPerReply, &p->first);
+        p->count = (uint8_t)n;
+        return n >= 0;
     }
     bool savesModes() override { return modes; }
     bool modesPage(laps::Place before, gate::SavedPage* p) override {
@@ -251,8 +252,9 @@ struct Timer : TimerEnd::Rest {   // as lora.cpp has it
         CHECK(!inRound);
         *p = gate::SavedPage();
         p->before = before, p->area = modes->area();
-        p->count = (uint8_t)modes->run(before, p->records, gate::kSavedPerReply, &p->first);
-        return true;
+        const int n = modes->run(before, p->records, gate::kSavedPerReply, &p->first);
+        p->count = (uint8_t)n;
+        return n >= 0;
     }
     bool loseClear = false;   // its power goes before the clear is on flash
     void clearSaved(laps::Place to) override { CHECK(loseClear || laps->clear(to, boot) == laps::Store::Wrote::Yes); }
@@ -301,12 +303,12 @@ struct Set {   // a base station, as its main.cpp has it
         crew.reset();
         link.reset(new base::Link);
         link->setRun(rnd() | 1);
-        CHECK(copy.begin(flash, rnd()));
+        pairs.reset(new base::Pairs(*link, random, store));
+        CHECK(copy.begin(flash, rnd(), pairs.get()));
         link->keepLaps(copy);
-        CHECK(modes.begin(modesFlash, rnd()));
+        CHECK(modes.begin(modesFlash, rnd(), pairs.get()));
         link->keepModes(modes);
         updater.reset(new base::Updater(*link, key));
-        pairs.reset(new base::Pairs(*link, random, store));
         pairs->begin(now);
         crew.reset(new base::Crew(*link, *pairs, random, freeBytes));
         sending = false;
@@ -679,9 +681,9 @@ static void sameChannel() {
         ++chosen[khz];
         w.busy = {{khz, 1900}};
         u.start(w.now);
-        CHECK(w.pair(s, u) && w.linked(s, u, 20000) && s.khz == khz && u.khz == khz);
-        for (const uint32_t end = w.now + 20000; w.now < end && !(s.crew->of(7) && s.crew->of(7)->linkUp(w.now));) w.step();
-        CHECK(s.crew->of(7) && s.crew->of(7)->linkUp(w.now) && s.link->linkUp(w.now));
+        CHECK(w.pair(s, u) && w.linked(s, t, 20000) && s.khz == khz);
+        for (const uint32_t end = w.now + 20000; w.now < end && !(s.crew->of(8) && s.crew->of(8)->linkUp(w.now));) w.step();
+        CHECK(s.crew->of(8) && s.crew->of(8)->linkUp(w.now) && s.link->linkUp(w.now) && u.khz == khz);
     }
     CHECK(chosen.size() > 1);
     // From before, on two channels: where most are, else where the one in use is.
@@ -1699,6 +1701,12 @@ static void unsentOverALoan() {
     CHECK(s.unsent() == gate::Station::kKept && s.waiting() == gate::Station::kKept);
 }
 
+static std::string idText(uint32_t id) {
+    char s[9];
+    snprintf(s, sizeof s, "%08lX", (unsigned long)id);
+    return s;
+}
+
 // The laps saved on the timer: copied, told, forgotten in both, and only its
 // owner's.
 static void savedLaps(unsigned loss) {
@@ -1729,13 +1737,21 @@ static void savedLaps(unsigned loss) {
     CHECK(w.pair(a, t) && w.linked(a, t, 30000));
     // An older timer has none: said so, and nothing is asked.
     w.run(120000);
-    CHECK(has(get(a, ""), "{\"saved\":{\"works\":true,\"laps\":0,\"all\":false,\"clearing\":false,\"area\":0,\"newest\":0}}"));
-    CHECK(has(post(a, "clear=5", 400), "the timer saves no laps"));
+    const std::string whose = "&timer=" + idText(t.id);
+    CHECK(has(get(a, ""), ("{\"timer_id\":\"" + idText(t.id) + "\",\"saved\":{\"works\":true,\"laps\":0,").c_str()) && has(get(a, ""), "\"all\":false,\"clearing\":false,\"area\":0,\"newest\":0}}"));
+    CHECK(has(post(a, "clear=5&area=0" + whose, 400), "the timer saves no laps"));
+    // Asked all the same: refused once, and not asked again and again.
+    for (const uint8_t cmd : {gate::kCmdGetSaved, gate::kCmdGetModes}) {
+        const uint8_t newest4[4] = {};
+        CHECK(a.link->command(cmd, newest4, sizeof newest4, w.now, true) && a.link->pendingCommands());
+        w.run(loss ? 9000 : 2500);
+        CHECK(!a.link->pendingCommands() && a.link->failed(cmd));
+    }
     t.laps = &store;
     t.notNow = 3;
     // It says that it has them before they are read: how many are not known.
     std::string why;
-    for (const uint32_t end = w.now + 60000; w.now < end && !has(why, "not read yet"); w.run(100)) why = post(a, "clear=5", 400);
+    for (const uint32_t end = w.now + 60000; w.now < end && !has(why, "not read yet"); w.run(100)) why = post(a, "clear=5&area=0" + whose, 400);
     CHECK(has(why, "the timer's laps are not read yet"));
     CHECK(until(a, "\"laps\":100,\"all\":true,\"clearing\":false,\"area\":41,", 300000));
     const std::string newest = get(a, "before=0");
@@ -1744,10 +1760,14 @@ static void savedLaps(unsigned loss) {
     CHECK(has(newest, text) && has(newest, "\"n\":61,") && !has(newest, "\"n\":60,") && has(newest, "\"more\":true") && !has(newest, "gap"));
     // Not one of them has come out as a pass.
     CHECK(!a.link->passCount() && !has(w.api(a, "GET", "", 200, "/api/state"), "\"peak\":900"));
-    snprintf(text, sizeof text, "clear=%lu", (unsigned long)store.newest() + 1);
+    snprintf(text, sizeof text, "clear=%lu&area=41%s", (unsigned long)store.newest() + 1, whose.c_str());
     CHECK(has(post(a, text, 400), "newer than any here") && has(get(a, ""), "\"clearing\":false"));
+    // Of another area, or without saying whose: nothing is forgotten.
+    snprintf(text, sizeof text, "clear=%lu&area=40%s", (unsigned long)store.newest(), whose.c_str());
+    CHECK(has(post(a, text, 400), "saved laps anew") && has(get(a, ""), "\"clearing\":false"));
+    CHECK(has(post(a, "clear=5" + whose, 400), "need clear=<newest>&area=<area>") && has(post(a, "clear=5&area=41", 400), "need timer=<id>"));
     // Those the page saw go, one flown since stays.
-    snprintf(text, sizeof text, "clear=%lu", (unsigned long)store.newest());
+    snprintf(text, sizeof text, "clear=%lu&area=41%s", (unsigned long)store.newest(), whose.c_str());
     fly(1);
     t.inRound = true;
     w.run(loss ? 30000 : 6000);   // until it is known here
@@ -1780,7 +1800,7 @@ static void savedLaps(unsigned loss) {
     CHECK(until(a, "\"laps\":21,\"all\":true", 120000));
     a.start(w.now);
     CHECK(has(get(a, ""), "\"laps\":21,\"all\":false") && has(get(a, "before=0"), "\"n\":121,"));
-    CHECK(has(post(a, "clear=5", 400), "does not answer"));
+    CHECK(has(post(a, "clear=5&area=41" + whose, 400), "does not answer"));
     CHECK(until(a, "\"laps\":21,\"all\":true", 120000));
     // Whoever borrows it gets none of them, and cannot forget them either.
     Set& b = w.add();
@@ -1994,8 +2014,8 @@ static void savedFails() {
     for (unsigned times : {1u, 2u}) {
         fly(5);
         w.run(130000);
-        char text[40];
-        snprintf(text, sizeof text, "clear=%lu", (unsigned long)store.newest());
+        char text[60];
+        snprintf(text, sizeof text, "clear=%lu&area=%u&timer=%s", (unsigned long)store.newest(), store.area(), idText(t.id).c_str());
         t.loseClear = true;
         w.api(a, "POST", text, 200, "/api/laps");
         for (unsigned k = 0; k < times; ++k) {
@@ -2135,8 +2155,8 @@ static void savedModes(unsigned loss) {
     CHECK(w.pair(a, t) && w.linked(a, t, 30000));
     // An older timer has none: said so, and nothing is asked.
     w.run(120000);
-    CHECK(get(a, "") == "{\"log\":{\"works\":true,\"all\":false,\"newest\":0}}" && !t.modesAsked);
-    CHECK(get(a, "before=0") == "{\"log\":{\"works\":true,\"all\":false,\"newest\":0},\"items\":[],\"more\":false}");
+    CHECK(get(a, "") == "{\"timer_id\":\"00000007\",\"log\":{\"works\":true,\"all\":false,\"newest\":0}}" && !t.modesAsked);
+    CHECK(get(a, "before=0") == "{\"timer_id\":\"00000007\",\"log\":{\"works\":true,\"all\":false,\"newest\":0},\"items\":[],\"more\":false}");
     t.modes = &store;
     CHECK(until(a, "", "\"all\":true", 300000));
     char text[200];
@@ -2152,9 +2172,9 @@ static void savedModes(unsigned loss) {
     struct Mine : modejson::Log {
         laps::Store& store;
         explicit Mine(laps::Store& s) : store(s) {}
-        unsigned read(laps::Place at, laps::Placed* out, unsigned n) override {
-            unsigned k = 0;
-            while (k < n && (out[k].at = store.before(at, &out[k].r))) at = out[k++].at;
+        int read(laps::Place at, laps::Placed* out, unsigned n) override {
+            int k = 0;
+            while (k < (int)n && store.before(&at, &out[k].r) > 0) out[k++].at = at;
             return k;
         }
         bool all(void (*f)(void*, laps::Place, const laps::Record&), void* me) override { return store.all(f, me); }
@@ -2211,7 +2231,7 @@ static void savedModes(unsigned loss) {
     const uint8_t args[4] = {};
     CHECK(b.link->command(gate::kCmdGetModes, args, sizeof args, w.now, true));
     w.run(8000);
-    CHECK(get(b, "before=0") == "{\"log\":{\"works\":true,\"all\":false,\"newest\":0},\"items\":[],\"more\":false}" && t.modesAsked == lent);
+    CHECK(get(b, "before=0") == "{\"timer_id\":\"00000007\",\"log\":{\"works\":true,\"all\":false,\"newest\":0},\"items\":[],\"more\":false}" && t.modesAsked == lent);
     CHECK(has(get(a, "before=0"), "\"why\":\"restart\""));
 }
 
@@ -2260,6 +2280,60 @@ static void takingFails() {
         CHECK(w.linked(a, t, 60000));
         w.run(62000);
     }
+}
+
+// What is saved here is told as the timer's it is, and as nobody's until that
+// is known: not the other's, which is all there is.
+static void savedWhose() {
+    Timer t(7), u(8);
+    FakeFlash flash[4] = {FakeFlash(32), FakeFlash(32), FakeFlash(14), FakeFlash(14)};
+    laps::Store store[4];
+    for (int i = 0; i < 4; ++i) {
+        CHECK(store[i].begin(flash[i], 10 * i + 10));
+        while (store[i].wantsErase(2)) CHECK(store[i].eraseOne());
+    }
+    for (uint16_t n = 1; n <= 60; ++n) CHECK(store[0].write(laps::passRecord(t.boot, n, 2, n * 1000u, 900, 5806)) == laps::Store::Wrote::Yes);
+    for (uint16_t n = 1; n <= 10; ++n) CHECK(store[1].write(laps::passRecord(u.boot, n, 2, n * 1000u, 900, 5806)) == laps::Store::Wrote::Yes);
+    modes::Now awake;
+    awake.mode = modes::Mode::Awake, awake.why = modes::Why::Start, awake.battery.mv = 3600;
+    CHECK(store[2].write(modes::record(laps::Kind::Mode, t.boot, 0, awake)) == laps::Store::Wrote::Yes);
+    awake.battery.mv = 4100;
+    CHECK(store[3].write(modes::record(laps::Kind::Mode, u.boot, 0, awake)) == laps::Store::Wrote::Yes);
+    World w;
+    w.timers = {&t, &u};
+    Set& a = w.add();
+    const auto laps = [&](int want = 200) { return w.api(a, "GET", "before=0", want, "/api/laps"); };
+    const auto modes = [&](int want = 200) { return w.api(a, "GET", "before=0", want, "/api/modes"); };
+    const auto until = [&](const auto& get, const char* text) {
+        for (const uint32_t end = w.now + 400000; w.now < end; w.run(100))
+            if (has(get(), text)) return true;
+        return printf("  not \"%s\": %s\n", text, get().c_str()), false;
+    };
+    CHECK(w.pair(a, t) && w.linked(a, t, 30000));
+    t.laps = &store[0], t.modes = &store[2];
+    CHECK(until(laps, "{\"timer_id\":\"00000007\",\"saved\":{\"works\":true,\"laps\":60,\"all\":true,\"clearing\":false,\"area\":11,"));
+    CHECK(until(modes, "\"all\":true") && has(modes(), "{\"timer_id\":\"00000007\",\"log\":{\"works\":true,") && has(modes(), "\"mv\":3600,"));
+    CHECK(w.pairUse(a, u) && w.linked(a, u, 30000));
+    const char* none = "{\"timer_id\":\"00000008\",\"saved\":{\"works\":true,\"laps\":0,\"all\":false,\"clearing\":false,\"area\":0,\"newest\":0},\"laps\":[],\"more\":false}";
+    const char* noModes = "{\"timer_id\":\"00000008\",\"log\":{\"works\":true,\"all\":false,\"newest\":0},\"items\":[],\"more\":false}";
+    w.run(120000);
+    CHECK(laps() == none && modes() == noModes);   // it has none that it tells of
+    u.laps = &store[1], u.modes = &store[3];
+    CHECK(until(laps, "\"laps\":10,\"all\":true,\"clearing\":false,\"area\":21,") && until(modes, "\"all\":true") && has(modes(), "\"mv\":4100,") && !has(modes(), "\"mv\":3600,"));
+    // The base station starts again, and no timer is near.
+    w.timers.clear();
+    a.start(w.now);
+    w.run(20000);
+    CHECK(has(laps(), "{\"timer_id\":\"00000008\",\"saved\":{\"works\":true,\"laps\":10,\"all\":false,\"clearing\":false,\"area\":21,") && has(laps(), "\"n\":10,"));
+    CHECK(has(modes(), "\"mv\":4100,") && has(modes(), "\"all\":false"));
+    w.post(a, "do=use&id=00000007");
+    CHECK(has(laps(), "{\"timer_id\":\"00000007\",\"saved\":{\"works\":true,\"laps\":60,\"all\":false,\"clearing\":false,\"area\":11,") && has(laps(), "\"n\":60,"));
+    CHECK(has(modes(), "{\"timer_id\":\"00000007\",") && has(modes(), "\"mv\":3600,") && !has(modes(), "\"mv\":4100,"));
+    // Not read is not "none".
+    a.flash.readFails = a.modesFlash.readFails = true;
+    CHECK(has(laps(500), "could not be read") && has(modes(500), "could not be read"));
+    a.flash.readFails = a.modesFlash.readFails = false;
+    CHECK(has(laps(), "\"n\":60,") && has(modes(), "\"mv\":3600,"));
 }
 
 // Several timers on one base station: one is in use, and what the page has is
@@ -2318,6 +2392,33 @@ static void several() {
     CHECK(w.pair(s, t) && w.linked(s, t, 20000) && s.store.use == 0 && same(s.store.pair, t.store.record));
 }
 
+// The pair is stored, and what was to be written after it is not: after a
+// restart the timer is there all the same, and the next one can be added.
+static void halfStored() {
+    Timer t(7), u(8);
+    World w;
+    w.timers = {&t, &u};
+    Set& s = w.add();
+    CHECK(w.pair(s, t) && w.linked(s, t, 20000));
+    s.store.pending = s.store.pair;
+    s.start(w.now);
+    CHECK(s.store.pending.empty() && w.linked(s, t, 20000));
+    // With another key it is another pair: that one waits still.
+    const Bytes other = stored(7, 3);
+    CHECK(other != s.store.pair);
+    s.store.pending = other;
+    s.start(w.now);
+    CHECK(s.store.pending == other && same(s.store.pair, t.store.record));
+    w.post(s, "do=cancel&alone=1");
+    // Which one is in use could not be stored: told.
+    w.timers = {&u};
+    w.run(120000);
+    s.store.noUse = true;
+    w.pair(s, u);
+    CHECK(has(w.get(s), "could not store that it is the one in use") && s.pairs->inUse() == u.id);
+    s.store.noUse = false;
+}
+
 // One that is paired takes the count of the laps from none that works: it is
 // followed beside that one.
 static void addedBeside() {
@@ -2373,9 +2474,7 @@ static void addedBeside() {
         // The base station starts again before it has taken note that it is done.
         s.store.pending = s.store.places[0];
         s.start(w.now);
-        CHECK(uses(1) && has(w.get(s), "\"pending\":\"00000007\"") && w.linked(s, u, 60000));
-        w.post(s, "do=add");
-        CHECK(w.until(s, "\"step\":\"added\"", 40000) && uses(1) && s.store.pending.empty() && same(s.store.pair, t.store.record) && w.linked(s, u, 60000) && beside(t));
+        CHECK(uses(1) && s.store.pending.empty() && same(s.store.pair, t.store.record) && w.linked(s, u, 60000) && beside(t));
     }
 }
 
@@ -2612,11 +2711,6 @@ static void followed(unsigned loss, float snr) {
     }
 }
 
-static std::string idText(uint32_t id) {
-    char s[9];
-    snprintf(s, sizeof s, "%08lX", (unsigned long)id);
-    return s;
-}
 
 static std::string between(const std::string& s, const char* from, const char* to) {
     const size_t a = s.find(from);
@@ -2653,6 +2747,73 @@ static void eachOnesLevels() {
     c.w.run(60000);
     const std::string e = entry(1);
     CHECK(has(e, "\"up\":false") && has(e, pct[1].c_str()) && std::atoi(between(e, "\"age\":", ",").c_str() + 6) > 59000);
+}
+
+// A request says which timer it means. Another one is in use by then: it is
+// refused, and nothing is done to that one.
+static void whichTimer() {
+    Course c({1, 1});
+    CHECK(c.allUp(30000));
+    FakeFlash flash(32);
+    laps::Store store;
+    CHECK(store.begin(flash, 42));
+    while (store.wantsErase(4)) CHECK(store.eraseOne());
+    for (unsigned i = 1; i <= 30; ++i) CHECK(store.write(laps::passRecord(9, i, 2, i * 1000u, 900, 5806)) == laps::Store::Wrote::Yes);
+    Timer &in = *c.timers[c.s->store.use], &other = *c.timers[1 - c.s->store.use];
+    in.laps = &store;
+    const auto ask = [&](const char* method, const char* path, const std::string& form, int want) { return c.w.api(*c.s, method, form, want, path); };
+    const std::string its = "timer=" + idText(in.id), others = "timer=" + idText(other.id), now = "\"timer_id\":\"" + idText(in.id) + "\"";
+    for (const uint32_t end = c.w.now + 300000; c.w.now < end && !has(ask("GET", "/api/laps", its, 200), "\"laps\":30,\"all\":true");) c.w.run(100);
+    const std::string clear = "clear=" + std::to_string(store.newest()) + "&area=" + std::to_string(store.area()) + "&";
+    const auto refused = [&](const std::string& r, const char* why) { return has(r, why) && has(r, "\"other_timer\":true,") && has(r, now.c_str()); };
+    for (const std::string& wrong : {others, std::string("timer="), std::string("timer=1234"), its + "0", std::string("timer=00000000")}) {
+        for (const char* path : {"/api/laps", "/api/modes", "/api/time", "/api/ota"}) CHECK(refused(ask("GET", path, wrong, 400), "another timer is in use now"));
+        CHECK(refused(ask("POST", "/api/laps", clear + wrong, 400), "another timer is in use now"));
+        CHECK(refused(ask("POST", "/api/ota", "action=start&" + wrong, 400), "another timer is in use now"));
+        CHECK(refused(ask("POST", "/api/ota", "action=cancel&" + wrong, 400), "another timer is in use now"));
+        if (wrong != others) CHECK(refused(ask("POST", "/api/cmd", "cmd=stop&" + wrong, 400), "no such timer"));
+    }
+    CHECK(refused(ask("POST", "/api/laps", clear, 400), "need timer=<id>") && refused(ask("POST", "/api/ota", "action=start", 400), "need timer=<id>"));
+    c.w.run(20000);
+    CHECK(store.passes() == 30 && !store.clearing() && has(ask("GET", "/api/laps", its, 200), "\"clearing\":false"));
+    for (const char* path : {"/api/laps", "/api/ota"}) CHECK(has(ask("GET", path, its, 200), now.c_str()));
+    CHECK(has(ask("POST", "/api/ota", "action=start&" + its, 400), "\"error\":") && !has(ask("POST", "/api/ota", "action=start&" + its, 400), "other_timer"));
+    // The one meant.
+    CHECK(has(ask("POST", "/api/laps", clear + its, 200), "\"ok\":true"));
+    for (const uint32_t end = c.w.now + 60000; c.w.now < end && !store.clearing();) c.w.run(100);
+    CHECK(store.clearing());
+}
+
+// A round on another timer than the one in use keeps the radio here too.
+static void roundBeside() {
+    Course c({1, 1});
+    CHECK(c.allUp(30000));
+    Timer &in = *c.timers[c.s->store.use], &other = *c.timers[1 - c.s->store.use];
+    const auto held = [&](bool on) {
+        const char* why = c.s->gate().simAgainst(false, c.w.now);
+        CHECK(on == !!c.s->crew->raceHold(c.w.now) && on == !!why && (!on || has(why, "on another timer")));
+        const std::string ota = c.w.api(*c.s, "POST", "action=start&timer=" + idText(in.id), 400, "/api/ota");
+        CHECK(on == has(ota, "on another timer"));
+        for (const char* what : {"do=find", "do=aside", "do=forget&id=0000000B", "do=blink&id=0000000B"})
+            if (on) CHECK(has(c.w.api(*c.s, "POST", what, 400), "on another timer"));
+    };
+    held(false);
+    c.w.api(*c.s, "POST", "cmd=start&delay=2000&timer=" + idText(other.id), 200, "/api/cmd");
+    held(true);   // before the timer has it, too
+    other.inRound = true;
+    c.w.run(10000);
+    CHECK(c.s->crew->of(other.id)->race() == gate::kRaceRunning && c.s->link->race() == gate::kRaceStopped);
+    held(true);
+    c.w.api(*c.s, "POST", "cmd=stop&timer=" + idText(other.id), 200, "/api/cmd");
+    other.inRound = false;
+    c.w.run(10000);
+    held(false);
+    // Whoever wants to see it takes it in use.
+    c.w.api(*c.s, "POST", "cmd=start&delay=2000&timer=" + idText(other.id), 200, "/api/cmd");
+    other.inRound = true;
+    c.w.run(10000);
+    c.w.post(*c.s, "do=use&id=" + idText(other.id));
+    CHECK(c.s->pairs->inUse() == other.id && !c.s->crew->raceHold(c.w.now) && c.s->link->raceHold());
 }
 
 // Another of those followed is taken in use, at any moment and again and again,
@@ -2694,7 +2855,8 @@ static void changedOver(unsigned n, unsigned loss, float snr, bool silent, bool 
         CHECK(c.s->pairs->inUse() == c.timers[use]->id && c.link(use) == c.s->link.get());
         for (unsigned i = 0; i < n; ++i) CHECK(c.up(i) == up[i]);
         const std::string state = c.w.api(*c.s, "GET", "since=0", 200, "/api/state");
-        CHECK(has(state, ("\"run\":" + std::to_string(c.link(use)->passRun())).c_str()));
+        CHECK(has(state, ("{\"via\":\"gate\",\"timer_id\":\"" + idText(c.timers[use]->id) + "\",\"run\":" + std::to_string(c.link(use)->passRun())).c_str()));
+        CHECK(has(c.w.api(*c.s, "GET", "", 200, "/api/laps"), ("{\"timer_id\":\"" + idText(c.timers[use]->id) + "\"").c_str()));
     }
     for (const uint32_t to = c.w.now + 20000; c.w.now < to;) c.step();
     if (round) {   // to it, and then no other before the round is over
@@ -3864,12 +4026,15 @@ int main(int argc, char** argv) {
     savedModes(15);
     takingFails();
     several();
+    halfStored();
     addedBeside();
     followed(0, -2);
     followed(0, 9);
     followed(10, -2);
     followed(10, 9);
     whichFollowed();
+    whichTimer();
+    roundBeside();
     eachOnesLevels();
     changedOver(2, 0, 9, false, false);
     changedOver(2, 10, 9, false, false);

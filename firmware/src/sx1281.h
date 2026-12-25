@@ -99,8 +99,6 @@ public:
     // Receive. lnaOn drives RXEN; off is only for comparing the two.
     bool startReceive(bool lnaOn);
     bool rssi(float* dbm);
-    // After startReceive(). False if nothing good arrived in time.
-    bool receive(Packet& out, uint32_t timeoutMs);
     // After startReceive(), without waiting: 1 a packet is in out, 0 nothing
     // (yet), -1 the chip did not answer (error()). A packet with a bad CRC or
     // header is dropped and counted. A header error may also be noise taken

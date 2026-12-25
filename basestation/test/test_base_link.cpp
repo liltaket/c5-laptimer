@@ -710,6 +710,10 @@ static void testRaceSession() {
     // The longest refusal arrives whole.
     s = a.api("POST", "/api/cmd", "cmd=format&laps=99", &status);
     CHECK(has(s, "{\"ok\":false,\"error\":\"out of range") && has(s, "min_lap_ms 0-60000\"}") && status == 400);
+    // An answer that does not fit is none, never a cut one.
+    char small[64];
+    size_t n = 1;
+    CHECK(a.link.api("POST", "/api/cmd", "cmd=format&laps=99", a.now, small, sizeof small, &n) == 500 && n == 0);
     a.run(1000);
     CHECK(t.session.format().laps == 2 && !t.session.format().holeshot && t.session.format().minLapDs == 50);
     s = a.api("GET", "/api/state", "");

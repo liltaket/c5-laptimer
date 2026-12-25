@@ -20,6 +20,7 @@ it on every push.
 | `test_detect_json.cpp` | the `detect` JSON and its commands from a form (`detect_json.cpp`) |
 | `test_laprf_usb.cpp` | the LapRF endpoint (`laprf_usb.cpp`), finding passes with a plain threshold (`threshold_finder.h`) |
 | `test_laprf_outbox.cpp` | LapRF output queue and passing resend (`laprf_outbox.cpp`) |
+| `test_laprf_tcp.cpp` | the LapRF server itself (`laprf_tcp.cpp`) with real connections: clients that come and go, send nonsense, never read or are replaced |
 | `test_boot_policy.cpp` | keeping a new image, safe mode, restarts (`boot_policy.cpp`) |
 | `test_direct_dhcp.cpp` | direct-cable DHCP mode (`direct_dhcp.cpp`) |
 | `test_mdns.cpp` | mDNS queries and answers for the timer's name (`mdns.cpp`) |
@@ -31,6 +32,7 @@ it on every push.
 | `test_keeper.cpp` | what a timer hears without an owner, with one, lent and with a damaged record, when it can be paired, and how a pair or a loan ends; random numbers; a POST's origin (`keeper.cpp`, `pair_record.cpp`, `rng.cpp`, `origin.h`) |
 | `test_pair_store.cpp` | the stored pairs at both ends when the storage fails, and the seed of the random numbers (`pair_esp.cpp`, `../basestation/station/src/pair_store.cpp`, `rng.cpp`) |
 | `test_pair_page.cpp` | `/api/pair` on the timer, and that a POST from another site's page is refused (`pair_api.cpp`, `web_handler.cpp`, with `http_stub.h` for ESP-IDF) |
+| `test_power_faults.cpp` | the battery cut-off, the charge limits and rest (`power.cpp`, `saving.cpp`, `rest.cpp`) against a model of the charger that is silent, reads wrong or jumps, with cables in and out and starts in the middle (with `power_stub.h` for ESP-IDF) |
 | `test_no_ethernet.cpp` | a timer whose W5500 does not start: settings still work, and a hundred tries leave the memory as it was; the same for the time server's task (`eth.cpp`, `webui.cpp`, `ntp.cpp`, with `ethernet_stub.h` for ESP-IDF) |
 | `test_gps.cpp` | NMEA parsing, the timer clock against the time pulse, UBX frames and the receiver setup (`gps_nmea.cpp`, `gps_ubx.cpp`) |
 | `test_power.cpp` | charger readings and the low-battery cut-off (`power_logic.cpp`) |
@@ -42,7 +44,9 @@ it on every push.
 | `test_lap_store.cpp` | the laps on flash (`lap_store.cpp`): power lost at any write, bad blocks, wear, clearing |
 | `test_lap_saver.cpp` | when they are written and room is erased (`lap_saver.cpp`), and `/api/laps` (`lap_json.cpp`) |
 | `test_mode_saver.cpp` | the power modes on flash (`mode_saver.cpp`): changes, starts that ended without a word, a flat battery, wear; and `/api/modes` (`mode_json.cpp`) |
+| `test_lend.cpp` | the scan stepping aside for the tasks below it (`lend.cpp`), with a task above it coming in at every microsecond |
 | `test_race.cpp` | the timer's own race: laps, the end of a round, auto-start (`race_logic.h`) |
+| `test_race_tasks.cpp` | the race (`race.cpp`) with another task in it at every place where the lock is free |
 | `test_rough_signal.cpp` | the whole pass detection on bad signals: Wi-Fi, readings that jump, stick or are missing, neighbours, slow and very fast passes, seats changed in the middle; missed, false and double passes |
 | `test_rough_client.cpp` | LapRF clients that send rubbish, read nothing and vanish, against the core and its queue: each pass comes once or is counted |
 | `test_rough_race.cpp` | the race session with everything in any order, against a second count of the laps (`race_logic.h`) |

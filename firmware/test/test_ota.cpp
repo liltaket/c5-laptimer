@@ -7,10 +7,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <atomic>
+#include <chrono>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "gate_link.h"
+#include "third_party/monocypher/monocypher-ed25519.h"
 #include "ota_device.h"
 #include "ota_manifest.h"
 #include "ota_proto.h"
@@ -314,6 +318,62 @@ static void testUpdate(const Bytes& manifest, const Bytes& payload, unsigned los
     CHECK(p.confirms == 1 && !after.info().onTrial && after.info().confirmed);
     cmd(after, gate::kCmdOtaConfirm);
     CHECK(p.confirms == 1);
+}
+
+// The radio's task and the worker, at once, as on the timer: a piece may be
+// sent again just when the worker is done with it.
+static void testTwoTasks() {
+    // More pieces than the ring holds: zlib with one stored block.
+    Bytes image(30000), payload = {0x78, 0x01, 0x01, 30000 & 0xFF, 30000 >> 8, ~30000 & 0xFF, ~30000 >> 8 & 0xFF};
+    for (uint8_t& b : image) b = (uint8_t)rnd();
+    payload.insert(payload.end(), image.begin(), image.end());
+    uint32_t one = 1, two = 0;   // Adler-32
+    for (uint8_t b : image) one = (one + b) % 65521, two = (two + one) % 65521;
+    for (unsigned v : {two >> 8, two & 0xFF, one >> 8, one & 0xFF}) payload.push_back((uint8_t)v);
+    ota::Manifest m;
+    m.kind = ota::Kind::Full;
+    m.imageSize = (uint32_t)image.size(), m.payloadSize = (uint32_t)payload.size();
+    uint8_t seed[32], secret[64], pub[32], raw[ota::kManifestBytes];
+    for (unsigned i = 0; i < sizeof seed; ++i) seed[i] = (uint8_t)i;   // the test key's (make_fixtures.py)
+    crypto_ed25519_key_pair(secret, pub, seed);
+    ota::encode(m, raw);
+    crypto_ed25519_sign(raw + ota::kSignedBytes, secret, raw, ota::kSignedBytes);
+    const uint32_t total = ota::pieces(m.payloadSize);
+    CHECK(total > ota::Device::kRing);
+    unsigned stopped = 0;
+    for (int round = 0; round < 200 && !stopped; ++round) {
+        FakePlatform p;
+        ota::Device d(p, key);
+        CHECK(d.startUpdate(raw, 1000) && !d.work() && d.info().state == ota::State::Ready);
+        std::atomic<bool> over{false};
+        std::thread worker([&] {
+            while (!over) d.work();
+        });
+        const auto send = [&](uint32_t i) {
+            ota::Data piece;
+            piece.net = 1, piece.boot = 2, piece.piece = (uint16_t)i;
+            piece.len = (uint8_t)ota::pieceBytes(m.payloadSize, i);
+            piece.bytes = payload.data() + i * ota::kPieceBytes;
+            d.piece(piece, true, 1000);
+        };
+        const auto from = std::chrono::steady_clock::now();
+        // All of it is in then; only its hash is none.
+        while (d.info().state != ota::State::Failed) {
+            const ota::Ack a = d.ack(1, 2);
+            for (uint32_t i = a.next; i < total && i < a.next + 4u; ++i) send(i);
+            // The one the worker has now, again and again.
+            for (unsigned k = 0; k < 50; ++k)
+                if (const uint32_t i = d.info().done / ota::kPieceBytes; i < total) send(i);
+            if (std::chrono::steady_clock::now() - from < std::chrono::seconds(5)) continue;
+            printf("  stands still at piece %u of %u\n", (unsigned)a.next, (unsigned)total);
+            ++stopped;
+            break;
+        }
+        over = true;
+        worker.join();
+        CHECK(stopped || (p.slot == image && d.info().error == ota::Error::Hash));
+    }
+    CHECK(!stopped);
 }
 
 static void testRefused() {
@@ -620,6 +680,7 @@ int main() {
     testUpdate(fullManifest, fullPayload, 20);
     testUpdate(deltaManifest, deltaPayload, 0);
     testUpdate(deltaManifest, deltaPayload, 30);
+    testTwoTasks();
     testRefused();
     testBattery();
     testFailures();

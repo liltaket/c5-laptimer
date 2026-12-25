@@ -294,14 +294,21 @@ the newest of them, at least 1,250, so they are there when the timer is not
 - `GET /api/laps` says how many are here, and whether that is `all` the timer
   has. `?before=0` gives the newest 40, `?before=<at>` those before that one.
   `{"gap":true}` between two says that laps are missing there.
+- `timer_id` says whose they are. The base station keeps that with them, so a
+  timer's laps are here also when it does not answer. Laps from before it did
+  that belong to nobody (`"area":0`, none told) until their timer answers.
+- There is room for the laps of twelve timers, or starts anew of one. After
+  that, those that have gone longest without a new lap make room, but never
+  a paired timer's. The log says so, or that there was no room.
 - Each pass says the channel its seat was on (`mhz`, 0 if not known).
 - The laps of one start of the timer (`boot`) are dated by the last `utc` of that
   `boot`, and `from` says whose time it is. A timer with neither GPS nor a time
   server gets it from the page (`"page"`), over the link too. Without any there
   is no date.
-- `POST /api/laps` with `clear=<newest>`, as `GET` told it, forgets every lap up
-  to that one, on the timer first and then here. `clearing` stays true
-  until they are overwritten in both.
+- `POST /api/laps` with `clear=<newest>&area=<area>&timer=<timer_id>`, as `GET`
+  told them, forgets every lap up to that one, on the timer first and then
+  here. `clearing` stays true until they are overwritten in both. With another
+  timer in use by then nothing is forgotten.
 - A saved lap never comes as a new one: not in `/api/state`, not to LiveTime
   and not to the voice.
 - A borrowed timer's laps are its owner's: they are neither given nor cleared.
@@ -370,7 +377,14 @@ A base station follows up to four of its own timers at once (`common/crew.h`).
   battery, its signal and how old that is.
 - Taking another one of them in use loses none of the links: both go on where
   they are.
-- `/api/state?timer=<id>` and `/api/cmd?timer=<id>` are for that one.
+- `/api/state?timer=<id>` and `/api/cmd?timer=<id>` are for that one. The other
+  calls are for the one in use: with the `timer=<id>` of another one they are
+  refused (`"other_timer":true`). Clearing the saved laps and starting an
+  update need it.
+- While a round runs on any of them the radio is not taken away: no pairing, no
+  update, no simulator.
+  `timer_id` in `/api/state`, `/api/laps` and `/api/splits` tells whose the
+  answer is: two timers can have the same `boot`.
 - Each timer beside the one in use takes about 9 kB of memory. One more is not
   followed when less than 40,000 bytes would be left, and is told with
   `"why":"memory"`. The laps of the others go on.
@@ -723,7 +737,7 @@ still runs ExpressLRS, the command must reach it in its first two minutes
 after power-up (before ExpressLRS starts its Wi-Fi): power the base station
 up and run the script at once.
 
-If writing fails, leave the power on and run the script again: esptool's
+Do not cut the power while it writes. If writing fails, leave the power on and run the script again: esptool's
 loader should still wait for an image. I have only read that in the code, not
 tried it. A half-written image does not start, so once the power has been off,
 only the receiver's button gets the modem back into its bootloader.

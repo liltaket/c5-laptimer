@@ -12,6 +12,7 @@
 #include "esp_netif_defaults.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "../../../firmware/src/text_out.h"
 
 // transmit() waits on the TinyUSB task, which hands received frames to lwIP.
 // That only works while lwIP queues them for its own task.
@@ -169,7 +170,7 @@ size_t describe(char* out, size_t cap) {
     int n = snprintf(out, cap, "{\"up\":%s,\"rx\":%lu,\"rx_dropped\":%lu,\"tx\":%lu,\"tx_failed\":%lu,\"tx_retries\":%lu}",
                      netif.load() ? "true" : "false", (unsigned long)rxFrames.load(), (unsigned long)rxDropped.load(),
                      (unsigned long)txFrames.load(), (unsigned long)txFailed.load(), (unsigned long)txRetries.load());
-    return n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
+    return textLength(n, cap);
 }
 
 bool begin() {

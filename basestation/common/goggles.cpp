@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "../../firmware/src/form.h"
+#include "../../firmware/src/text_out.h"
 
 namespace goggles {
 namespace {
@@ -306,33 +307,29 @@ const char* Goggles::change(const char* form, const base::Link& link, uint32_t n
 int Goggles::api(const char* method, const char* form, const base::Link& link, uint32_t nowMs, Md5 md5, const Radio& radio,
                  bool* save, char* out, size_t cap, size_t* len) {
     *save = false;
-    size_t at = 0;
-    auto add = [&](const char* fmt, auto... v) {
-        int n = snprintf(out + at, cap - at, fmt, v...);
-        if (n > 0) at = at + (size_t)n < cap ? at + (size_t)n : cap - 1;
-    };
+    TextOut j{out, cap};
     int status = 200;
     if (!strcmp(method, "POST")) {
         const char* why = change(form, link, nowMs, md5, save);
-        if (why) add("{\"ok\":false,\"error\":\"%s\"}", why), status = 400;
-        else add("%s", "{\"ok\":true}");
+        if (why) j.add("{\"ok\":false,\"error\":\"%s\"}", why), status = 400;
+        else j.add("{\"ok\":true}");
     } else {
-        add("{\"row\":%u,\"min_lap\":%lu,\"max_lap\":%lu,\"pilots\":[", s_.row, (unsigned long)s_.minLapMs, (unsigned long)s_.maxLapMs);
+        j.add("{\"row\":%u,\"min_lap\":%lu,\"max_lap\":%lu,\"pilots\":[", s_.row, (unsigned long)s_.minLapMs, (unsigned long)s_.maxLapMs);
         const char* sep = "";
-        for (const Settings::Pilot& p : s_.pilots) if (p.id[0]) add("%s\"%s\"", sep, p.id), sep = ",";
-        add("%s", "],\"seats\":[");
+        for (const Settings::Pilot& p : s_.pilots) if (p.id[0]) j.add("%s\"%s\"", sep, p.id), sep = ",";
+        j.add("],\"seats\":[");
         for (unsigned i = 0; i < gate::kSeats; ++i) {
-            if (i) add("%s", ",");
-            if (s_.seats[i].pilot < 0) add("%s", "null");
-            else add("\"%s\"", s_.pilots[s_.seats[i].pilot].id);
+            if (i) j.add(",");
+            if (s_.seats[i].pilot < 0) j.add("null");
+            else j.add("\"%s\"", s_.pilots[s_.seats[i].pilot].id);
         }
-        add("],\"radio\":{\"on\":%s,\"sent\":%lu,\"answered\":%lu,\"error\":", radio.on ? "true" : "false", (unsigned long)radio.sent,
+        j.add("],\"radio\":{\"on\":%s,\"sent\":%lu,\"answered\":%lu,\"error\":", radio.on ? "true" : "false", (unsigned long)radio.sent,
             (unsigned long)radio.answered);
-        if (radio.error) add("\"%s\"}}", radio.error);
-        else add("%s", "null}}");
+        if (radio.error) j.add("\"%s\"}}", radio.error);
+        else j.add("null}}");
     }
-    *len = at;
-    return status;
+    *len = j.length();
+    return j.full ? 500 : status;
 }
 
 void Goggles::follow(const base::Link& link, uint32_t nowMs) {

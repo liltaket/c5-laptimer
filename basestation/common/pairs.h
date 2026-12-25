@@ -86,10 +86,11 @@
 #include "../../firmware/src/pair_record.h"
 #include "../../firmware/src/pairing.h"
 #include "base_link.h"
+#include "lap_copy.h"
 
 namespace base {
 
-class Pairs {
+class Pairs : public LapCopy::Timers {
 public:
     static constexpr unsigned kTimers = 8;
     static constexpr unsigned kPending = kTimers;   // the place of one being added
@@ -115,6 +116,8 @@ public:
         // The timer of that place is to have the link of the one in use, which
         // is another still. False: it is not followed.
         virtual bool change(unsigned place) = 0;
+        // Why the radio may not be taken from them now, or null.
+        virtual const char* raceHold(uint32_t nowMs) const = 0;
     };
     void followedBy(Others* others) { others_ = others; }
     Pairs(Link& link, seal::Random random, Keep& keep) : link_(link), random_(random), keep_(keep), exchange_(random) {}
@@ -140,6 +143,8 @@ public:
         bool use = false;
     };
     bool timer(unsigned place, Timer* t) const;
+    // All of them, the pending one too. -1: one cannot be read (LapCopy).
+    int pairedIds(uint32_t (&id)[kMost]) override;
     // The channel of the pair in use, 0 without one; and whether the radio is
     // wanted there, for this one's other timers too.
     uint8_t channel() const { return paired() ? held_[use_].record.channel : 0; }

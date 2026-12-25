@@ -59,9 +59,13 @@ RTC_NOINIT_ATTR uint32_t batterySeen;
 constexpr uint32_t kLowMagic = 0x10CB7E00;
 RTC_NOINIT_ATTR uint32_t lowReadings;
 
-// Last reading, for the status page and /api/hw.
+// Last reading, for the status page and /api/hw. One answer missed changes
+// nothing; after kMostMissed in a row nothing is known of the battery.
+constexpr int kMostMissed = 3;
+int missed = kMostMissed;      // in a row. poll() only
 struct Reading {
     bool valid = false;
+    uint32_t missed = 0;       // since the start
     powerlogic::Registers regs;
     int poeMv = -1;   // -1: the sense does not work
 } last;
@@ -81,9 +85,17 @@ bool write(uint8_t reg, uint8_t value) {
     return charger && i2c_master_transmit(charger, data, 2, 50) == ESP_OK;
 }
 
+// Written only if it is not so already. The other bits go back as they were
+// read, and one read wrong would stay so for good: as two reads in a row agree
+// on. If none do it is written all the same, as the cut-off must not wait.
 bool update(uint8_t reg, uint8_t mask, uint8_t bits) {
-    uint8_t v;
-    return read(reg, &v) && write(reg, (uint8_t)((v & ~mask) | bits));
+    uint8_t v, again;
+    if (!read(reg, &v)) return false;
+    if ((v & mask) == bits) return true;
+    for (int i = 0; i < 3; ++i, v = again)
+        if (!read(reg, &again)) return false;
+        else if (again == v) break;
+    return write(reg, (uint8_t)((v & ~mask) | bits));
 }
 
 // Continuous ADC (CONV_RATE=1): one-shot conversions never finish with no
@@ -99,7 +111,7 @@ void applyLimits(int poeMv, const hw::PowerSettings& s, bool heldOff) {
     update(0x06, 0xFC, powerlogic::fullCode(s));
     update(0x03, 0x10, s.charge && !heldOff ? 0x10 : 0x00);   // CHG_CONFIG
     int inputMa = poeMv >= powerlogic::kPoePresentMv ? 1300 : 500;
-    update(0x00, 0x3F, (uint8_t)((inputMa - 100) / 50));
+    update(0x00, 0xBF, (uint8_t)((inputMa - 100) / 50));   // and EN_HIZ off: the input is in use
     startAdc();
 }
 
@@ -125,9 +137,9 @@ Reading copy() {
 
 hw::PowerSettings load() {
     Stored stored;
-    if (storage::load("c5ui", "power", &stored, sizeof stored) == ESP_OK && stored.version == kStoredVersion &&
-        powerlogic::valid(stored.settings))
-        return stored.settings;
+    const esp_err_t e = storage::load("c5ui", "power", &stored, sizeof stored);
+    if (e == ESP_OK && stored.version == kStoredVersion && powerlogic::valid(stored.settings)) return stored.settings;
+    if (e != ESP_ERR_NVS_NOT_FOUND) ESP_LOGE(kTag, "stored charge settings unreadable: the defaults apply");
     return hw::PowerSettings();
 }
 
@@ -170,21 +182,35 @@ void poll() {
                  tooCold ? "held off (cold)" : tooHot ? "held off (hot)" : "allowed again");
     applyLimits(poe, s, tooCold || tooHot);
     if (toSave) {
+        static bool failed = false;
         if (save(s)) {
+            failed = false;
             ESP_LOGW(kTag, "charging %s, %u mA, to %u mV: saved", s.charge ? "on" : "off", s.maxMa, s.fullMv);
             xSemaphoreTake(lock, portMAX_DELAY);
             if (settings.charge == s.charge && settings.maxMa == s.maxMa && settings.fullMv == s.fullMv) unsaved = false;
             xSemaphoreGive(lock);
         } else {
-            ESP_LOGE(kTag, "charge settings in force but NOT saved; trying again");
+            if (!failed) ESP_LOGE(kTag, "charge settings in force but NOT saved (tried again every poll)");
+            failed = true;
         }
     }
     powerlogic::Registers r;
     bool ok = measure(r);
+    const bool silent = missed >= kMostMissed;
+    missed = ok ? 0 : silent ? missed : missed + 1;
+    static bool told = false;
+    if (!silent && missed == kMostMissed) {
+        told = true;
+        ESP_LOGE(kTag, "the charger does not answer: the battery is not known, nor guarded");
+    }
+    if (ok && told) {
+        told = false;
+        ESP_LOGW(kTag, "the charger answers again");
+    }
     uint8_t reg09 = 0;
     bool haveReg09 = read(0x09, &reg09);
     bool onBattery = ok && powerlogic::onBattery(r.status);
-    bool fetOff = haveReg09 && (reg09 & 0x20);
+    bool fetOff = haveReg09 ? reg09 & 0x20 : batfetOff;
     // The power source and any charger fault into the log as they change:
     // what the 5 V boost (which feeds the LEDs) does on battery. REG0C
     // latches a fault until read, and measure() reads it once a poll.
@@ -207,13 +233,18 @@ void poll() {
         ESP_LOGW(kTag, "outside power: battery connected again");
         fetOff = false;
     }
+    static int offTries = 0;
+    bool offAgain = false;
     if (off) {
         if (onBattery && update(0x09, 0x28, 0x28)) {   // BATFET_DLY, BATFET_DIS
             ESP_LOGW(kTag, "turning off in 10-15 s (ship mode). Plug in power to turn on.");
             fetOff = true;
+        } else if (missed < kMostMissed && (!ok || onBattery) && ++offTries < kMostMissed) {
+            offAgain = true;   // whoever asked was told yes
         } else {
-            ESP_LOGE(kTag, "turn-off refused: %s", onBattery ? "the charger did not take it" : "not on battery");
+            ESP_LOGE(kTag, "turn-off refused: %s", ok && !onBattery ? "not on battery" : "the charger did not take it");
         }
+        if (!offAgain) offTries = 0;
     }
     int pct = -1;
     if (ok) {
@@ -225,11 +256,13 @@ void poll() {
         pct = gauge.sample(mv, powerlogic::charge(r.status), powerlogic::chargeMa(r.charge), load, s, onBattery);
     }
     xSemaphoreTake(lock, portMAX_DELAY);
-    gaugePct = pct;
+    if (ok || missed == kMostMissed) gaugePct = pct;
     last.poeMv = poe;
-    last.valid = ok;
+    last.valid = missed < kMostMissed;
     if (ok) last.regs = r;
+    else ++last.missed;
     batfetOff = fetOff;
+    offAsked |= offAgain;
     tempC = t;
     cold = tooCold;
     hot = tooHot;
@@ -238,6 +271,7 @@ void poll() {
     int mv = powerlogic::batteryMv(r.bat);
     bool flat = guard.sample(onBattery, mv);
     lowReadings = kLowMagic | (uint32_t)guard.count();
+    if (!guard.count()) cutOffFailed = false;
     if (flat) {
         ESP_LOGE(kTag, "battery at %d mV: disconnecting it (ship mode). Plug in power to wake.", mv);
         if (!cutOffFailed) modelog::flat(mv);
@@ -368,16 +402,16 @@ size_t describe(char* out, size_t cap) {
     if (!lock) {
         n = snprintf(out, cap, "Power: not running (see /log)\n");
     } else if (!r.valid) {
-        n = snprintf(out, cap, "Power: PoE %.1f V, charger: no reading yet\n", poe);
+        n = snprintf(out, cap, "Power: PoE %.1f V, charger: no reading (%lu missed)\n", poe, (unsigned long)r.missed);
     } else {
         const powerlogic::Registers& g = r.regs;
         static const char* const kBattery[] = {" (full, or no battery fitted)", " (no battery fitted)", ""};
         n = snprintf(out, cap,
                      "Power: PoE %.1f V; charger input %d mV (%s), system %d mV, battery %d mV%s, %s %d mA, faults 0x%02X, "
-                     "TS %.1f %%\n",
+                     "TS %.1f %%, %lu readings missed\n",
                      poe, powerlogic::busMv(g.bus), kSource[g.status >> 5], powerlogic::systemMv(g.sys),
                      powerlogic::batteryMv(g.bat), kBattery[(int)powerlogic::battery(g)], kCharge[(g.status >> 3) & 3],
-                     powerlogic::chargeMa(g.charge), g.faults, (double)powerlogic::tsPct(g.ts));
+                     powerlogic::chargeMa(g.charge), g.faults, (double)powerlogic::tsPct(g.ts), (unsigned long)r.missed);
     }
     return n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
 }

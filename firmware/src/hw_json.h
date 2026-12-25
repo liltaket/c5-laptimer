@@ -112,7 +112,6 @@ struct Lora {
     uint32_t rxPackets = 0;
     uint32_t badPackets = 0;   // heard with a bad CRC or header
     uint32_t gatePolls = 0;    // base station polls answered (gate_link.h)
-    bool txEnabled = false;    // this build allows the transmit test
     const char* error = nullptr;
 };
 

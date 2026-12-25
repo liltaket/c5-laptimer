@@ -14,6 +14,7 @@
 #include "tusb.h"
 #include "usb_net.h"
 #include "usb_stuck.h"
+#include "../../../firmware/src/text_out.h"
 
 extern "C" {
 esp_err_t __real_esp_intr_alloc(int source, int flags, intr_handler_t handler, void* arg, intr_handle_t* ret);
@@ -234,7 +235,7 @@ size_t describe(char* out, size_t cap) {
                       (unsigned long)restarts.dsts, (unsigned long)restarts.mask, (unsigned long)restarts.ctl,
                       (unsigned long)restarts.intr, (unsigned long)restarts.tsiz, (unsigned long)restarts.fifoFree);
     if (n > 0 && (size_t)n < cap) n += snprintf(out + n, cap - n, "}");
-    return n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
+    return textLength(n, cap);
 }
 
 }  // namespace usbGuard

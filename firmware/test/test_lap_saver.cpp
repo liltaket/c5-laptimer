@@ -65,7 +65,7 @@ static void run(Saver& s, Timer& t, uint32_t ms, May may = May::No) {
 static std::vector<Record> all(Store& s) {
     std::vector<Record> v;
     Record r;
-    for (Place at = 0; (at = s.before(at, &r));) v.push_back(r);
+    for (Place at = 0; s.before(&at, &r) > 0;) v.push_back(r);
     std::reverse(v.begin(), v.end());
     return v;
 }
@@ -99,6 +99,31 @@ static void atOnce() {
     run(again, u, 100);
     const auto v = all(again.store());
     CHECK(v.size() == 7 && v[6].start == 12 && v[6].number == 1 && v[5].number == 6 && v[5].low == 5);
+}
+
+// The board's task ticks it as soon as it is there. Until the start has its
+// number, which another task looks for in the same flash, nothing is touched.
+static void beforeTheNumber() {
+    FakeFlash f(32);
+    Timer t;
+    Saver s;
+    CHECK(s.begin(f, 9));
+    s.started(11);
+    t.fly();
+    run(s, t, 1000);
+    s.askClear(s.store().newest());
+    run(s, t, 100);   // the power goes while they are overwritten
+    Saver again;
+    CHECK(again.begin(f, 9) && again.store().clearing());
+    t.start = 12, t.held.clear(), t.next = 1, t.borrowed = true;
+    const unsigned writes = f.writes, erases = f.erases, reads = f.reads;
+    run(again, t, 5000, May::Yes);
+    CHECK(f.writes == writes && f.erases == erases && f.reads == reads);
+    CHECK(!again.taken(12));
+    again.started(12);
+    run(again, t, 5000);
+    const auto v = all(again.store());
+    CHECK(!again.store().clearing() && !v.empty() && v.back().kind == Kind::LoanStart && v.back().start == 12);
 }
 
 // Longer than there is room for, without a pause: nothing is erased, it says
@@ -405,6 +430,7 @@ static void json() {
 int main() {
     json();
     atOnce();
+    beforeTheNumber();
     outOfRoom();
     pace();
     rounds();

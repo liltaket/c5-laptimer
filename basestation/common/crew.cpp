@@ -70,7 +70,7 @@ void Crew::take(Other& o, unsigned place, const Pairs::Timer& t, bool wasOff, ui
     o.link->setModulation(modulation());
     o.link->hush(speed_ != Speed::Home);
     if (wasOff) o.link->likelyOff();
-    o.link->pair(*t.pair, random_);
+    o.link->pair(*t.pair, random_, t.id);
     o.id = t.id, o.net = t.pair->net, o.place = place, o.sinceMs = nowMs;
 }
 
@@ -301,6 +301,12 @@ bool Crew::anyUp(uint32_t nowMs) const {
     return false;
 }
 
+const char* Crew::raceHold(uint32_t nowMs) const {
+    for (const Other& o : others_)
+        if (o.link && o.link->linkUp(nowMs) && (o.link->raceHold() || o.link->roundOn())) return "a round is staged or runs on another timer: stop it first";
+    return nullptr;
+}
+
 Link* Crew::of(uint32_t id) {
     if (!id) return nullptr;
     if (id == pairs_.inUse()) return &use_;
@@ -316,14 +322,8 @@ uint32_t Crew::news(uint32_t nowMs) const {
 }
 
 int Crew::api(char* out, size_t cap, size_t* len, uint32_t nowMs) const {
-    size_t n = 0;
-    bool full = false;
-    auto add = [&](const char* fmt, auto... v) {
-        const int k = snprintf(out + n, cap - n, fmt, v...);
-        if (k < 0 || n + (size_t)k >= cap) full = true;
-        else n += (size_t)k;
-    };
-    add("{\"ok\":true,\"max\":%u,\"near\":%s,\"snr_floor\":%.1f,\"timers\":[", kAtOnce, nearMs_ ? "true" : "false", (double)air::snrLimitDb((up() ? air::kNear : air::kModulation).sf));
+    TextOut j{out, cap};
+    j.add("{\"ok\":true,\"max\":%u,\"near\":%s,\"snr_floor\":%.1f,\"timers\":[", kAtOnce, nearMs_ ? "true" : "false", (double)air::snrLimitDb((up() ? air::kNear : air::kModulation).sf));
     const char* sep = "";
     Pairs::Timer t;
     for (unsigned k = 0; k < Pairs::kTimers; ++k) {
@@ -332,24 +332,23 @@ int Crew::api(char* out, size_t cap, size_t* len, uint32_t nowMs) const {
         for (const Other& o : others_)
             if (o.link && o.id == t.id) link = o.link.get();
         const char* why = link ? "null" : !pairs_.inUse() || t.channel == pairs_.channel() ? short_ ? "\"memory\"" : "\"room\"" : "\"channel\"";
-        add("%s{\"id\":\"%08lX\",\"name\":\"%s\",\"use\":%s,\"why\":%s", sep, (unsigned long)t.id, t.name, t.use ? "true" : "false", why);
+        j.add("%s{\"id\":\"%08lX\",\"name\":\"%s\",\"use\":%s,\"why\":%s", sep, (unsigned long)t.id, t.name, t.use ? "true" : "false", why);
         sep = ",";
         if (link) {
             const bool up = link->linkUp(nowMs);
             uint32_t ms;
-            add(",\"up\":%s,\"boot\":%u,\"run\":%lu,\"next\":%lu,\"sent_to\":", up ? "true" : "false", link->boot(), (unsigned long)link->passRun(),
+            j.add(",\"up\":%s,\"boot\":%u,\"run\":%lu,\"next\":%lu,\"sent_to\":", up ? "true" : "false", link->boot(), (unsigned long)link->passRun(),
                 (unsigned long)link->passCount() + 1);
-            if (link->sentUpTo(&ms)) add("%lu", (unsigned long)ms);
-            else add("%s", "null");
-            add(",\"race\":%u,", link->race());
-            const size_t k = full ? 0 : link->brief(nowMs, out + n, cap - n);
-            full |= !k, n += k;
+            if (link->sentUpTo(&ms)) j.add("%lu", (unsigned long)ms);
+            else j.add("null");
+            j.add(",\"race\":%u,", link->race());
+            j.wrote(link->brief(nowMs, j.at(), j.room()));
         }
-        add("%s", "}");
+        j.add("}");
     }
-    add("%s", "]}");
-    *len = n;
-    return full ? 500 : 200;
+    j.add("]}");
+    *len = j.length();
+    return j.full ? 500 : 200;
 }
 
 }  // namespace base

@@ -35,7 +35,6 @@ static void allKnown() {
     s.lora.state = "rx";
     s.lora.freqMhz = 2479;
     s.lora.noiseDbm.set(-105.5f);
-    s.lora.txEnabled = true;
     s.eth.speed.set(100);
     strcpy(s.eth.ip, "192.168.1.244");
     strcpy(s.eth.name, "001");

@@ -89,6 +89,7 @@
 #include "../../firmware/src/form.h"
 #include "../../firmware/src/gate_link.h"   // the timer's end of the link, shared
 #include "../../firmware/src/seal.h"
+#include "../../firmware/src/text_out.h"
 #include "../../firmware/src/wall_time.h"
 #include "turns.h"
 
@@ -172,18 +173,24 @@ struct StoredPass {
 };
 static_assert(sizeof(StoredPass) == 12, "each link holds kPasses of them");
 
+// The answer of an API call, and its status: text, or 400 and why; 500 and
+// nothing for what does not fit.
+int reply(int status, const char* text, char* out, size_t cap, size_t* len);
+int error(const char* why, char* out, size_t cap, size_t* len);
+
 class Link {
 public:
     explicit Link(uint16_t net = gate::kDefaultNet) : net_(net), seal_(net), place_(net) { setModulation(air::kModulation); }
 
     // The timer this link is paired with: from now on every packet is
     // sealed (seal.h) and no other timer is heard. unpair(): any timer
-    // again, unsealed.
-    void pair(const seal::Pair& p, seal::Random random);
+    // again, unsealed. id: the timer's, told with what is known of it.
+    void pair(const seal::Pair& p, seal::Random random, uint32_t id = 0);
     void unpair();
     bool paired() const { return seal_.paired(); }
     // How many times pair() and unpair() have made it another timer's link.
     unsigned timerNo() const { return timerNo_; }
+    uint32_t timerId() const { return timerId_; }
     // Whose link it is, again the same after another one had it: the pair's
     // net, or everybody's.
     uint16_t net() const { return place_; }
@@ -518,7 +525,8 @@ private:
     void storeModes(const gate::Reply& r, uint32_t nowMs);
     int savedModes(const char* form, char* out, size_t cap, size_t* len);
     uint8_t takeSeq();
-    uint16_t savedArea() const { return savedArea_ ? savedArea_ : copy_ ? copy_->onlyArea() : 0; }
+    // Where its laps are, 0: not known yet. Never where another timer's are.
+    uint16_t savedArea() const { return copy_ ? copy_->areaOf(timerId_, savedArea_) : 0; }
     bool savedClearing() const;
     int savedLaps(const char* form, char* out, size_t cap, size_t* len);
     int clearSaved(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len);
@@ -549,10 +557,10 @@ private:
     void storePasses(const gate::Reply& r);
     void countDirections(const gate::Reply& r);
     int state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len) const;
-    struct Json;   // base_link.cpp
-    void age(Json& j, uint32_t nowMs) const;
-    void toTimer(Json& j) const;
-    void fromTimer(Json& j) const;
+    void timerId(TextOut& j) const;
+    void age(TextOut& j, uint32_t nowMs) const;
+    void toTimer(TextOut& j) const;
+    void fromTimer(TextOut& j) const;
     int cmd(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len);
 
     uint16_t net_;
@@ -560,6 +568,7 @@ private:
     uint16_t place_;         // the net this link has on the air
     unsigned silent_ = 0;    // polls lost in a row
     unsigned timerNo_ = 0;
+    uint32_t timerId_ = 0;   // 0: not known, or none
     Lent lent_;
     bool taking_ = false;
     uint32_t quietMs_ = 0, quietFromMs_ = 0;   // answers to another base station's pairing are due
@@ -706,7 +715,7 @@ private:
     laps::Place savedAsk_ = 0;   // what comes before this place is asked for next
     uint32_t savedMs_ = 0;       // when it last answered so
     uint16_t savedArea_ = 0;     // 0: this timer has not said
-    bool savedClearing_ = false, savedMissing_ = false;   // as it said last; missing also: not all could be stored here
+    bool savedClearing_ = false, savedMissing_ = false;   // as it said last; missing also: not all could be stored here, or none
     bool knowsTime_ = false;     // the timer does, by its last status
     laps::Record told_;          // the time it was told, for the date of its laps; Kind::None: not yet
     // The timer's power modes, read after the laps and as they are.

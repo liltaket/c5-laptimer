@@ -11,6 +11,7 @@
 #include "../../../firmware/src/laprf_outbox.h"
 #include "../../../firmware/src/laprf_tcp.h"
 #include "../../../firmware/src/laprf_usb.h"
+#include "../../../firmware/src/text_out.h"
 
 namespace laprfGate {
 namespace {
@@ -117,7 +118,7 @@ size_t describe(char* out, size_t cap) {
                      (unsigned long)reported, (unsigned long)passes.skipped(),
                      (unsigned long)(passes.lost() + laprftcp::passingsExpired()), (unsigned long)seats.toTimer(),
                      (unsigned long)seats.fromTimer(), (unsigned long)seats.undone());
-    return n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
+    return textLength(n, cap);
 }
 
 }  // namespace laprfGate

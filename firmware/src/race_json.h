@@ -1,5 +1,5 @@
 // The race session as JSON and its format from a form, the same on the timer
-// (webui.cpp) and on a base station (basestation/common/base_link.cpp): the
+// (webui.cpp) and on a base station (basestation/common/base_api.cpp): the
 // `race` object of /api/state and POST /api/cmd cmd=format.
 //
 // race: {session: a number, new when the rounds are forgotten (cmd=session),

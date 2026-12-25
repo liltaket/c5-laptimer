@@ -1,6 +1,7 @@
 #include "ota_update.h"
 
 #include "../../firmware/src/ota_device.h"
+#include "../../firmware/src/text_out.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -58,31 +59,6 @@ const char* errorText(ota::Error e) {
     case ota::Error::Memory: return "the timer has no memory for the update";
     }
     return "unknown error";
-}
-
-// Appends to a fixed buffer; remembers running out of room.
-struct Json {
-    char* out;
-    size_t cap, n = 0;
-    bool full = false;
-    void add(const char* fmt, ...) __attribute__((format(printf, 2, 3))) {
-        if (full) return;
-        va_list ap;
-        va_start(ap, fmt);
-        int m = vsnprintf(out + n, cap - n, fmt, ap);
-        va_end(ap);
-        if (m < 0 || (size_t)m >= cap - n) {
-            full = true;
-            return;
-        }
-        n += (size_t)m;
-    }
-};
-
-int reply(int status, const char* text, char* out, size_t cap, size_t* len) {
-    int m = snprintf(out, cap, "%s", text);
-    *len = m < 0 ? 0 : ((size_t)m < cap ? (size_t)m : cap - 1);
-    return status;
 }
 
 }  // namespace
@@ -311,7 +287,7 @@ void Updater::fail(uint32_t nowMs, const char* why, bool hold) {
     error_ = why_;
     log(nowMs, "failed: %s", why_);
     bool inUpdate = link_.otaInfo().updateMode && link_.otaBoot() == link_.boot();
-    toSlow(nowMs);
+    toSlow();
     step_ = Step::Failed;
     failedMs_ = nowMs;
     if (hold && link_.boot() == updateBoot_) {
@@ -339,7 +315,7 @@ bool Updater::away(uint32_t nowMs) const {
             (link_.heardWithin(nowMs, ota::Device::kIdleMs) || nowMs - failedMs_ < ota::Device::kIdleMs));
 }
 
-void Updater::toSlow(uint32_t) {
+void Updater::toSlow() {
     onAir_ = txBusy_ = waitAck_ = wantReq_ = false;
     queued_ = at_ = 0;
     want_ = air::kModulation;
@@ -352,7 +328,7 @@ void Updater::fallback(uint32_t nowMs) {
     ++fallbacks_;
     bool neverHeard = step_ == Step::Fast;
     const air::Modulation& was = kFastModes[mode_];
-    toSlow(nowMs);
+    toSlow();
     if (fallbacks_ > kMaxFallbacks)
         return fail(nowMs, "the fast link keeps failing: bring the base station closer to the timer", true);
     // Twice before the next modulation: when the timer's answer to the switch
@@ -438,7 +414,7 @@ void Updater::allSent(uint32_t nowMs) {
     else
         log(nowMs, "all %lu bytes sent (%lu pieces, %lu again)", (unsigned long)manifest_[part_].payloadSize,
             (unsigned long)sent_, (unsigned long)resent_);
-    toSlow(nowMs);
+    toSlow();
     enter(Step::Verify, nowMs);
 }
 
@@ -541,7 +517,10 @@ void Updater::tick(uint32_t nowMs) {
         sendStep(nowMs);
         break;
     case Step::Verify:
-        if (!(modemHas_ == want_) || link_.paused()) break;   // back on the link's modulation first
+        if (!(modemHas_ == want_) || link_.paused()) {   // back on the link's modulation first
+            if (nowMs - stepMs_ > kVerifyMs) fail(nowMs, "the modem did not switch its modulation", true);
+            break;
+        }
         if (timerRestarted(nowMs)) return;
         if (askInfo(nowMs)) {
             if (i.state == ota::State::Failed) return fail(nowMs, errorText(i.error));
@@ -748,22 +727,18 @@ int Updater::api(const char* method, const char* form, uint32_t nowMs, char* out
     if (!strcmp(method, "POST")) {
         char action[12];
         if (!formText(form, "action", action, sizeof action))
-            return reply(400, "{\"ok\":false,\"error\":\"need action\"}", out, cap, len);
+            return base::error("need action", out, cap, len);
         const char* why = nullptr;
         if (!strcmp(action, "start")) {
-            if (!start(nowMs, &why)) {
-                char text[160];
-                snprintf(text, sizeof text, "{\"ok\":false,\"error\":\"%s\"}", why);
-                return reply(400, text, out, cap, len);
-            }
+            if (!start(nowMs, &why)) return base::error(why, out, cap, len);
         } else if (!strcmp(action, "cancel")) {
             cancel(nowMs);
         } else {
-            return reply(400, "{\"ok\":false,\"error\":\"action must be start or cancel\"}", out, cap, len);
+            return base::error("action must be start or cancel", out, cap, len);
         }
         return reply(200, "{\"ok\":true}", out, cap, len);
     }
-    Json j{out, cap};
+    TextOut j{out, cap};
     char id[2 * ota::kIdBytes + 1], from[2 * ota::kIdBytes + 1];
     j.add("{\"package\":");
     if (store_) {
@@ -784,6 +759,8 @@ int Updater::api(const char* method, const char* form, uint32_t nowMs, char* out
     } else {
         j.add("null,");
     }
+    if (link_.timerId()) j.add("\"timer_id\":\"%08lX\",", (unsigned long)link_.timerId());
+    else j.add("\"timer_id\":null,");
     j.add("\"timer\":");
     if (link_.otaKnown()) {
         const ota::Info& i = link_.otaInfo();

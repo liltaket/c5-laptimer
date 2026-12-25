@@ -7,6 +7,7 @@
 
 #include <initializer_list>
 
+#include "../../firmware/src/text_out.h"
 #include "../../firmware/src/third_party/monocypher/monocypher.h"
 
 namespace base {
@@ -62,6 +63,16 @@ bool Pairs::timer(unsigned place, Timer* t) const {
     return true;
 }
 
+int Pairs::pairedIds(uint32_t (&id)[kMost]) {
+    static_assert(kPlaces == kMost);
+    int n = 0;
+    for (const Held& h : held_) {
+        if (h.is == Held::Is::Damaged) return -1;
+        if (h.is == Held::Is::Good) id[n++] = h.record.id;
+    }
+    return n;
+}
+
 unsigned Pairs::placeOf(uint32_t id) const {
     unsigned k = 0;
     while (k < kTimers && (held_[k].is != Held::Is::Good || held_[k].record.id != id)) ++k;
@@ -115,7 +126,7 @@ void Pairs::use(unsigned place) {
     pauseMs_ = 0;
     newly_ = true;
     if (followed) lookedFrom_ = link_.silent();   // on its own channel so far
-    else if (paired()) link_.pair(held_[place].record.pair, random_);
+    else if (paired()) link_.pair(held_[place].record.pair, random_, held_[place].record.id);
     else link_.unpair();
 }
 
@@ -143,6 +154,13 @@ void Pairs::begin(uint32_t nowMs) {
                 if (!pairing::goodName(text)) text[0] = 0;
         }
         crypto_wipe(stored, sizeof stored);
+    }
+    // One added, whose pair was stored and this one not removed.
+    const unsigned done = pending().is == Held::Is::Good ? placeOf(pending().record.id) : kTimers;
+    if (done < kTimers && held_[done].record.pair.net == pending().record.pair.net &&
+        !crypto_verify32(held_[done].record.pair.key, pending().record.pair.key)) {
+        keep_.save(kPending, nullptr, 0);
+        pending().clear();
     }
     // One that cannot be read is not passed over for another: that is for
     // whoever sees it to decide.
@@ -215,8 +233,8 @@ void Pairs::follow(uint32_t nowMs) {
             // it. The new one is followed beside it.
             const unsigned was = paired() ? use_ : aside_;
             const bool stays = was < kTimers && was != k && linked_;
-            keep_.save(kPending, nullptr, 0);
-            if (!stays) keep_.saveUse((uint8_t)k);
+            keep_.save(kPending, nullptr, 0);   // still there after a restart: begin() sees that it is done
+            if (!stays && !keep_.saveUse((uint8_t)k)) why_ = "the timer is added, but the base station could not store that it is the one in use: choose it again";
             held_[k].clear();
             held_[k] = pending();
             pending().clear();
@@ -593,6 +611,7 @@ const char* Pairs::act(const char* form, const char* hold, uint32_t nowMs) {
     if (!is("add") && !is("find") && !is("blink") && !is("use") && !is("aside") && !is("take") && !is("forget"))
         return "need do=find, blink, add, cancel, use, aside, take, forget, name or owner";
     if (!hold) hold = link_.raceHold(nowMs);
+    if (!hold && others_ && !is("use")) hold = others_->raceHold(nowMs);
     if (hold) return hold;
     if (adding_) return "a timer is still being added";
     if (forgetting_ || taking_) return "the timer is still being asked";
@@ -643,18 +662,12 @@ const char* Pairs::act(const char* form, const char* hold, uint32_t nowMs) {
 
 int Pairs::api(const char* method, const char* form, const char* against, uint32_t nowMs, char* out, size_t cap, size_t* len) {
     follow(nowMs);
-    size_t n = 0;
-    bool full = false;
-    auto put = [&](const char* fmt, auto... args) {
-        const int m = full ? -1 : snprintf(out + n, cap - n, fmt, args...);
-        if (m < 0 || (size_t)m >= cap - n) full = true;
-        else n += (size_t)m;
-    };
+    TextOut j{out, cap};
     if (!strcmp(method, "POST")) {
         const char* why = act(form, against, nowMs);
-        if (why) put("{\"ok\":false,\"error\":\"%s\"}", why);
-        else put("%s", "{\"ok\":true}");
-        *len = full ? 0 : n;
+        if (why) j.add("{\"ok\":false,\"error\":\"%s\"}", why);
+        else j.add("{\"ok\":true}");
+        *len = j.length();
         return why ? 400 : 200;
     }
     static const char* const kSteps[] = {"idle", "finding", "exchanging", "row", "adding", "added", "failed"};
@@ -673,49 +686,49 @@ int Pairs::api(const char* method, const char* form, const char* against, uint32
     }
     if (!why && s == State::Adding) why = text(exchange_.refusal());   // why it takes its time
     const auto idOrNull = [&](bool there, uint32_t id) {
-        if (there) put("\"%08lX\"", (unsigned long)id);
-        else put("%s", "null");
+        if (there) j.add("\"%08lX\"", (unsigned long)id);
+        else j.add("null");
     };
     const Held* h = paired() ? &held_[use_] : nullptr;
-    put("{\"ok\":true,\"state\":\"%s\",\"id\":", h ? "paired" : closed() ? "damaged" : "unpaired");
+    j.add("{\"ok\":true,\"state\":\"%s\",\"id\":", h ? "paired" : closed() ? "damaged" : "unpaired");
     idOrNull(h, h ? h->record.id : 0);
-    put(",\"khz\":%lu,\"owner\":\"%s\",\"pending\":", (unsigned long)pairing::khz(h ? h->record.channel : 0), owner_);
+    j.add(",\"khz\":%lu,\"owner\":\"%s\",\"pending\":", (unsigned long)pairing::khz(h ? h->record.channel : 0), owner_);
     idOrNull(pending().is == Held::Is::Good, pending().record.id);
-    put(",\"damaged\":%u,\"step\":\"%s\",\"why\":", damaged(), step);
-    if (why) put("\"%s\"", why);
-    else put("%s", "null");
-    put("%s", ",\"timers\":[");
+    j.add(",\"damaged\":%u,\"step\":\"%s\",\"why\":", damaged(), step);
+    if (why) j.add("\"%s\"", why);
+    else j.add("null");
+    j.add(",\"timers\":[");
     const char* comma = "";
     for (unsigned k = 0; k < kTimers; ++k) {
         const Held& t = held_[k];
         if (t.is != Held::Is::Good) continue;
-        put("%s{\"id\":\"%08lX\",\"name\":\"%s\",\"use\":%s,\"borrowed\":%s,\"kept\":%s,\"owner\":\"%s\",\"lent\":", comma, (unsigned long)t.record.id, t.name,
+        j.add("%s{\"id\":\"%08lX\",\"name\":\"%s\",\"use\":%s,\"borrowed\":%s,\"kept\":%s,\"owner\":\"%s\",\"lent\":", comma, (unsigned long)t.record.id, t.name,
             k == use_ ? "true" : "false", t.borrowed ? "true" : "false", t.borrowed ? "null" : t.kept ? "true" : "false", t.owner);
-        if (t.lent.on) put("{\"to\":\"%s\",\"round\":%s,\"age_s\":%lu}}", pairing::goodName(t.lent.to) ? t.lent.to : "",
+        if (t.lent.on) j.add("{\"to\":\"%s\",\"round\":%s,\"age_s\":%lu}}", pairing::goodName(t.lent.to) ? t.lent.to : "",
                            t.lent.round ? "true" : "false", (unsigned long)((nowMs - t.lent.atMs) / 1000));
-        else put("%s", "null}");
+        else j.add("null}");
         comma = ",";
     }
-    put("%s", "],\"found\":[");
+    j.add("],\"found\":[");
     for (unsigned i = 0; i < exchange_.found(); ++i) {
         const pairing::Found& f = exchange_.at(i);
         const unsigned k = placeOf(f.id);
         const bool shut = f.no == pairing::No::Paired;
-        put("%s{\"id\":\"%08lX\",\"rssi\":%d,\"state\":\"%s\",\"no\":", i ? "," : "", (unsigned long)f.id, (int)f.rssi,
+        j.add("%s{\"id\":\"%08lX\",\"rssi\":%d,\"state\":\"%s\",\"no\":", i ? "," : "", (unsigned long)f.id, (int)f.rssi,
             !f.owned ? "free" : k < kTimers && (!held_[k].borrowed || (shut && f.id == answers_)) ? "mine" : shut ? "locked" : "borrow");
-        if (const char* no = text(f.no)) put("\"%s\"", no);
-        else put("%s", "null");
-        put(",\"owner\":\"%s\"}", f.owner);
+        if (const char* no = text(f.no)) j.add("\"%s\"", no);
+        else j.add("null");
+        j.add(",\"owner\":\"%s\"}", f.owner);
     }
     char row[pairing::kRowText] = "null";
     if (s == State::Row) pairing::text(exchange_.row(), row);
-    put("],\"older\":%s,\"row\":%s,\"row_ms\":%lu,\"left_s\":%lu,\"aside\":", exchange_.older() ? "true" : "false", row, (unsigned long)exchange_.rowAgeMs(nowMs),
+    j.add("],\"older\":%s,\"row\":%s,\"row_ms\":%lu,\"left_s\":%lu,\"aside\":", exchange_.older() ? "true" : "false", row, (unsigned long)exchange_.rowAgeMs(nowMs),
         (unsigned long)((exchange_.rowLeftMs(nowMs) + 999) / 1000));
     const uint32_t waited = nowMs - asideMs_;   // longer than kAsideMs while the simulator has the radio
-    if (aside_ < kTimers) put("{\"id\":\"%08lX\",\"left_s\":%lu}}", (unsigned long)held_[aside_].record.id, (unsigned long)(waited < kAsideMs ? (kAsideMs - waited + 999) / 1000 : 0));
-    else put("%s", "null}");
-    *len = full ? 0 : n;
-    return full ? 500 : 200;
+    if (aside_ < kTimers) j.add("{\"id\":\"%08lX\",\"left_s\":%lu}}", (unsigned long)held_[aside_].record.id, (unsigned long)(waited < kAsideMs ? (kAsideMs - waited + 999) / 1000 : 0));
+    else j.add("null}");
+    *len = j.length();
+    return j.full ? 500 : 200;
 }
 
 }  // namespace base

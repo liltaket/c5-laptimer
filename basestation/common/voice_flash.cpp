@@ -46,8 +46,8 @@ void copyType(char dst[24], const char* src) {
 
 // Tells the caller which HTTP answer and text to give. Always false.
 bool refuse(int status, const char* text, int* httpStatus, const char** why) {
-    if (httpStatus) *httpStatus = status;
-    if (why) *why = text;
+    *httpStatus = status;
+    *why = text;
     return false;
 }
 
@@ -109,17 +109,7 @@ bool Store::begin(Backend* backend) {
     dirtyData_ = false;
     memset(entries_, 0, sizeof entries_);
 
-    if (!backend) return false;
-    const uint32_t partSize = backend->partitionSize();
-    if (partSize < kRegionEnd || kHeaderOffset + kSector > partSize) return false;
-    for (size_t i = 0; i < kSlotCount; ++i) {
-        const SlotSpec& sp = kSlots[i];
-        if (sp.offset < kRegionStart || sp.maxSize == 0 || (sp.offset % kSector) != 0 ||
-            (sp.maxSize % kSector) != 0 || sp.offset > partSize || sp.maxSize > partSize - sp.offset) {
-            return false;
-        }
-    }
-
+    if (!backend || backend->partitionSize() < kRegionEnd) return false;
     backend_ = backend;
     ready_ = true;
 
@@ -171,11 +161,7 @@ const char* Store::contentType(Slot slot) const {
     if (!sp) return "application/octet-stream";
     if (!sp->customAudioType) return sp->defaultType;
     const Entry& e = entries_[slotIndex(slot)];
-    if (e.size > 0 && e.type[0] != '\0') {
-        char check[24];
-        if (sanitizeAudioType(e.type, check)) return e.type;
-    }
-    return sp->defaultType;
+    return e.size && e.type[0] ? e.type : sp->defaultType;
 }
 
 bool Store::read(Slot slot, uint32_t at, uint8_t* out, size_t n) const {
@@ -243,20 +229,10 @@ bool Store::write(const uint8_t* data, size_t n, int* httpStatus, const char** w
         return refuse(400, "upload not started", httpStatus, why);
     }
     const SlotSpec* sp = slotSpec(writeSlot_);
-    if (!sp) {
-        failed_ = true;
-        return refuse(500, "invalid slot", httpStatus, why);
-    }
     if (n > sp->maxSize || written_ > sp->maxSize - n) {
         failed_ = true;
         return refuse(413, "payload too large", httpStatus, why);
     }
-    if (n == 0) return true;
-    if (!data) {
-        failed_ = true;
-        return refuse(400, "invalid buffer", httpStatus, why);
-    }
-
     fnv1a_ = fnv1aUpdate(fnv1a_, data, n);
     size_t pos = 0;
     while (pos < n) {

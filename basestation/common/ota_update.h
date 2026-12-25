@@ -120,7 +120,6 @@ public:
     // For tests and the log.
     const char* error() const { return error_; }
     uint32_t acked() const;
-    uint32_t piecesSent() const { return sent_; }
     unsigned fallbacks() const { return fallbacks_; }
     const ota::Manifest* sending() const { return part_ < parts_ ? &manifest_[part_] : nullptr; }
 
@@ -138,7 +137,7 @@ private:
     bool timerRestarted(uint32_t nowMs);
     void allSent(uint32_t nowMs);
     bool fresh() const { return link_.otaReplies() != repliesAtAsk_; }
-    void toSlow(uint32_t nowMs);
+    void toSlow();
     void fallback(uint32_t nowMs);
     void nextBurst();
     bool modemOk() const;
