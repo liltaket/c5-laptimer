@@ -657,7 +657,8 @@ void begin() {
     esp_event_handler_register(IP_EVENT, IP_EVENT_ETH_GOT_IP, onGotIp, nullptr);
     // Before Ethernet, and without it too: the boot policy (a new image's
     // trial, the end of safe mode) and the next try to start it run there.
-    if (xTaskCreate(watchTask, "eth_watch", 3072, nullptr, c5lt::kTaskPriority, nullptr) != pdPASS) {
+    // Its stack: going back to the previous image checks that one first.
+    if (xTaskCreate(watchTask, "eth_watch", 4096, nullptr, c5lt::kTaskPriority, nullptr) != pdPASS) {
         ESP_LOGE(kTag, "no memory for the watch task: a new firmware is not kept, nor safe mode ended");
         if (c5lt::safeMode()) esp_restart();
     }
