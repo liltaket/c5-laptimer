@@ -23,6 +23,20 @@ UsbRequest::UsbRequest(char* line) : method(line), path(nullptr), form("") {
     }
 }
 
+UsbLines::Got UsbLines::add(char c) {
+    if (c == '\r') return Got::More;
+    if (c != '\n') {
+        if (n_ < kMost) text_[n_++] = c;
+        else tooLong_ = true;
+        return Got::More;
+    }
+    const Got got = tooLong_ ? Got::TooLong : Got::Line;
+    text_[n_] = 0;
+    n_ = 0;
+    tooLong_ = false;
+    return got;
+}
+
 namespace {
 
 // The id in timer=, 0 when it is none. False: there is no such field.

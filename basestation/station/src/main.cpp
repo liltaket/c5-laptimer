@@ -42,8 +42,9 @@
 //
 // USB: one request per line, "GET /api/state?since=N" or
 // "POST /api/cmd cmd=start&delay=3000"; the answer is one line,
-// "@<HTTP status> <JSON>". Log lines start with "#". host/gate_bridge.py
-// serves the page on a computer from this.
+// "@<HTTP status> <JSON>". A line with no room (base::UsbLines) is answered 413
+// and not done. Log lines start with "#". host/gate_bridge.py serves the page on
+// a computer from this.
 //
 // The line "passthrough" turns the USB port into a plain bridge to the
 // modem's UART until the next reset, at whatever baud rate the computer
@@ -205,8 +206,7 @@ base::HeldAnswers<NetworkClient> held;   // questions for the state that wait fo
 // page, for LapRF and for the name, and LapRF's own and one refused.
 static_assert(Web::Clients::kPlaces + decltype(held)::kPlaces + 1 + 5 <= CONFIG_LWIP_MAX_SOCKETS, "a page could be refused");
 char answer[kAnswer];
-char usbLine[256];
-size_t usbLen = 0;
+base::UsbLines usbLines;
 bool modemConfigured = false;   // it answered the radio settings below
 air::Modulation modemMod = air::kModulation;   // the modulation and the frequency it confirmed
 uint32_t modemKhz = 0, wantedKhz = kModemRadio.khz;
@@ -868,22 +868,21 @@ void usbRequest(char* line) {
 
 void fromUsb() {
     while (Serial.available()) {
-        char c = (char)Serial.read();
-        if (c == '\r') continue;
-        if (c != '\n') {
-            if (usbLen + 1 < sizeof usbLine) usbLine[usbLen++] = c;
+        const base::UsbLines::Got got = usbLines.add((char)Serial.read());
+        if (got == base::UsbLines::Got::More) continue;
+        if (got == base::UsbLines::Got::TooLong) {
+            Serial.printf("@413 {\"ok\":false,\"error\":\"the request is too long: nothing was done\"}\n");
             continue;
         }
-        usbLine[usbLen] = 0;
-        usbLen = 0;
-        if (!strcmp(usbLine, "passthrough")) {
+        char* const line = usbLines.line();
+        if (!strcmp(line, "passthrough")) {
             Serial.printf("# passthrough to the modem until reset\n");
             Serial.flush();
             simEnds();
             passthroughDue = true;
             return;
         }
-        if (usbLine[0]) usbRequest(usbLine);
+        if (line[0]) usbRequest(line);
     }
 }
 
