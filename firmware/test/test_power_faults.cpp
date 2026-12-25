@@ -497,6 +497,22 @@ static void oneOddRead() {
     CHECK(cutMost[0] <= powerlogic::kCutoffReadings && cutMost[1] <= 1);
 }
 
+// Reads that came but did not agree are counted on /status, once for each
+// setting looked at, wherever of the two the wrong one was.
+static void differing() {
+    static const auto says = [](const char* text) {
+        char line[300];
+        power::describe(line, sizeof line);
+        return strstr(line, text) != nullptr;
+    };
+    fresh(10);
+    start(60, [](int s) {
+        if (s == 20) CHECK(says(", 0 differing\n")), w->oddReg = 4, w->oddByte = 0xFF, w->oddIn = 1;
+        if (s == 30) CHECK(says(", 1 differing\n")), w->oddIn = 2;
+        if (s == 40) CHECK(says(" readings missed, 2 differing\n"));
+    });
+}
+
 // Settings that cannot be written are said once, those that cannot be read too.
 static void storageFails() {
     fresh(5);
@@ -628,6 +644,7 @@ int main() {
     misread();
     turnsOff();
     oneOddRead();
+    differing();
     storageFails();
     sleepsAndWakes();
     anything();

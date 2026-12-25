@@ -149,8 +149,11 @@ because its own chip is hot. `POST /api/cmd` controls the battery on both:
 On its battery the timer cuts the cells off (ship mode) after about 20 s
 under 3.3 V, also across restarts; only PoE or USB power turns it on again
 (the board has no button). A reading under 2.5 V counts as no battery, so cells
-that empty are not cut off. In tests against a model of the charger, also with
-one answer in five missing or wrong, the cut-off came at 3.29 V or above. On
+that empty are not cut off. One wrong reading of the voltage or of the power
+source starts the 20 s anew. In tests against a model of the charger with one
+answer in five wrong, the cut-off came at 3.29 V on average, and at 3.20 V in
+the worst of 400 runs. `/status` counts the readings missed, and the settings
+of the charger that two reads in a row did not agree on ("differing"). On
 battery with no Ethernet cable for a minute it powers the Ethernet transceiver down (about 60 mA) and powers it up for 6 s
 in every 36 s to look for one, so a cable plugged in on battery is found
 within about 40 s. While a base station talks to it, it looks only every
