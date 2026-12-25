@@ -293,6 +293,8 @@ document.addEventListener("submit", e => {
     const v = tieText(e.target.querySelector("input").value); if (e.target.id === "tieform") { tieEdit = null; tieDo(`do=name&id=${e.target.dataset.id}&name=${v}`); return; }
     if (v) e.target.id === "pairown" ? pairOwned(v, ownClub) : ownChange(v, ownClub); return;
   }
+  if (e.target.id === "linkform") { e.preventDefault(); linkGiven(e.target.querySelector("input").value); return; }
+  if (e.target.id === "shcode") { e.preventDefault(); shareCoded(e.target.querySelector("input").value); return; }
   if (e.target.id === "simkey") { e.preventDefault(); simNewKey(e.target); return; }
   if (e.target.id === "simform") { e.preventDefault(); simPhrase(e.target); return; }
   if (e.target.id === "gogform") {

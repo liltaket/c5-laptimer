@@ -821,7 +821,7 @@ class Handler(BaseHTTPRequestHandler):
     timeout = 30       # s without a byte: whoever was there is gone (a computer that went to sleep)
     board: Board = None
     live = False
-    cloud = None
+    cloud = False
     ota = mock_ota.Ota()
     news = {}          # what an answer about the state tells of the next question
     published = None   # --published: a directory standing in for GitHub
@@ -991,7 +991,7 @@ class Handler(BaseHTTPRequestHandler):
                 page = page.replace(b"https://raw.githubusercontent.com/liltaket/c5-laptimer/firmware-updates/",
                                     b"/mock/published/", 1)
             if self.cloud:
-                page = page.replace(b'const CLOUD = "";', f'const CLOUD = {json.dumps(self.cloud)};'.encode(), 1)
+                page = page.replace(b'const LINK_BY = "https:"', b'const LINK_BY = "http:"', 1)
             self.send(200, page, "text/html; charset=utf-8")
         elif path.startswith("/mock/published/") and self.published:
             if not self.ota.back("github"):   # no way there yet: the connection breaks
@@ -1753,7 +1753,7 @@ def main():
     ap.add_argument("--seed", type=int, default=5)
     ap.add_argument("--live", action="store_true", help="reload the page when it changes")
     ap.add_argument("--published", metavar="DIR", help="with --gate: the newest published firmware from DIR, not GitHub")
-    ap.add_argument("--cloud", metavar="URL", help="the server for live links (cloud/, npm run dev), which the page is told")
+    ap.add_argument("--cloud", action="store_true", help="the page takes an http address for live links: cloud/, npm run dev, on this computer")
     args = ap.parse_args()
     Handler.board = Board(args.seed, not args.no_hw, args.gate)
     if args.air:

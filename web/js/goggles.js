@@ -42,7 +42,7 @@ async function syncGog() {   // on every answer; sends only what differs
 // A binding phrase opens the pilot's radio as well: hidden while it is typed, and it never leaves the page. What goes to
 // the dongle is the UID that ExpressLRS makes of it: the first six bytes of its MD5.
 let phraseSeen = false;
-const phraseBox = (cls, what, lead = "") => `<span class="${cls} secret ${phraseSeen ? "" : "hid"}">${lead}<input required maxlength="64" aria-label="${what}" placeholder="${what}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done"><button type="button" data-eye aria-label="Show it" aria-pressed="${phraseSeen}">${icon(`<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/><path class="cross" d="M4 20 20 4"/>`, 20, 1.6)}</button></span>`;
+const phraseBox = (cls, what, lead = "", most = 64) => `<span class="${cls} secret ${phraseSeen ? "" : "hid"}">${lead}<input required maxlength="${most}" aria-label="${what}" placeholder="${what}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done"><button type="button" data-eye aria-label="Show it" aria-pressed="${phraseSeen}">${icon(`<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/><path class="cross" d="M4 20 20 4"/>`, 20, 1.6)}</button></span>`;
 const UID_TYPED = /^\d+([\s,.]+\d+){5}$/;
 function uidOf(text) {   // "1,2,3,4,5,6"; six numbers are a UID already
   text = text.trim(); if (!text) return "";

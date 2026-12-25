@@ -60,8 +60,8 @@ function serve(...args) {
   const i = mocks.length; if (i === ROOM) throw Error("No ports left: raise ROOM"); tags.push("one");
   mocks.push(spawn("python3", ["-I", join(DIR, "mock_server.py"), "--port", String(MOCK + i), ...args], {stdio: "ignore", detached: true})); opened.getStore()?.mocks.push(i); mostMocks = Math.max(mostMocks, mocksUp().length);
   servers.push(http.createServer((req, res) => {
-    if (req.url.startsWith("/cloud/")) return clouds.get(i).answer(req, res);
-    if (clouds.has(i) && /^\/($|\?)/.test(req.url)) return res.writeHead(200, {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache"}).end(clouds.page ??= shortPage(p => p.replace(`const CLOUD = "";`, `const CLOUD = "/cloud";`)));
+    if (clouds.has(i) && req.url.startsWith("/api/links")) return clouds.get(i).answer(req, res);
+    if (clouds.has(i) && /^\/($|\?)/.test(req.url)) return res.writeHead(200, {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache"}).end(clouds.page ??= shortPage(p => p.replace(`const LINK_BY = "https:"`, `const LINK_BY = "http:"`)));
     if (req.url === "/" || req.url.startsWith("/?")) return void (holds[i]?.(req) ?? Promise.resolve()).then(() => res.writeHead(200, {"Content-Type": "text/html; charset=utf-8", ETag: `"${tags[i]}"`, "Cache-Control": "no-cache"}).end(/[?&]published/.test(req.url) ? UPDATES : PAGE));
     const how = lost[i], ask = (then, ms = 0) => setTimeout(() => req.pipe(http.request({port: MOCK + i, host: "127.0.0.1", path: req.url, method: req.method, headers: req.headers}, then).on("error", () => res.destroy())), ms); if (typeof how === "function") return how(req, res, ask); if (how === "refused") return req.socket.destroy(); if (how === "silent") return;
     ask(r => { if (how === "deaf") return r.resume(); setTimeout(() => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }, +how || 0); }, +how || 0);
@@ -322,20 +322,21 @@ async function several(name, scene) {
     press: async (act, id) => { const s = `#mytimers [data-${act}]${id ? `:is([data-id="${id}"], .mtw:has([data-id="${id}"]) *)` : ""}:enabled`; await until(`the button ${act}`, () => t.js(`!!document.querySelector('${s}')`)); await t.js(`document.querySelector('${s}').click()`); }};
 }
 // The page with an address for live links, and a server for them that does what cloud/worker answers, as far as the page can tell.
-// how: "up", "off" (no coverage), "busy" (503) or "slow" (no answer at all).
+// how: "up", "off" (no coverage), "busy" (503) or "slow" (no answer at all). code: what opens a link there. line: what is pasted in Settings, the whole of it when nothing else is said.
 const clouds = new Map();
-async function sharing(name, path = "?mode=practice&quiet", ...args) {
-  const i = serve(...args), links = new Map(), c = {how: "up", asked: 0, watching: 0, links, held: [], last: () => [...links.values()].at(-1)}; clouds.set(i, c);
+async function sharing(name, {path = "?mode=practice&quiet", line, args = []} = {}) {
+  const i = serve(...args), links = new Map(), c = {how: "up", mock: `http://127.0.0.1:${MOCK + i}`, asked: 0, watching: 0, links, held: [], code: "K7QM-2XWD", refuse: "", base: `http://127.0.0.1:${PORT + i}`, last: () => [...links.values()].at(-1)}; clouds.set(i, c);
   c.answer = async (req, res) => {
     let text = ""; for await (const d of req) text += d;
-    const say = (code, body) => res.writeHead(code, {"Content-Type": "application/json"}).end(JSON.stringify(body)), [, id, what] = req.url.match(/^\/cloud\/api\/links\/?([^/]*)\/?(.*)$/), b = JSON.parse(text), l = links.get(id); c.asked++;
+    const say = (code, body) => res.writeHead(code, {"Content-Type": "application/json", "Access-Control-Allow-Origin": "*"}).end(JSON.stringify(body)), [, id, what] = req.url.match(/^\/api\/links\/?([^/]*)\/?(.*)$/), b = JSON.parse(text), l = links.get(id); c.asked++;
     if (c.how === "off") return req.socket.destroy(); if (c.how === "slow") return c.held.push(res); if (c.how === "busy") return say(503, {error: "closed"});
+    if (!id && b.code !== c.code) return say(403, {error: "code"}); if (!id && c.refuse) return say(429, {error: c.refuse});
     if (!id) { const n = {id: `link${links.size}`, key: `secret${links.size}`, n: 0, laps: new Map(), twice: 0, sets: 0, ended: false}; links.set(n.id, n); return say(201, {id: n.id, key: n.key, url: `https://laps.test/l#${n.id}`, qr: {n: 21, rows: Array(21).fill("155555")}, ends: Date.now() + 432e5, gone: Date.now() + 648e6}); }
     if (!l) return say(404, {error: "gone"}); if (b.key !== l.key) return say(403, {error: "key"}); if (what === "erase") { links.delete(id); return say(200, {}); }
     if (l.ended) return say(410, {error: "ended"}); if (b.n !== l.n + 1) return say(409, {n: l.n});
     l.n = b.n; if (b.set) l.sets++; for (const d of b.del) l.laps.delete(d.id); for (const x of b.put) { if (l.laps.has(x.id)) l.twice++; l.laps.set(x.id, x); } l.ended = !!b.end; say(200, {n: l.n, ends: Date.now() + 432e5, watching: c.watching});
   };
-  const tab = async (host = name) => { const t = await open(host, {mock: i, path}); await until("laps", () => t.js("!!shareView()")); return t; }, t = await tab();
+  const tab = async (host = name) => { const t = await open(host, {mock: i, path}); await until("laps", () => t.js("!!shareView()")); return t; }, t = await tab(); if (line !== null) await t.js(`linkGiven(${JSON.stringify(line ?? `${c.base}/#${c.code}`)})`);
   // The card fades in, which a tab behind others would never finish.
   const press = async (x, on = t) => { const b = `document.querySelector('[data-share="${x}"]')`; await on.js(`openShare(true), $("shcard").getAnimations().forEach(a => a.finish())`); await until(`the button ${x}, to be seen`, () => on.js(`${b}?.checkVisibility({visibilityProperty: true, opacityProperty: true})`)); await on.js(`${b}.click()`); };
   return {t, c, tab, press, laps: (on = t) => on.js("shareView().laps.length"), says: (x, on = t) => until(x, () => on.js(`$("shcard").innerText.includes(${JSON.stringify(x)}) || shareSays().join(" ").includes(${JSON.stringify(x)})`))};
@@ -1401,10 +1402,11 @@ const TESTS = {
     same("an attribute that nothing has", press.filter(k => !new RegExp(`[ '\"\`]data-${k}[= "]|"${k}"`).test(text)), []);
   },
   async "live link: with no address there is none of it"() {
-    const t = await open("nolink", {mock: serve()}); await sleep(1200); same("no button, no server", await t.js(`[CLOUD, share, $("shr").hidden, $("shcard").hidden]`), ["", null, true, true]); same("no fault", t.errors, []);
+    const t = await open("nolink", {mock: serve()}); await sleep(1200); same("no button, no server", await t.js(`[linkAt(prefs.link), share, $("shr").hidden, $("shcard").hidden]`), [null, null, true, true]); same("no fault", t.errors, []);
   },
   async "live link: shared, looked at, ended, shared again and deleted, and the key is nowhere to be seen"() {
-    const {t, c, press, laps, says} = await sharing("link1"); same("nothing asked before it is shared", c.asked, 0); await t.js("openShare(true)"); await says("see everyone on the timer by name"); await press("start"); await says("0 watching");
+    const {t, c, press, laps, says} = await sharing("link1", {line: null}); await t.js(`linkGiven("${c.base}")`); same("nothing asked before it is shared", c.asked, 0); await t.js("openShare(true)"); await says("see everyone on the timer by name");
+    await t.js(`$("shcode").querySelector("input").value = "K7"`); await t.js("addPasses([{boot: boot(), seat: 0, ms: timerNow(), peak: 0, id: passes.at(-1).id}])"); await t.js("drawShare()"); same("what is typed stays", await t.js(`$("shcode").querySelector("input").value`), "K7"); await t.js(`{ const f = $("shcode"); f.querySelector("input").value = "${c.code}"; f.requestSubmit(); }`); await says("0 watching"); same("nor the code", await t.js(`document.documentElement.outerHTML.includes("${c.code}")`), false);
     await until("every lap", async () => c.last().laps.size >= await laps() && c.last().laps.size > 5); same("once each", c.last().twice, 0); same("the code to scan", await t.js(`!!document.querySelector("#shcard .shqr path").getAttribute("d")`), true);
     same("the key", await t.js(`[document.documentElement.outerHTML, location.href, JSON.stringify(performance.getEntriesByType("resource").map(e => e.name))].some(x => x.includes("secret0"))`), false);
     c.watching = 3; await t.js("addPasses([{boot: boot(), seat: 0, ms: timerNow(), peak: 0, id: passes.at(-1).id}])"); await until("three friends on the icon", () => t.js(`$("shr").textContent === "3" && $("shr").title === "Live, 3 watching"`)); same("the number in the middle of its badge", await t.js(`(() => { const i = $("shr").querySelector("i"), r = document.createRange(); r.selectNodeContents(i); const n = r.getBoundingClientRect(), b = i.getBoundingClientRect(); return Math.abs(n.y + n.height / 2 - b.y - b.height / 2) <= 1 && n.width < b.width; })()`), true); await t.js(`document.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}))`); same("closed", await t.js(`$("shcard").hidden`), true);
@@ -1438,7 +1440,20 @@ const TESTS = {
   async "live link: a pack report is told all of it in its address"() {
     const {t, c} = await sharing("link4"), {readPack} = await import(join(DIR, "../../cloud/site/laps.js")); await until("a pack", () => t.js("lastPacks().length > 1"), 40000); await t.js("openShare(true)"); await until("shown", () => t.js(`document.querySelectorAll(".shpack a").length > 1`));
     const [href, want] = await t.js(`(() => { drawShare(); const x = lastPacks()[0]; return [document.querySelector(".shpack a").getAttribute("href"), [x.p.name, label(x.p.mhz), x.p.seat, x.laps]]; })()`), got = readPack(href.split("#")[1]);
-    same("what the report reads", [got.name, got.ch, got.c, got.laps], want); same("flown just now", Math.abs(got.at - Date.now()) < 180000, true); same("the server is not asked", c.asked, 0); same("the address", href.startsWith("/cloud/r#"), true);
+    same("what the report reads", [got.name, got.ch, got.c, got.laps], want); same("flown just now", Math.abs(got.at - Date.now()) < 180000, true); same("the server is not asked", c.asked, 0); same("the address", href.startsWith(`${c.base}/r#`), true);
+  },
+  async "live link: the address is pasted in Settings and every page on the dongle has it, the code stays in the browser"() {
+    const {t, c, tab, press, says} = await sharing("linkset", {line: null, args: ["--gate"]}), kept = () => fetch(`${c.mock}/api/kept`).then(r => r.text());
+    const type = (form, text, on = t) => on.js(`{ const f = $("${form}"), i = f.querySelector("input"); i.focus(); i.value = ${JSON.stringify(text)}; i.dispatchEvent(new Event("input", {bubbles: true})); f.requestSubmit(); }`);
+    await until("the dongle's list", () => t.js("!!kept")); await t.js(`prefs.expert = true; savePrefs(); gotoSec = "share"; location.hash = "#settings"`); await until("the place for it", () => t.js(`!!$("linkform")?.checkVisibility()`)); same("typed hidden", await t.js(`getComputedStyle($("linkform").querySelector("input").parentElement).display !== "none" && $("linkform").querySelector(".secret").classList.contains("hid")`), true);
+    for (const x of ["ftp://laps.test/#A", "laps.test", "javascript:alert(1)"]) { await type("linkform", x); same(`${x} is none`, await t.js(`[/begin with/.test($("linkform").textContent), prefs.link, $("shr").hidden]`), [true, "", true]); }
+    await type("linkform", ` ${c.base}/#${c.code} `); await until("the button, and which server it is", () => t.js(`!$("shr").hidden && $("linkset").textContent.includes(new URL(prefs.link).host) && !$("linkform")`)); await until("on the dongle", async () => (await kept()).includes(`link\t`)); same("without the code", (await kept()).includes(c.code), false);
+    same("the code is not on the page", await t.js(`document.documentElement.outerHTML.includes(${JSON.stringify(c.code)})`), false); await press("start"); await says("0 watching"); await press("end"); await says("Ended");
+    const b = await tab("linkset-b"); await until("another browser has the button", () => b.js(`!$("shr").hidden`)); await b.js("openShare(true)"); same("and is asked for the code", await b.js(`[!!$("shcode"), !!document.querySelector("[data-share=start]")]`), [true, false]); const n = c.asked;
+    await type("shcode", "WRONG", b); await says("Wrong code", b); same("asked once, no sign on the icon", [c.asked - n, await b.js(`!!$("shr").querySelector("i")`)], [1, false]); await type("shcode", c.code, b); await says("0 watching", b); await press("end", b); await says("Ended", b);
+    for (const [why, text] of [["full today", "No more links today"], ["too many links", "Too many links are live"], ["closed", "Closed for now"]]) { c.refuse = why; await press("start", b); await says(text, b); } c.refuse = "";
+    await t.js("window.old = 1"); const unlink = () => t.js(`document.querySelector("[data-share=unlink]").click()`); await unlink(); same("asked first", await t.js("!!prefs.link"), true); await unlink(); await until("loaded again, without it", () => t.js(`!window.old && !!shareView() && !prefs.link && !keepRead("c5share-code")`).catch(() => false)); await until("gone from the dongle", async () => !(await kept()).includes("link\t"));
+    same("no fault", [...t.errors, ...b.errors].filter(x => !/Live link stopped/.test(x)), []);
   },
   async "simulator: the first time, with a question, the phrase and one restart"() {
     const {t, at, press, state, sim} = await simmed("sim1", "", "?mode=practice"), asked = () => fetch(`${at}/api/goggles`).then(r => r.json()).then(g => g.mock.asked);

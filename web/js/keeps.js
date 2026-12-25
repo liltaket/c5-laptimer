@@ -43,6 +43,7 @@ const DEFAULTS = {minLap: 4000, maxLap: 60000,
                   callouts: {on: true, name: true, time: true, diff: false, best: true, speed: true, voice: "", rate: 1, chime: true, dsp: false},
                   syncTrig: {},   // whether the triggers go along when one timer's settings are written to another, by the pair of them
                   mph: false,   // speeds are told in mph
+                  link: "",   // the address of the server for live links
                   expert: false};   // all of the settings are shown
 // Several tabs of a browser share what is kept. Before a write, what another tab wrote since this one last read
 // it (was) is taken in: what only one of them changed stands, and what both changed is this tab's.

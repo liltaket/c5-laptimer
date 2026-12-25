@@ -1,7 +1,9 @@
 // ---------- the live link ----------
 // The pilot presses Share, and friends follow the laps on a page of the server's (cloud/README.md). This browser sends them; nothing
-// on this page waits for that. The server's address: with none there is no Share here, and nothing is asked over the internet.
-const CLOUD = "";
+// on this page waits for that. The server's address is pasted in Settings and is one of the dongle's items, so that every page on it has it: with
+// none there is no Share here, and nothing is asked over the internet. The code that came with it opens links, and stays in the browser it was given to.
+const LINK_BY = "https:", LINK_CODE = "c5share-code";
+function linkAt(line) { try { const u = new URL(`${line}`.trim()); return u.protocol === LINK_BY ? {base: u.origin, host: u.host, code: u.hash.slice(1)} : null; } catch { return null; } }
 // From cloud/page/share.js, as it is there: what is sent, and when. test_page_cut.mjs compares them.
 // The live link, as the timer's page uses it: keeps what the page shows on the server, and says how that goes.
 // Laps wait in this browser while there is no coverage, and go up later, once each, in the order they were flown.
@@ -249,46 +251,58 @@ function shareView() {
 }
 
 let shared = {step: "off", old: []}, shareSure = "", shareSaid = "";   // shared: as makeShare tells it; shareSure: what is pressed once more to delete, "erase" or "old"
-const share = CLOUD ? makeShare({base: CLOUD, read: k => keepRead(k), write: (k, text) => keepWrite(k, text), say: shareTold}) : null;
+let share = null, shareBase = "", linkPasted = false;   // shareBase: the address that share was made with; linkPasted: here, just now
+// Made when there is an address, or none any more but a link that is still kept. For another address the page loads again, once nobody flies by it.
+function meetLink() {
+  const base = linkAt(prefs.link)?.base ?? "";
+  if (share) { if (base !== shareBase && !racing() && (linkPasted || document.hidden || $("shcard").hidden && !flownJust())) location.reload(); return; }
+  if (!base && !keepRead("c5share")) return;
+  shareBase = base; share = makeShare({base, read: k => keepRead(k), write: (k, text) => keepWrite(k, text), say: shareTold}); share.tell();
+}
 function shareTold(s) {
   const was = shared.step; shared = s;
-  shareAlone(() => { if (["live", "ending"].includes(was) && (s.step === "stopped" || s.step === "ended" && s.why)) toast("The live link has ended", {ms: 6000}); drawShare(); });
+  shareAlone(() => { if (["live", "ending"].includes(was) && (s.step === "stopped" || s.step === "ended" && s.why)) toast("The live link has ended", {ms: 6000}); drawShare(); drawLink(); });
 }
 function shareAlone(f) {   // a fault here ends neither the page's polling nor the sending; the same one is logged once
   try { f(); shareSaid = ""; } catch (e) { if (shareSaid !== `${e}`) console.error(shareSaid = `${e}`, e); }
 }
 function tendShare() {
+  shareAlone(meetLink);
   if (share) shareAlone(() => { if (["opening", "live"].includes(shared.step)) { const v = shareView(); if (v) share.sync(v); } if (!$("shcard").hidden) drawShare(); });
 }
 const SHARE_ICON = icon(`<path d="M12 15V3.500M8 7.500l4-4 4 4M7 11H6a1.500 1.500 0 0 0-1.500 1.500v6.500A1.500 1.500 0 0 0 6 20.500h12a1.500 1.500 0 0 0 1.500-1.500v-6.500A1.500 1.500 0 0 0 18 11h-1"/>`);
 const BIN = icon(`<path d="M4.500 7h15M9.500 7V4.500h5V7M6.500 7l.8 12.500h9.400L17.500 7M10.200 10.500v5.500M13.800 10.500v5.500"/>`, 20, 1.6);
+const notOpened = () => shared.step === "stopped" && ["code", "today", "links", "closed"].includes(shared.why);   // there is no link that has stopped
 const lapsSay = n => `${n} lap${n === 1 ? "" : "s"}`;
 function shareSays() {   // in a word, and a line about it
   const s = shared, n = s.left;
-  if (s.waiting) return [s.why === "busy" ? "The server is busy" : "Waiting for coverage", n ? `${lapsSay(n)} wait${n === 1 ? "s" : ""} here.` : "New laps wait here.", "warn"];
+  if (s.waiting) return [{busy: "The server is busy", today: "The server takes more tomorrow"}[s.why] ?? "Waiting for coverage", n ? `${lapsSay(n)} wait${n === 1 ? "s" : ""} here.` : "New laps wait here.", "warn"];
   switch (s.step) {
   case "opening": return ["Opening", ""];
   case "live": return ["Live", `${s.watching} watching`, "live"];
   case "ending": return ["Ending", ""];
   case "erasing": return ["Deleting", ""];
-  case "stopped": return ["The link has stopped", n ? `${lapsSay(n)} did not get there.` : "Share again for a new one.", "warn"];
+  case "stopped": if (notOpened()) return [...{code: ["Wrong code", "Type it again."], today: ["No more links today", "Try again tomorrow."], links: ["Too many links are live", "Try again when one has ended."], closed: ["Closed for now", "The server opens no new links."]}[s.why], "warn"];
+    return ["The link has stopped", n ? `${lapsSay(n)} did not get there.` : shareBase ? "Share again for a new one." : "", "warn"];
   case "ended": return ["Ended", `${{time: "Twelve hours are over. ", full: "The link is full. ", room: "The server takes no more today. "}[s.why] ?? ""}${s.lost ? `${lapsSay(s.lost)} did not get there. ` : ""}Friends can read it for 7 days.`, s.why || s.lost ? "warn" : ""];
   }
   return ["Share your laps", "Friends follow live, and see everyone on the timer by name."];
 }
 function drawShare() {
-  const s = shared, [word, line, cls = ""] = shareSays(), on = ["opening", "live", "ending", "erasing"].includes(s.step), b = $("shr"), n = s.waiting ? s.left : s.step === "live" ? s.watching : 0; b.hidden = false;
-  morph(b, `${SHARE_ICON}${on || s.step === "stopped" ? `<i class="${s.waiting || s.step === "stopped" ? "warn" : ""}">${n > 99 ? "99+" : n || ""}</i>` : ""}`);
+  const s = shared, [word, line, cls = ""] = shareSays(), on = ["opening", "live", "ending", "erasing"].includes(s.step), b = $("shr"), n = s.waiting ? s.left : s.step === "live" ? s.watching : 0, dead = s.step === "stopped" && !notOpened();
+  b.hidden = !shareBase && s.step === "off" && !s.old.length; if (b.hidden) return openShare(false);
+  morph(b, `${SHARE_ICON}${on || dead ? `<i class="${s.waiting || dead ? "warn" : ""}">${n > 99 ? "99+" : n || ""}</i>` : ""}`);
   b.title = s.step === "off" ? "Share laps" : `${word}${s.step === "live" ? `, ${line}` : ""}`; b.setAttribute("aria-label", b.title);
   const c = $("shcard"); if (c.hidden) return;
   const btn = (act, text, of = "", off = false) => `<button class="btn ${of}" data-share="${act}" ${off ? "disabled" : ""}>${text}</button>`, sure = act => shareSure === act;
   const bin = s.url && s.step !== "erasing" ? `<button class="btn bin ${sure("erase") ? "sure" : ""}" data-share="erase" aria-label="Delete the link" title="Delete the link">${sure("erase") ? "Delete?" : BIN}</button>` : "";
+  const again = s.step === "off" || notOpened() ? "Share" : "Share again", asks = shareBase && !s.code && !on;   // the code, once in each browser
   const acts = s.step === "live" ? btn("copy", "Copy link", "dark") + btn("end", "End") + bin : s.step === "opening" ? btn("cancel", "Cancel") : s.step === "ending" ? btn("copy", "Copy link") + bin
-    : s.step === "erasing" ? "" : btn("start", s.step === "off" ? "Share" : "Share again", "dark") + (s.step === "ended" ? btn("copy", "Copy link") : "") + bin;
-  const old = s.old.filter(o => !o.erasing), packs = lastPacks();
-  morph(c, `${s.qr && ["live", "ending"].includes(s.step) ? `<svg class="shqr" viewBox="-4 -4 ${+s.qr.n + 8} ${+s.qr.n + 8}" role="img" aria-label="Code to scan" shape-rendering="crispEdges"><path d="${qrPath(s.qr)}"/></svg>` : ""}<p role="status"><b class="${cls}">${word}</b>${line}</p>${acts ? `<div class="shacts">${acts}</div>` : ""}
+    : s.step === "erasing" ? "" : (shareBase && s.code ? btn("start", again, "dark") : "") + (s.step === "ended" ? btn("copy", "Copy link") : "") + bin;
+  const old = s.old.filter(o => !o.erasing), packs = shareBase ? lastPacks() : [];
+  morph(c, `${s.qr && ["live", "ending"].includes(s.step) ? `<svg class="shqr" viewBox="-4 -4 ${+s.qr.n + 8} ${+s.qr.n + 8}" role="img" aria-label="Code to scan" shape-rendering="crispEdges"><path d="${qrPath(s.qr)}"/></svg>` : ""}<p role="status"><b class="${cls}">${word}</b>${line}</p>${asks ? `<form id="shcode">${phraseBox("inp", "Code", "", 200)}<button class="btn dark">${again}</button><small>${esc(linkAt(prefs.link)?.host ?? "")}</small></form>` : ""}${acts ? `<div class="shacts">${acts}</div>` : ""}
     ${old.length && s.step !== "live" ? `<div class="shold"><span>${old.length} earlier link${old.length > 1 ? "s" : ""}</span>${btn("old", sure("old") ? "Delete?" : "Delete")}</div>` : ""}
-    ${packs.length ? `<div class="shpack">Pack report<span>${packs.map(({p, laps, end, unsure}) => `<a target="_blank" rel="noopener" title="${esc(p.name)}, ${lapsSay(laps.length)}" aria-label="${esc(p.name)}, ${lapsSay(laps.length)}" href="${CLOUD}/r#${esc(packHash(p, laps, end, unsure))}">${chip(p.seat, p.mhz)}</a>`).join("")}</span></div>` : ""}`);
+    ${packs.length ? `<div class="shpack">Pack report<span>${packs.map(({p, laps, end, unsure}) => `<a target="_blank" rel="noopener" title="${esc(p.name)}, ${lapsSay(laps.length)}" aria-label="${esc(p.name)}, ${lapsSay(laps.length)}" href="${esc(shareBase)}/r#${esc(packHash(p, laps, end, unsure))}">${chip(p.seat, p.mhz)}</a>`).join("")}</span></div>` : ""}`);
 }
 // Each pilot's last pack: the laps since they last landed, for a page that is told all of it in its address and asks for nothing.
 const lastPacks = () => mode !== "practice" || !st?.slots ? [] : practiceView().rows.map(({p, at}) => ({p, pack: at.slice(at.findLastIndex(x => !x.lap) + 1), end: at.at(-1)?.ms})).map(({pack, ...x}) => ({...x, laps: pack.map(l => l.lap), unsure: pack.map(l => l.unsure)})).filter(x => x.laps.length > 2).sort((a, b) => a.p.seat - b.p.seat);
@@ -297,16 +311,34 @@ function openShare(open) {
   const c = $("shcard"), b = $("shr"); if (open === !c.hidden) return;
   if (!open && c.contains(document.activeElement)) b.focus({preventScroll: true});
   c.hidden = !open; b.setAttribute("aria-expanded", open); shareSure = ""; if (!open) return;
-  drawShare(); motion(c, [{opacity: 0, transform: "translateY(-6px) scale(.97)"}, {opacity: 1, transform: "none"}], 220); c.querySelector("button")?.focus({preventScroll: true});
+  phraseSeen = false; drawShare(); motion(c, [{opacity: 0, transform: "translateY(-6px) scale(.97)"}, {opacity: 1, transform: "none"}], 220); c.querySelector("input,button")?.focus({preventScroll: true});
 }
 function shareTwice(act, go) {   // what cannot be undone is pressed twice
   if (shareSure === act) { shareSure = ""; return go(); }
-  shareSure = act; drawShare(); setTimeout(() => { if (shareSure === act) { shareSure = ""; drawShare(); } }, 4000);
+  const draw = () => { if (share) drawShare(); drawLink(); }; shareSure = act; draw(); setTimeout(() => { if (shareSure === act) { shareSure = ""; draw(); } }, 4000);
 }
 const SHARE = {
   start: () => share.start(), end: () => share.end(), cancel: () => share.end(), erase: () => shareTwice("erase", () => share.erase()), old: () => shareTwice("old", () => shared.old.forEach(o => share.erase(o.id))),
   copy() {   // no clipboard for a page over plain http
     const t = Object.assign(document.createElement("textarea"), {value: shared.url}); t.style.position = "fixed"; document.body.append(t); t.select(); const ok = document.execCommand("copy"); t.remove(); $("shcard").querySelector("[data-share=copy]")?.focus({preventScroll: true}); toast(ok ? "Link copied" : shared.url, {ms: ok ? 2200 : 9000});
   }};
-if (share) { addEventListener("online", () => share.retry()); share.tell(); }
+function shareCoded(text) {   // the code alone, or the whole line with the address
+  const at = linkAt(text); if (at && at.base !== shareBase) return toast("That line is for another address. Paste it in Settings.", {ms: 6000});
+  phraseSeen = false; share.start(at ? at.code : text.trim());
+}
+// In Settings: the line to paste, and then which server it is.
+const linkSection = () => `<section class="sec xp" id="s-share"><h2>Live link</h2><div class="card" id="linkset"></div></section>`;
+let linkSaid = "";   // why the line was not taken
+function drawLink() {
+  const c = $("linkset"), at = linkAt(prefs.link); if (!c) return;
+  morph(c, at ? srow(esc(at.host), (share && shared.code) ? "Share your laps with the button at the top." : "Share asks for the code in this browser.", `<button class="btn ${shareSure === "link" ? "danger" : ""}" data-share="unlink">${shareSure === "link" ? "Remove?" : "Remove"}</button>`)
+    : `${srow("Address", "Paste the whole line you were given. The code in it stays in this browser.", "")}<form id="linkform" novalidate>${phraseBox("inp", "https://…", "", 200)}<button class="btn dark">Save</button><p class="note bad pwhy" role="alert">${esc(linkSaid)}</p></form>`);
+}
+function linkGiven(line) {
+  const at = linkAt(line); if (!at) { linkSaid = line.trim() ? `It has to begin with ${LINK_BY}//` : ""; return drawLink(); }
+  linkSaid = ""; phraseSeen = false; if (at.code) keepWrite(LINK_CODE, JSON.stringify({base: at.base, code: at.code}));
+  prefs.link = at.base; linkPasted = true; savePrefs(); meetLink(); share.tell();
+}
+SHARE.unlink = () => shareTwice("link", () => { prefs.link = ""; linkPasted = true; savePrefs(); keepWrite(LINK_CODE, null); meetLink(); drawLink(); });
+addEventListener("online", () => share?.retry()); shareAlone(meetLink);
 

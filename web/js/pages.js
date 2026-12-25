@@ -9,8 +9,8 @@ const dayPages = () => [["pilots", "Pilots"], ["callouts", "Callouts"],
 const expertPages = () => [["channels", "Channels"], ["detect", "Detection"], ["race", "Race"], ...(direct() && noBatt(power()) ? [] : [["power", "Power"]]), ...(direct() ? [["system", "System"]] : [])];
 let lentExpert = false;
 const expert = () => prefs.expert || lentExpert, allPages = () => [...dayPages(), ...expertPages()], setPages = () => expert() ? allPages() : dayPages();
-const pageOf = id => ({start: "race", saving: "power", leds: "timer", restart: direct() ? "system" : "power", battery: direct() ? "timer" : "link", course: "link", pair: direct() ? "dongle" : "link"})[id] || id;
-const isHidden = id => !expert() && (id === "leds" || !dayPages().some(([p]) => p === pageOf(id)));
+const pageOf = id => ({start: "race", saving: "power", leds: "timer", restart: direct() ? "system" : "power", battery: direct() ? "timer" : "link", course: "link", share: direct() ? "system" : "link", pair: direct() ? "dongle" : "link"})[id] || id;
+const isHidden = id => !expert() && (id === "leds" || id === "share" || !dayPages().some(([p]) => p === pageOf(id)));
 // What is set to something of its own where it is not seen now, and matters for the laps or the battery.
 function hiddenSays() {
   const D = st?.detect, pw = setNow("power"), sv = setNow("saving"), says = (sec, text) => `<a href="#settings" data-sec="${sec}">${text}</a>`;
@@ -141,12 +141,12 @@ function drawSettings() {
       <p class="note hold" id="pwsending" role="status"></p></section>
     ${savingSection()}
     ${direct() ? "" : restartSection()}`)}
-    ${direct() ? page("dongle", `<section class="sec" id="dongles"></section>`) + page("timer", batterySections("Timer") + timerSections()) + page("system", systemSection()) : page("link", `${ties ? `<section class="sec" id="mytimers"></section><section class="sec" id="s-course" hidden></section>` : `<section class="sec"><h2>Connection</h2><p>The dongle asks the timer over LoRa at 2482 MHz; the timer only answers.</p><div class="card" id="linkinfo"></div></section>`}
+    ${direct() ? page("dongle", `<section class="sec" id="dongles"></section>`) + page("timer", batterySections("Timer") + timerSections()) + page("system", systemSection() + linkSection()) : page("link", `${ties ? `<section class="sec" id="mytimers"></section><section class="sec" id="s-course" hidden></section>` : `<section class="sec"><h2>Connection</h2><p>The dongle asks the timer over LoRa at 2482 MHz; the timer only answers.</p><div class="card" id="linkinfo"></div></section>`}
     ${batterySections("Battery")}
-    <section class="sec xp" id="s-link"><h2>Link</h2><div class="card"><dl class="kvl" id="linkrows"></dl></div><p class="note" data-clock>${clockText()}</p></section>`) + page("sim", `<section class="sec" id="s-sim"></section>`) + page("update", updateSection())}
+    <section class="sec xp" id="s-link"><h2>Link</h2><div class="card"><dl class="kvl" id="linkrows"></dl></div><p class="note" data-clock>${clockText()}</p></section>${linkSection()}`) + page("sim", `<section class="sec" id="s-sim"></section>`) + page("update", updateSection())}
   </div></div>`;
   if (typed) $("npilot").value = typed;
-  renderLink(); renderPilots(); renderPack(); renderHw(); renderSaving(); renderBattery(); renderUpdate(); renderRaceLocks(); renderDetect(); renderRestart(); drawTies(); drawCourse(); drawSimSet();
+  renderLink(); renderPilots(); renderPack(); renderHw(); renderSaving(); renderBattery(); renderUpdate(); renderRaceLocks(); renderDetect(); renderRestart(); drawTies(); drawCourse(); drawSimSet(); drawLink();
   if (gotoSec) { showSec(gotoSec); gotoSec = null; }
 }
 // The timer's battery, how it spent the day, and the way to turn it off.

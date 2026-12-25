@@ -5,7 +5,7 @@
 // dongle tells the tag of its list, and another one than the last means that somebody wrote. An older dongle, and the
 // timer's own page, have none: then prefs is this browser's alone, as it also is until a dongle is met (no prefs.store).
 const KEPT_COPY = "c5kept", KEPT_ITEM = 2000, CALL_KEYS = ["name", "time", "diff", "best", "speed", "chime"];   // KEPT_COPY: {store: {at, tag, rev, items, as, mine}}, the lists this browser has seen
-const isMine = k => /^(p\/|seat\/|clip\/|round\/|call\/(name|time|diff|best|speed|chime)$|(flew|session)(\/[0-9A-F]{8})?$|(heats|next|raced|lap|race|sim|expert|mph)$)/.test(k);
+const isMine = k => /^(p\/|seat\/|clip\/|round\/|call\/(name|time|diff|best|speed|chime)$|(flew|session)(\/[0-9A-F]{8})?$|(heats|next|raced|lap|race|sim|expert|mph|link)$)/.test(k);
 let kept = null;        // {store, tag, rev, items: {key: [rev, text]}, as: {key: the text as this page would write it}} as last read or written
 let keptTag = null, keptAt = 0, keptBusy = false, keptAgain = false, keptLate = false, keptRest = 0, keptNo = {}, keptRounds = 32, keptOthers = true, othersMost = KEPT_ITEM - 100, keptOffer = null, roundsTold = {};   // keptLate: something has not gone in; keptRest: performance.now() until which that waits; keptNo: what the dongle refused, and at which tag; keptOffer: another list that can be put back
 // Whether the list here is the one the dongle has now, or there is none. Nothing that the page does by itself is worked out
@@ -36,7 +36,7 @@ function itemsNow(as = kept?.as) {   // as: what the dongle has, for what is too
   set("next", prefs.heatNext, 0); set("raced", !!prefs.raced, false);
   set("lap", {min: prefs.minLap, max: prefs.maxLap}, {min: D.minLap, max: D.maxLap}); set("race", prefs.race, D.race);
   for (const k of CALL_KEYS) set(`call/${k}`, prefs.callouts[k], D.callouts[k]);
-  set("sim", prefs.simPilot || "", ""); set("expert", prefs.expert, false); set("mph", prefs.mph, false);
+  set("sim", prefs.simPilot || "", ""); set("expert", prefs.expert, false); set("mph", prefs.mph, false); set("link", prefs.link, "");
   const S = session(), L = lineups[sessKey(S)]; if (L) for (const [n, r] of Object.entries(L.r).filter((_, i, all) => i >= all.length - keptRounds)) put(roundKey(S.session ?? 0, n), {b: boot(), t: r.start, h: r.h,   // from its start: "next" moves on then, and the two go in one write
      s: Object.fromEntries(Object.entries(r.s).map(([s, p]) => [s, p.id])), f: r.f || undefined, off: L.off?.[n] || undefined});
   return out;
@@ -65,7 +65,7 @@ function takeItems(I, same) {   // {key: text}: what is not there is as on the f
   prefs.heatNext = get("next", 0); prefs.session = {...(same ? prefs.session : {}), ...Object.fromEntries(Object.entries(each("session")).map(([b, x]) => [b, {...x, ...(x.out && {out: unpackOut(x.out)}), ...(x.ok && {ok: unpackOut(x.ok)})}]))}; adopted = null; prefs.raced = get("raced", false); prefs.race = {...D.race, ...get("race", {})};
   ({min: prefs.minLap, max: prefs.maxLap} = get("lap", {min: D.minLap, max: D.maxLap}));
   for (const k of CALL_KEYS) prefs.callouts[k] = get(`call/${k}`, D.callouts[k]);
-  prefs.simPilot = get("sim", "") || undefined; prefs.expert = get("expert", false); prefs.mph = get("mph", false);
+  prefs.simPilot = get("sim", "") || undefined; prefs.expert = get("expert", false); prefs.mph = get("mph", false); prefs.link = get("link", "");
   roundsTold = Object.fromEntries(Object.keys(I).filter(k => k.startsWith("round/")).sort((a, b) => a.split("/").length - b.split("/").length).map(k => [roundOn(k, I[k]), get(k, null)])); for (const r of Object.values(roundsTold)) if (r?.b === startNo(boot())) r.b = boot(); takeRounds();
 }
 // Who flew a round is as the dongle has it, also in one this page noted itself: from an older list, or before a name was given.
