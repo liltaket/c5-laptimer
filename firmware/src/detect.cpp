@@ -287,6 +287,8 @@ bool Detector::sample(unsigned seat, uint16_t wire, uint64_t tUs, float threshol
             s.waits = true;
             s.waitUs = out->peakUs;
             s.waitTop = out->peak;
+            s.waitFromUs = s.crossUs;
+            s.waitForUs = tUs - s.crossUs;
         }
     }
     AutoFinder::Hump hump;
@@ -309,11 +311,17 @@ void Detector::handOver(Seat& s, laprf::PassFinder::Pass* out) {
     s.waits = false;
     out->peak = s.waitTop;
     out->peakUs = s.waitUs;
-    if (!s.shape.topUs()) return;   // no hump yet
-    // The hump can be the last pass's: when the signal hardly fell since then
-    // no new one began. A pass as high as that one has its own time.
-    if (s.shape.topUs() == s.timedUs && s.waitUs > s.timedUs + kSamePassUs && s.waitTop + kAlikeTop >= s.shape.top()) return;
-    s.timedUs = s.shape.topUs();
+    const uint64_t topUs = s.shape.topUs();
+    if (!topUs) return;   // no hump yet
+    // The hump can be another pass's: the signal hardly rose for this one, or
+    // rose again soon after. Then it has its own time. But a flutter over the
+    // threshold on the way up or down is no pass, and has the hump's.
+    if (s.waitForUs >= kFlutterUs) {
+        if ((topUs > s.waitUs ? topUs - s.waitUs : s.waitUs - topUs) > kAfterTopUs) return;
+    } else if (topUs < s.waitFromUs && (topUs != s.timedUs || s.waitTop + kAlikeTop >= s.shape.top())) {
+        return;
+    }
+    s.timedUs = topUs;
     // Its top can be another one, long before or after.
     const uint64_t us = s.shape.time();
     if ((us > s.waitUs ? us - s.waitUs : s.waitUs - us) < kWaitUs) {
@@ -350,6 +358,7 @@ bool Detector::sampleManual(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFin
     } else if (wire > start) {
         if (s.armed) {
             s.crossing = true;
+            s.crossUs = tUs;
             s.top = wire;
             s.topFirstUs = s.topLastUs = tUs;
         }

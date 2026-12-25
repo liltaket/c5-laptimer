@@ -31,10 +31,7 @@ portMUX_TYPE toldLock = portMUX_INITIALIZER_UNLOCKED;
 laps::Record toldDate;   // under toldLock; Kind::None: nobody has
 
 class Timer : public laps::Source {
-    uint16_t nextPass() override {
-        const uint16_t next = lora::nextPass();
-        return next ? next : 1;   // the link has not begun: no pass yet
-    }
+    uint16_t nextPass() override { return lora::nextPass(); }
     bool pass(uint16_t number, laps::Record* out) override {
         gate::Pass p;
         if (!lora::keptPass(number, &p)) return false;

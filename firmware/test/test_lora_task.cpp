@@ -673,6 +673,7 @@ static void updateMode() {
 int main() {
     const uint8_t seed[rng::kSeed] = {7};
     rng::seed(seed);
+    CHECK(lora::nextPass() == 1);
     lora::begin();
     run(1000);
     refusals();

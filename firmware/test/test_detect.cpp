@@ -1345,23 +1345,94 @@ void calibrationOnlyTuned() {
 }
 
 // Round a small room the signal hardly falls between two passes, too little
-// for a new hump: the second has its own time. But the slope of a pass that
-// falls and rises over the threshold is that pass still.
+// for a new hump: the second has its own time, high or low. But the slope of a
+// pass that flutters over the threshold is that pass still.
 void hardlyFalls() {
-    for (double top : {2650.0, 2400.0}) {
+    struct Case { double low, top, ms; bool pass; };
+    for (const Case& c : {Case{2100, 2650, 300, true}, Case{2000, 2500, 300, true}, Case{2100, 2400, 300, true}, Case{2100, 2650, 40, true}, Case{2100, 2400, 40, false}}) {
         Ramp run;
         auto& got = run.got;
         run(1000, 1000, 1000), run(1000, 2800, 300);
         const uint64_t first = run.us;
-        run(2800, 2100, 300), run(2100, 2100, 1200), run(2100, top, 300);
+        run(2800, c.low, 300), run(c.low, c.low, 1700 - c.ms), run(c.low, c.top, c.ms);
         const uint64_t second = run.us;
-        run(top, 2100, 300), run(2100, 2100, 3000);
+        run(c.top, c.low, c.ms), run(c.low, c.low, 3000);
         CHECK(got.size() == 2);
         if (got.size() != 2) continue;
         CHECK(llabs((long long)(got[0].peakUs - first)) < 30000);
-        if (top > 2500) CHECK(llabs((long long)(got[1].peakUs - second)) < 30000);
+        if (c.pass) CHECK(llabs((long long)(got[1].peakUs - second)) < 30000);
         else CHECK(got[1].peakUs == got[0].peakUs);   // no lap: under any minimum lap
     }
+}
+
+// Any signal, and modes, seats and thresholds changed at any time: the time of
+// a pass is that of a top as high as it says, heard since the last change. And
+// Manual loses no crossing that is no flutter.
+void ownTimes() {
+    int crossings = 0, lost = 0, passes[3] = {}, strange = 0;
+    for (uint64_t seed = 1; seed <= 300; ++seed) {
+        Random r;
+        r.state ^= seed * 0x2545F4914F6CDD1Dull;
+        const auto in = [&r](double a, double b) { return a + (b - a) * r.uniform(); };
+        detect::Detector d;
+        d.begin();
+        int mode = (int)(seed % 3);
+        d.setMode((detect::Mode)mode);
+        d.setPeak(0, 2800);
+        std::vector<uint16_t> heard;   // one each millisecond
+        struct Crossing { uint64_t from, end; };
+        std::vector<Crossing> over;    // Manual's, by the threshold alone
+        std::vector<laprf::PassFinder::Pass> got;
+        double threshold = 2300, level = 1000, to = 1000;
+        uint64_t left = 0, changed = 0, from = 0;
+        bool armed = false;
+        const bool calm = seed % 2;    // nothing is changed
+        for (uint64_t ms = 0; ms < 120000; ++ms) {
+            if (!left) left = (uint64_t)in(30, 1500), to = r.uniform() < 0.3 ? level : in(r.uniform() < 0.7 ? 1900 : 900, 3400);
+            level += (to - level) / (double)left--;
+            const uint64_t us = ms * 1000;
+            if (!calm && r.uniform() < 0.0002) {
+                const double what = r.uniform();
+                laprf::PassFinder::Pass p;
+                if (d.last(0, &p) && !mode) got.push_back(p);
+                if (what < 0.3) mode = (mode + 1 + (int)in(0, 1.999)) % 3, d.setMode((detect::Mode)mode);
+                else if (what < 0.6) d.retuned(0);
+                else d.stop(0, false), threshold = in(2000, 2700);
+                if (what < 0.6) changed = us;
+                from = 0, armed = false;
+            }
+            const uint16_t wire = (uint16_t)fmax(0, level + 8 * r.gauss());
+            heard.push_back(wire);
+            const int end = (int)(threshold - detect::kDefaultDrop);
+            if (wire <= end) {
+                if (from && !mode) over.push_back({from, us});
+                from = 0, armed = true;
+            } else if (wire > (int)threshold) {
+                if (armed) from = us;
+                armed = false;
+            }
+            laprf::PassFinder::Pass p;
+            if (!d.sample(0, wire, us, (float)threshold, &p)) continue;
+            got.push_back(p);
+            ++passes[mode];
+            bool top = false;
+            const uint64_t at = p.peakUs / 1000;
+            for (uint64_t k = at > 760 ? at - 760 : 0; k <= at + 760 && k <= ms; ++k) top |= heard[k] == p.peak;
+            for (uint64_t k = 0; k <= at && at + k <= ms && !top; ++k)   // or half way between two just as high
+                top = heard[at - k] == p.peak && (heard[at + k] == p.peak || (at + k < ms && heard[at + k + 1] == p.peak));
+            strange += !top || p.peakUs > us || p.peakUs < changed;
+        }
+        for (const Crossing& c : over) {
+            if (c.end - c.from < detect::kFlutterUs + 5000 || c.end > 117000000) continue;
+            ++crossings;
+            bool there = false;
+            for (const auto& p : got) there |= p.peakUs + detect::kAfterTopUs >= c.from && p.peakUs <= c.end + detect::kAfterTopUs;
+            lost += !there;
+        }
+    }
+    printf("  own times: %d, %d and %d passes, %d of them strange; %d of Manual's %d crossings lost\n", passes[0], passes[1], passes[2], strange, lost, crossings);
+    CHECK(crossings > 1000 && passes[1] > 300 && passes[2] > 300);
+    CHECK(!strange && !lost);
 }
 
 }  // namespace
@@ -1474,6 +1545,7 @@ int main() {
     thresholdMoved();
     noOldTop();
     hardlyFalls();
+    ownTimes();
     autoFromCold();
     autoLearnsAgain();
     autoBeforeLiveTime();

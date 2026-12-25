@@ -810,7 +810,7 @@ void pass(uint8_t slot0Based, uint64_t peakMonoUs, uint16_t peak, uint16_t mhz) 
 }
 
 uint16_t nextPass() {
-    if (!station) return 0;
+    if (!station) return 1;
     portENTER_CRITICAL(&stationLock);
     const uint16_t next = station->next();
     portEXIT_CRITICAL(&stationLock);
