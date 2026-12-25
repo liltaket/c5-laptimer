@@ -159,6 +159,7 @@ struct Flyer : Timer {
         return session.state() == racelogic::State::Staging ? gate::kRaceStaging : session.busy() ? gate::kRaceRunning : gate::kRaceStopped;
     }
     bool racing() override { return session.busy(); }
+    void stopRound() override { session.stop(now); }
     uint8_t round() override { return race(); }
     void pass(unsigned seat, uint32_t at, uint16_t peak = 3000) {
         if (!seats[seat].on) return;
@@ -391,7 +392,7 @@ static double aheadMs = 0;   // simulated beside real time
 static void quick(uint32_t ms) { dongle->run(ms), aheadMs += ms; }
 
 // What a friend's base station does, called Alex: adds timer n as its owner, uses it as a guest,
-// gives it back, runs a round or stops it, is switched off or on.
+// takes its own back, gives another's back, runs a round or stops it, is switched off or on.
 static std::string friendDoes(const std::string& what, Flyer& t) {
     Dongle& d = *dongle;
     if (!d.friends) d.friends = &d.w.add(), d.w.post(*d.friends, "do=owner&name=Alex");
@@ -406,12 +407,13 @@ static std::string friendDoes(const std::string& what, Flyer& t) {
     bool ok = true;
     if (what == "own") ok = d.w.pair(s, t), d.w.post(s, "do=cancel");
     else if (what == "use") ok = d.w.visit(s, t);
+    else if (what == "take") ok = asks("/api/pair", "do=take");
     else if (what == "leave") ok = asks("/api/pair", "do=forget");
     else if (what == "start") ok = asks("/api/cmd", "cmd=start&delay=0");
     else if (what == "stop") ok = asks("/api/cmd", "cmd=stop");
     else if (what == "off") d.w.leaves(s);
     else if (what == "on") s.sim = false;
-    else return "own, use, leave, start, stop, off or on";
+    else return "own, use, take, leave, start, stop, off or on";
     aheadMs += d.w.now - was;
     return ok ? "ok" : "refused";
 }
