@@ -52,6 +52,7 @@
 #include <Arduino.h>
 #include <Preferences.h>
 #include <WebServer.h>
+#include <lwip/sockets.h>
 #include <stdarg.h>
 
 #include <memory>
@@ -158,6 +159,11 @@ bool haveStore = false;
 constexpr char kNoFile[] = "send the file as a multipart form";
 const char* uploadError = kNoFile;
 modem::Parser parser;
+bool asks(NetworkClient& client) {
+    char said[base::kHead];
+    const int n = lwip_recv(client.fd(), said, sizeof said, MSG_PEEK | MSG_DONTWAIT);
+    return n > 0 && base::wholeRequest(said, (size_t)n);
+}
 // The library's server, which waits for the request of one connection at a
 // time; here the one with a request comes first (common/silent_clients.h).
 class Web : public WebServer {
@@ -197,7 +203,7 @@ public:
     }
     bool between() const { return _currentStatus == HC_NONE; }
 
-    using Clients = base::SilentClients<NetworkClient>;
+    using Clients = base::SilentClients<NetworkClient, asks>;
 
 private:
     Clients clients_;
