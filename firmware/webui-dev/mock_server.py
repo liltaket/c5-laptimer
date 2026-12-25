@@ -96,6 +96,10 @@ and a timer from before the race sessions (race: null, race_mode false; ?old=0 b
 
     curl -X POST 'http://localhost:8081/mock/race?old=1'
 
+passes at will, all of them at the same moment, ms ago:
+
+    curl -X POST 'http://localhost:8080/mock/flood?seat=0,1,3&ago=200'
+
 The timer keeps 512 passes and the base station 256, so a page opened late misses some.
 
 The timer's race session (rounds, format, auto-start) follows src/race_logic.h,
@@ -1271,6 +1275,13 @@ class Handler(BaseHTTPRequestHandler):
                 b.next_id += n
                 b.dropped += n
             return self.send(200, f"dropped {b.dropped}\n", "text/plain")
+        if path == "/mock/flood":
+            q = parse_qs(url.query)
+            with b.lock:
+                b.advance()
+                for seat in q["seat"][0].split(","):
+                    b.report(int(seat), b.sim_ms - int(q.get("ago", ["0"])[0]), 3300)
+            return self.send(200, "flown\n", "text/plain")
         if path == "/mock/signal":
             q = {k: float(v[0]) for k, v in parse_qs(url.query).items()}
             with b.lock:

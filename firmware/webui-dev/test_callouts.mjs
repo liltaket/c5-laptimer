@@ -19,6 +19,7 @@ import http from "node:http";
 import net from "node:net";
 import {tmpdir} from "node:os";
 import {join, resolve} from "node:path";
+import {randomPresses} from "./random_presses.mjs";
 
 // Its ports are its own for as long as it runs, also beside other runs: whoever listens on 32000 + n has the 500 from 20000 + n * 500.
 const OWN = await (async () => { for (let i = 0; i < 24; i++) { const n = (process.pid + i) % 24; if (await new Promise(r => net.createServer().once("error", () => r(false)).listen(32000 + n, "127.0.0.1", function() { this.unref(); r(true); }))) return n; } throw Error("24 runs at once"); })();
@@ -45,7 +46,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const profile = mkdtempSync(join(tmpdir(), "callouts-")), end = (sig, p = browser) => { try { return process.kill(-p.pid, sig); } catch { return false; } };   // end: a browser with the processes it started; 0: is any left
 mkdirSync(process.env.TMPDIR = join(profile, "tmp"));   // what the browsers put beside their profile goes with it
 // A mock of its own for each test that races, with the page under test before it. Its ETag changes with the firmware, as on the real servers.
-// lost: what becomes of a device's answers: "refused" (nobody there), "silent" (no word), "deaf" (done, but no word of it) or a number: so many ms there and as many back.
+// lost: what becomes of a device's answers: "refused" (nobody there), "silent" (no word), "deaf" (done, but no word of it) or a number: so many ms there and as many back, or a function (request, answer, ask) that sees to it all.
 const mocks = [], servers = [], tags = [], lost = [];
 function serve(...args) {
   const i = mocks.length; if (i === ROOM) throw Error("No ports left: raise ROOM"); tags.push("one");
@@ -54,8 +55,8 @@ function serve(...args) {
     if (req.url.startsWith("/cloud/")) return clouds.get(i).answer(req, res);
     if (clouds.has(i) && /^\/($|\?)/.test(req.url)) return res.writeHead(200, {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache"}).end(clouds.page ??= shortPage(p => p.replace(`const CLOUD = "";`, `const CLOUD = "/cloud";`)));
     if (req.url === "/" || req.url.startsWith("/?")) return res.writeHead(200, {"Content-Type": "text/html; charset=utf-8", ETag: `"${tags[i]}"`, "Cache-Control": "no-cache"}).end(/[?&]published/.test(req.url) ? UPDATES : PAGE);
-    const how = lost[i]; if (how === "refused") return req.socket.destroy(); if (how === "silent") return;
-    setTimeout(() => req.pipe(http.request({port: MOCK + i, host: "127.0.0.1", path: req.url, method: req.method, headers: req.headers}, r => { if (how === "deaf") return r.resume(); setTimeout(() => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }, +how || 0); }).on("error", () => res.destroy())), +how || 0);
+    const how = lost[i], ask = (then, ms = 0) => setTimeout(() => req.pipe(http.request({port: MOCK + i, host: "127.0.0.1", path: req.url, method: req.method, headers: req.headers}, then).on("error", () => res.destroy())), ms); if (typeof how === "function") return how(req, res, ask); if (how === "refused") return req.socket.destroy(); if (how === "silent") return;
+    ask(r => { if (how === "deaf") return r.resume(); setTimeout(() => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }, +how || 0); }, +how || 0);
   }).listen(PORT + i, "127.0.0.1"));
   return i;
 }
@@ -140,7 +141,7 @@ const LISTEN = `{
   callout = (job, age) => { if (!job.text) CALLED.push(job.name + " " + job.ms); return call(job, age); };
 }`;
 const opened = new AsyncLocalStorage();   // the pages of the test that runs
-const TEST_MS = 5 * 60000;   // a test that has not ended by then has lost an answer: it is named, and the others go on
+const TEST_MS = (+process.env.MINUTES || 5) * 60000;   // a test that has not ended by then has lost an answer: it is named, and the others go on
 // Chrome keeps a finger's events from a tab behind others, for over a minute if need be. A test with a finger has a window for each page.
 async function ownWindow() {
   const {webSocketDebuggerUrl: url} = await fetch(`http://127.0.0.1:${DEBUG}/json/version`).then(r => r.json()), ws = new WebSocket(url); await new Promise(r => ws.onopen = r);
@@ -162,11 +163,14 @@ async function chromeTab(first, finger) {
   return {errors, go: url => cdp("Page.navigate", {url}),
     js: async code => {
       const m = await cdp("Runtime.evaluate", {expression: `window.X(${JSON.stringify(code)})`, awaitPromise: true, returnByValue: true});
+      if (m.error) throw Error(m.error.message);   // the page was left meanwhile
       if (m.result.exceptionDetails) throw Error(m.result.exceptionDetails.exception?.description);
       return m.result.result.value;
     },
+    raw: expression => cdp("Runtime.evaluate", {expression}),   // also where there is no page of ours
     tap: async () => { for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", {type, x: 700, y: 2, button: "left", clickCount: 1}); },
     size: async (width, height) => { await cdp("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 1, mobile: true}); await cdp("Emulation.setTouchEmulationEnabled", {enabled: true}); },
+    weigh: async () => { await cdp("HeapProfiler.collectGarbage"); const {nodes, jsEventListeners} = (await cdp("Memory.getDOMCounters")).result; return {heap: (await cdp("Runtime.getHeapUsage")).result.usedSize, nodes, listeners: jsEventListeners}; },   // after a round of cleaning
     insets: insets => cdp("Emulation.setSafeAreaInsetsOverride", {insets}),
     finger: async (at, ms) => { await cdp("Input.dispatchTouchEvent", {type: "touchStart", touchPoints: [at]}); await sleep(ms); await cdp("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []}); },
     close: () => { ws.close(); return fetch(`http://127.0.0.1:${DEBUG}/json/close/${target.id}`); }};
@@ -193,6 +197,7 @@ async function firefoxTab(first) {
       const m = await fox.send("script.evaluate", {expression: `(async () => JSON.stringify(await window.X(${JSON.stringify(code)})))()`, target: {context}, awaitPromise: true});
       if (m.type === "exception") throw Error(m.exceptionDetails.text); return m.result.value === undefined ? undefined : JSON.parse(m.result.value);
     },
+    raw: expression => fox.send("script.evaluate", {expression, target: {context}, awaitPromise: false}),
     tap: () => act("mouse", at(700, 2), {type: "pointerDown", button: 0}, {type: "pointerUp", button: 0}), finger: ({x, y}, ms) => act("touch", at(x, y), {type: "pointerDown", button: 0}, {type: "pause", duration: ms}, {type: "pointerUp", button: 0}),
     type: text => fox.send("input.performActions", {context, actions: [{type: "key", id: "keys", actions: [...text].flatMap(value => [{type: "keyDown", value}, {type: "keyUp", value}])}]}),
     close: () => { fox.errors.delete(context); return fox.send("browsingContext.close", {context}); }};
@@ -200,13 +205,14 @@ async function firefoxTab(first) {
 // The pages of one test share what the browser keeps, as tabs do.
 async function webkitTab(first, finger) {
   const context = await (opened.getStore().context ??= webkit.newContext({viewport: {width: 1300, height: 900}, hasTouch: finger})), tab = await context.newPage(), errors = []; tab.on("pageerror", e => errors.push(e.stack || e.message)); await tab.addInitScript(first);
-  return {errors, go: url => tab.goto(url, {waitUntil: "commit"}), js: code => tab.evaluate(c => window.X(c), code), tap: () => tab.mouse.click(700, 2),
+  return {errors, go: url => tab.goto(url, {waitUntil: "commit"}), js: code => tab.evaluate(c => window.X(c), code), raw: code => tab.evaluate(code), tap: () => tab.mouse.click(700, 2),
     size: (width, height) => tab.setViewportSize({width, height}), finger: at => tab.touchscreen.tap(at.x, at.y), close: () => tab.close()};
 }
-async function open(host, {kind = "ok", local = false, mock = 0, voice = true, path = "?mode=practice&quiet"} = {}) {
-  const store = opened.getStore(), url = `http://${host}.test:${PORT + mock}/${path}`, tab = await (SAFARI ? webkitTab : FIREFOX ? firefoxTab : chromeTab)(SPEECH(kind, local) + (voice ? "" : `Object.defineProperty(window, "SpeechSynthesisUtterance", {value: undefined});`), /\.phone\(/.test(opened.getStore().test)), {errors} = tab, js = code => { store.asked = code; return tab.js(code); };
+async function open(host, {kind = "ok", local = false, mock = 0, voice = true, path = "?mode=practice&quiet", first = "", ready = true} = {}) {
+  const store = opened.getStore(), url = `http://${host}.test:${PORT + mock}/${path}`, tab = await (SAFARI ? webkitTab : FIREFOX ? firefoxTab : chromeTab)(first + SPEECH(kind, local) + (voice ? "" : `Object.defineProperty(window, "SpeechSynthesisUtterance", {value: undefined});`), /\.phone\(/.test(opened.getStore().test)), {errors} = tab, js = code => { store.asked = code; return tab.js(code); };
   await until("the mock", () => fetch(`http://127.0.0.1:${MOCK + mock}/`).then(r => r.ok));
   await tab.go(url);
+  if (!ready) { opened.getStore().push(tab); return {...tab, js, url, port: PORT + mock, put: (k, v) => tab.raw(`localStorage.setItem(${JSON.stringify(k)}, ${JSON.stringify(v)})`)}; }
   await until("the page", () => js("!!st?.slots")).catch(e => { throw Error(`${e.message} ${errors}`); });
   await js(LISTEN); await js("initialAudio.then(() => 1)");
   const page = {js, errors, stop: async () => { await js("window.loopWas ??= loop; loop = () => {}; 0"); await until("no question on its way", () => js("!refreshing")); await js("clearTimeout(loopT); 0"); }, go: () => js("loop = loopWas; loop(); 0"),   // it asks the timer nothing meanwhile
@@ -439,10 +445,33 @@ const TESTS = {
     await b.js(`callout(${lap})`); await a.tap(); await a.js(`callout(${lap})`);
     same("heard", said([...await a.heard(), ...await b.heard()]).length, 1);
   },
+  async "settings stored by another tab's older page, without heats: the race view draws them at once"() {
+    const t = await open("older", {path: "?mode=race"}); await until("the race", () => t.js(`!!document.querySelector("[data-spot], [data-spotadd]")`)); await t.stop();
+    await t.js(`{ const now = JSON.parse(localStorage.getItem("c5gate")); delete now.heats; delete now.heatsSet; const text = JSON.stringify(now); localStorage.setItem("c5gate", text); dispatchEvent(new StorageEvent("storage", {key: "c5gate", newValue: text})); }`);
+    same("faults", t.errors, []); same("heats", await t.js("Array.isArray(prefs.heats)"), true);
+  },
+  async "a pass said while another tab was loading, or while the word of it is on its way, is not said there"() {
+    let hold = 0; const i = serve("--gate"), a = await open("loading", {mock: i}); lost[i] = (req, res, ask) => ask(r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }, req.url.startsWith("/?") ? hold : 0);
+    await a.tap(); await a.clear(); hold = 1500;
+    const opening = open("loading", {mock: i, ready: false}); await sleep(600); await a.js(`{ window.AT = Date.now(); callout({...${lap}, key: "one"}); }`); await until("said", async () => said(await a.heard()).length);
+    const b = await opening; await until("the page", () => b.js("!!st?.slots")); await b.js(LISTEN); await b.tap(); await b.js(`callout({...${lap}, key: "one"})`); await b.js(`callout({...${lap}, key: "two"})`);
+    same("while it loaded", [said(await a.heard()).length, said(await b.js("HEARD")).length], [1, 1]);
+    // Between two tabs of a busy computer a message takes a while.
+    for (const t of [a, b]) { await t.js("{ const post = chan.postMessage; chan.postMessage = m => setTimeout(() => post.call(chan, m), 40); }"); }
+    const took = []; for (let k = 0; k < 6; k++) { const [x, y] = k % 2 ? [a, b] : [b, a]; await sleep(300); took.push((await Promise.all([y.js(`myTurn("t${k}")`), x.js(`dispatchEvent(new PointerEvent("pointerdown")); myTurn("t${k}")`)])).filter(Boolean).length); }
+    same("tapped as it was said", took, [1, 1, 1, 1, 1, 1]);
+  },
   async "a voice that needs the internet, without it: the backup says each callout once, in time"() {
     const t = await open("offline", {kind: "silent"}); await t.tap(); await t.clear();
     await t.js(`callout(${lap})`); await t.js(`callout({text: "Race stopped", parts: ["race_stopped"], key: "stop"})`);
     same("heard", said(await t.heard()), ["backup n_12 n_4", "backup race_stopped"]);
+  },
+  async "a voice that needs the internet, which goes away between two laps: another says the lap at once"() {
+    const t = await open("gone", {local: true}); await t.tap(); await until("tried", () => t.js("!trying && speechUnlocked")); await t.clear();
+    await t.js(`{ const speak = speechSynthesis.speak; speechSynthesis.speak = function(u) { if (u.voice?.localService) speak.call(this, u); else this.q.push(u); }; }`);
+    await t.js(`{ window.FROM = performance.now(); callout({...${lap}, key: "one"}, 200); }`); await until("said", async () => said(await t.heard()).length);
+    const late = await t.js("TIMES.find(x => /12 4/.test(x[0]))[1] - FROM"); if (late > 2500) throw Error(`Said after ${Math.round(late)} ms`);
+    same("once, by the other", [said(await t.heard()), await t.js("voice().name")], [["Bruno, 12 4"], "Basic"]);
   },
   async "a voice that starts and never tells of its end is not repeated"() {
     const t = await open("noend", {kind: "noend"}); await t.tap(); await sleep(400);
@@ -1824,7 +1853,7 @@ const TESTS = {
     const t = await open("speeds", {mock: i}); await t.tap(); await until("the course", () => t.js("onCourse() && listens()")); await t.js(`command("cmd=detect&mode=auto"); addPerson("Anna"); savePrefs()`); await until("Auto", () => t.js(`st.detect.mode === "auto"`));
     await set("air?fly=5732&lap=6"); await until("seated", () => t.js("(i => i >= 0 && (sit(people()[0].id, i), true))(slotsNow().findIndex(s => s.on && s.mhz === 5732))")); await t.clear();
     const speeds = async () => said(await t.heard()).filter(x => /speed/.test(x)); await until("three speeds", async () => (await speeds()).length >= 3, 60000);
-    const got = await speeds(), real = await t.js(`[...splits.laps.values()].flatMap(l => l.legs.filter(g => g.mps_sure).map(g => "Anna, speed " + Math.round(g.mps * 3.6)))`); same("as the dongle has them", got.filter(x => !real.includes(x)), []); same("each once", new Set(await t.js("[...spedSaid]")).size >= got.length, true);
+    const got = await speeds(), real = await t.js(`[...splits.laps.values()].flatMap(l => l.legs.filter(g => g.mps_sure).map(g => "Anna, speed " + Math.round(g.mps * 3.6)))`); same("as the dongle has them", got.filter(x => !real.includes(x)), []); same("each once", got.length <= await t.js("[...splits.laps.values()].flatMap(l => l.legs.filter(g => g.mps_sure)).length"), true);
     // Corrected, unsure, old, taken from a race, or switched off.
     await set("air?land=5732"); await until("silence", () => t.js("!queue.length && !calling")); await sleep(9000); await t.clear();
     const say = (leg, more = "") => t.js(`{ const l = {seat: slotsNow().findIndex(s => s.mhz === 5732), start: Math.round(timerNow()) - 3000, legs: [{ms: 2000, sure: true, mps: 28.62, mps_sure: true, ...${JSON.stringify(leg)}}]}; window.LAST = ${more || "l"}; announceSpeeds([LAST]); }`), quiet = async () => { await sleep(300); await until("silence", () => t.js("!queue.length && !calling")); return (await t.heard()).join(" + "); };
@@ -1832,6 +1861,9 @@ const TESTS = {
     await say({mps_sure: false}); await say({}, "{...l, start: l.start - 9000}"); same("unsure, or old", await quiet(), ""); await t.js("prefs.callouts.speed = false"); await say({}); same("off", await quiet(), "");
     await t.js("prefs.callouts.speed = true; prefs.callouts.name = false"); await say({}); same("without names", await quiet(), "speed 103"); await t.clear(); await t.js("prefs.callouts.name = prefs.mph = true"); await say({}); same("in mph", await quiet(), "Anna, speed 64"); await t.clear();
     await t.js(`{ callout({text: "one"}); announceSpeeds([{seat: LAST.seat, start: LAST.start + 1, legs: LAST.legs}]); callout({text: "two"}); }`); same("a lap goes before", await quiet(), "one + two");
+    // Nothing is kept of a stretch whose speed is too old to be said.
+    await t.js(`{ const was = spedSaid.size; for (let i = 0; i < 500; i++) announceSpeeds([{...LAST, start: LAST.start - 60000 - i}]); window.MORE = spedSaid.size - was; }`); same("kept of 500 old ones", await t.js("MORE"), 0);
+    await t.clear(); await sleep(9000); await say({}); same("kept of those said before", [await quiet(), await t.js("spedSaid.size")], ["Anna, speed 64", 1]);
   },
   async "splits: a dongle that follows several timers says why one of the course gives no times"() {
     const i = serve("--gate"), at = `http://127.0.0.1:${MOCK + i}`, set = q => fetch(`${at}/mock/${q}`, {method: "POST"}); await until("the mock", () => set("air?empty=1").catch(() => null)); await set("course?scene=two&follow=down");
@@ -2070,8 +2102,8 @@ const TESTS = {
     const t = await open("lapset", {mock: serve(), path: "?quiet#settings"}); await t.tap(); await until("the settings", () => t.js("!!$('lbr') || !!st?.slots")); await t.js("openPage('callouts')"); await until("the switches", () => t.js("document.querySelectorAll('.says [data-call]').length === 4"));
     const now = () => t.js("[$('lapnote').textContent, pageSum('callouts')]"), flip = k => t.js(`document.querySelector('.says [data-call=${k}]').click()`);
     const test = async () => { await until("silence", () => t.js("!queue.length && !calling && !trying")); await t.clear(); await t.js("document.querySelector('[data-act=saytest]').click()"); await sleep(300); await until("silence", () => t.js("!queue.length && !calling && !trying")); return said(await t.heard()).join(" + "); };
-    same("at first", await now(), ["Anna, 12 4, fastest lap", "Name, lap time, new best"]); same("its test", await test(), "Anna, 12 4, fastest lap");
-    await flip("name"); await flip("time"); await flip("diff"); same("two", await now(), ["minus 0 3, fastest lap", "Gap to best, new best"]); same("their test", await test(), "minus 0 3, fastest lap");
+    same("at first", await now(), ["Anna, 12.4, fastest lap", "Name, lap time, new best"]); same("its test", await test(), "Anna, 12 4, fastest lap");
+    await flip("name"); await flip("time"); await flip("diff"); same("two", await now(), ["minus 0.3, fastest lap", "Gap to best, new best"]); same("their test", await test(), "minus 0 3, fastest lap");
     await flip("diff"); await flip("best"); same("none", await now(), ["Only the chime", "Only the chime"]); same("its test", await test(), "");
     same("kept", await t.js("(c => [c.name, c.time, c.diff, c.best])(JSON.parse(localStorage.c5gate).callouts)"), [false, false, false, false]);
     for (const [time, want] of [[true, [true, true, false, true]], [false, [true, false, false, false]]]) {
@@ -2129,7 +2161,7 @@ const TESTS = {
     same("backup", await lapSaid(pack, "name time", laps, none), "backup n_12 n_4 + chime"); same("backup, only the name", await lapSaid(pack, "name", laps, none), "chime"); same("backup, a pilot", await lapSaid(pack, "name time", laps, tim), "backup pilot_1 n_12 n_4 + chime");
     // A pilot from another browser's round is known by the name kept with it.
     same("called", await voice.js(`[calledAs({id: "", name: "Pilot 3"}), calledAs({id: "gone", name: "Eva"}), calledAs({id: "one", name: "old"})]`), ["", "Eva", "Timmy"]);
-    await voice.js(`prefs.profiles = []`); same("a sample before there are pilots", await voice.js(`${switched("name time")}, sampleNote()`), "Anna, 12 4");
+    await voice.js(`prefs.profiles = []`); same("a sample before there are pilots", await voice.js(`${switched("name time")}, sampleNote()`), "Anna, 12.4");
   },
   async "one pilot alone: the end of the race is said once"() {
     const t = await open("race", {mock: serve(), path: "?mode=race"}); await t.tap();
@@ -2273,6 +2305,8 @@ const TESTS = {
     await give(b, "Bo", 400); await hears(a, "Bo", 400);
     // What lies there without a word in the list is nobody's.
     await fetch(`${at}/api/voice/pilot/4`, {method: "PUT", body: new Uint8Array(99)}); await b.js(`{ sit(pilotNamed("Cia").id, 4); 0 }`); const c = await open("rec-c", {mock, path}); await until("the list", () => c.js(`prefs.seated[4] === pilotNamed("Cia")?.id`)); await hears(c, "Bo", 400); await hears(c, "Anna", 200); same("nobody's", await plays(c, "Cia"), 0);
+    // A page whose first read is lost reads it again a little later.
+    const d = await open("rec-d", {mock, path, first: `{ const f = fetch; window.LOST = 0; window.fetch = (u, o) => /voice.pilot/.test(u) && !LOST++ ? Promise.reject(TypeError("gone")) : f(u, o); }`}); await until("lost once", () => d.js("LOST > 0")); await until("Bo: 400 there too", async () => await plays(d, "Bo") === 400, 12000);
     // Taken away where it was made, and with its pilot.
     await b.js(`changeClip(pilotNamed("Bo").id, null)`); await hears(a, "Bo", 0); await hears(c, "Bo", 0); same("Anna's stays", (await there())[2], 200);
     await c.js(`dropPerson(pilotNamed("Anna").id)`); await until("gone with Anna", async () => (await there())[2] === 0); await sleep(1500); same("and stays away", (await there()).slice(0, 4), [0, 0, 0, 0]);
@@ -2471,6 +2505,7 @@ const TESTS = {
     await until("the offer", () => t.js("!!offerSay()")); same("one try", await t.js("POSTS"), 1); await t.go(); same("nothing went in", /Zed|Anna/.test(await text()), false); await t.js("putBack(true)"); await until("both", async () => /Zed/.test(await text()) && /Anna/.test(await text()));
   },
 };
+Object.assign(TESTS, randomPresses({open, serve, until, sleep, lost, MOCK, PUB, chrome: !SAFARI && !FIREFOX}));
 function same(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) throw Error(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`); }
 
 const wanted = process.argv[3];   // part of a test's name: run only those
