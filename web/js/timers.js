@@ -10,12 +10,20 @@ const tieStep = () => ties?.step || "", tieBusy = () => /finding|exchanging|row|
 const tieOf = id => ties?.timers?.find(t => t.id === id), inUse = () => ties?.timers?.find(t => t.use);
 const lentTo = t => t.lent.to || "another dongle";
 // One without a name of its own is called after its owner, and so goes on being right when the owner changes: Bruno's timer, then Bruno's timer 2.
-function tieBase(t) {
+function tieBase(t, short) {
   if (t.name) return t.name; if (t.borrowed) return t.owner ? `${t.owner}'s timer` : "Borrowed timer";
   const k = ties.timers.filter(x => !x.borrowed && !x.name).indexOf(t);
-  return `${ties.owner ? `${ties.owner}'s timer` : "Timer"}${k ? ` ${k + 1}` : ""}`;
+  return `${ties.owner && !short ? `${ties.owner}'s timer` : "Timer"}${k ? ` ${k + 1}` : ""}`;
 }
-function tieName(t) { const n = tieBase(t); return ties.timers.some(x => x !== t && tieBase(x) === n) ? `${n} ${t.id.slice(-4)}` : n; }
+// short: for a narrow line, without our own owner's name. One of two with the same name gets a part of its number.
+function tieName(t, short) { const n = tieBase(t, short); return ties.timers.some(x => x !== t && tieBase(x, short) === n) ? `${n} ${t.id.slice(-4)}` : n; }
+// That name on one line, whatever its length. Where another timer's begins alike, it is cut before the word that tells them apart, not in it.
+function tieCut(t) {
+  const n = [...tieName(t, true)], same = Math.max(0, ...ties.timers.filter(x => x !== t).map(x => { const o = [...tieName(x, true)], i = n.findIndex((c, i) => c !== o[i]); return i < 0 ? 0 : i; }));
+  const at = same < 6 ? n.length : n.lastIndexOf(" ", same - 1) + 1 || same, part = (a, b) => esc(n.slice(a, b).join(""));
+  return `<b class="cut" title="${esc(tieName(t))}"><span>${part(0, at)}</span>${at < n.length ? `<span>${part(at)}</span>` : ""}</b>`;
+}
+const NAME_MAX = 16;   // what is typed: so much stands on one line in the menu. Longer ones from before stay.
 // What a name can be there: 24 bytes, and none of what the answer is written with.
 function tieText(s) {
   s = s.replace(/["\\]/g, "'").replace(/&/g, "+").replace(/[\x00-\x1f\x7f]/g, " ").trim();
@@ -99,7 +107,7 @@ const SEEK = `<span class="seek" aria-hidden="true"><i></i><i></i><i></i></span>
 const tieBtn = (text, act, id = "", o = {}) => `<button type="button" class="btn ${o.dark ? "dark" : ""} ${o.busy ? "busy" : ""}" data-tie="${act}" data-id="${id}" ${o.off || o.busy ? "disabled" : ""}>${text}</button>`;
 const tieRow = (pic, name, sub, right = "") => `<div class="tm">${pic}<span><b>${name}</b>${sub ? `<small>${sub}</small>` : ""}</span><span class="r">${right}</span></div>`;
 const tieAsk = (title, text, word) => `<div class="sure" role="alert"><p><b>${title}</b>${text}</p><div>${tieBtn("No", "unsure")}${tieBtn(word, "yes", "", {dark: true, off: !direct() && tieHeld()})}</div></div>`;
-const tieForm = (id, value, what) => `<form class="renam" id="tieform" data-id="${id}"><span class="inp"><input maxlength="24" value="${esc(value)}" aria-label="${what}" placeholder="${what}" autocomplete="off" spellcheck="false" enterkeyhint="done"></span><button class="btn">Save</button></form>`;
+const tieForm = (id, value, what) => `<form class="renam" id="tieform" data-id="${id}"><span class="inp"><input maxlength="${NAME_MAX}" value="${esc(value)}" aria-label="${what}" placeholder="${what}" autocomplete="off" spellcheck="false" enterkeyhint="done"></span><button class="btn">Save</button></form>`;
 // What is asked first. alone: the timer did not answer, and only this end can be told.
 const CABLE_PAGE = "the timer's page (192.168.4.1 by network cable)";   // eth.cpp gives this address on a cable straight to a computer
 const TIE_ASK = {

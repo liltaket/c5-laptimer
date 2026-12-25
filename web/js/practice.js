@@ -206,8 +206,9 @@ function tickPractice(fresh) {
     setText(btn, v.active ? "New session" : "Start session");
   }
   morph($("p-off"), st?.slots ? offSay() : ""); $("p-off").classList.toggle("bad", !!st?.slots && !!lostSay("seat"));
-  morph($("p-wait"), st?.slots ? findSay() : "");
-  const msg = !st?.slots ? noChannelsYet()
+  const out = v.rows.length ? "" : outSay();
+  morph($("p-wait"), st?.slots && !out ? findSay() : "");
+  const msg = out ? out : !st?.slots ? noChannelsYet()
     : !v.rows.length ? listens() && resting() ? `<b class="em">The timer rests</b>A drone that is turned on wakes it. <button class="lnk" data-act="wake">Wake it now</button>`
     : listens() ? `<b class="em">Nobody in the air</b>Turn a drone on and it shows up here.` : noChannels() : "";
   $("spot")?.toggleAttribute("hidden", !!msg);   // no passes can come: no empty latest-pass card

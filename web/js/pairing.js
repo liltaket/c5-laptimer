@@ -156,7 +156,7 @@ function pairOwnForm() {
   return `<form class="words" id="pairown" novalidate><p>${SHUT}Paired with this dongle</p><h1>Who is the owner?</h1>${ownAsks() ? `<span class="fld"><input maxlength="24" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="next" aria-label="The owner's name" placeholder="Name"></span>${ownKind()}<button class="cta go" disabled>Next</button>` : ownPick()}</form>`;
 }
 function pairNameForm() {
-  const t = tieOf($("pair").timer); return `<form class="words" id="pairname"><p>${SHUT}<span>${esc(ties.owner)} owns it</span></p><p class="lab">Name of the timer</p><label class="name"><input maxlength="24" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="done" aria-label="Name of the timer" value="${esc(tieName(t))}" placeholder="${esc(tieName(t))}">${PEN}</label><button class="cta go">Done</button></form>`;
+  const t = tieOf($("pair").timer); return `<form class="words" id="pairname"><p>${SHUT}<span>${esc(ties.owner)} owns it</span></p><p class="lab">Name of the timer</p><label class="name"><input maxlength="${NAME_MAX}" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="done" aria-label="Name of the timer" value="${esc(tieName(t))}" placeholder="${esc(tieName(t))}">${PEN}</label><button class="cta go">Done</button></form>`;
 }
 function pairForm(html) {   // the next question in the place of the last
   document.querySelector("#pair .words").outerHTML = html; fitName(); [...document.querySelector("#pair .words").children].forEach((e, i) => riseIn(e, i * 60)); pairFocus();

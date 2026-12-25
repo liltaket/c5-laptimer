@@ -203,9 +203,11 @@ function renderBoard() {
   const say = html => { morph(box, `<p class="empty">${html}</p>`); box.dataset.order = ""; }, S = session(), sess = roundSel === "session";
   // Before the first round the heats above say it all: no board without a time on it.
   const early = !sess && !!st?.slots && !S.reading && !S.rounds.length && !busyState(S.state) && raceNeeds().length > 0;
-  for (const e of [box.parentElement, $("lbh"), $("lbsub")]) e.hidden = early; document.querySelector(".rankrow .tvgo").hidden = early;
+  const out = early || !st?.slots ? outSay() : "";
+  for (const e of [box.parentElement, $("lbh"), $("lbsub")]) e.hidden = early && !(out && e === box.parentElement); document.querySelector(".rankrow .tvgo").hidden = early;
   document.querySelector(".rankrow").hidden = early && narrow.matches && !$("rtabs").firstElementChild;
-  if (!st?.slots) return say(noChannelsYet());
+  $("cols").hidden = !!out;
+  if (out || !st?.slots) return say(out || noChannelsYet());
   if (!raceNeeds().length) return say(noChannels());
   const v = sess ? sessionView() : raceView(), rd = v.rd || {end_by: "laps", laps: 0};
   if (sess && !v.rounds) return say("No round has finished yet.");

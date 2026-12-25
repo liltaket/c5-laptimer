@@ -37,6 +37,12 @@ function chargerFaults(f) {
   return out.length ? out : [`code 0x${f.toString(16).toUpperCase().padStart(2, "0")}`];
 }
 const toSettings = (sec, text) => `<a href="#settings" data-sec="${sec}">${text}</a>`;
+// In the place of the laps, while there are none and no timer can be reached: that, and no card says it as well (renderLink).
+function outSay() {
+  if (online() || flying() || unread() || reachable && (direct() || !st)) return "";
+  const x = alerts().find(x => /^(server|modem|isoff|link)$/.test(x.id)), t = inUse(), said = x && performance.now() - alertSeen.get(x.id) >= ALERT_HOLD_MS;
+  return `<span id="out" data-id="${said ? x.id : ""}"><b class="em">${said ? x.title : t?.lent ? `Lent to ${esc(lentTo(t))}` : `${/^No link|^Offline/.test(noLink()) ? "Connecting" : noLink()}…`}</b>${said ? x.text : ""}</span>`;
+}
 // What is wrong is the title; the text is what to do now, in a few words, or left out. Why it happened belongs in Settings.
 function alerts() {
   const out = [], add = (id, lvl, title, text, o = {}) => out.push({id, lvl, title, text, float: lvl === "bad", ...o});
@@ -55,7 +61,7 @@ function alerts() {
     else if (!direct() && !st.link?.up && st.link?.polls && !updating() && !restarting && !simBack() && !joining() && !inUse()?.lent && !tieBusy() && !$("pair")) {
       if (modemDown()) add("modem", "bad", "The dongle's radio has stopped", "Unplug it and plug it in again.");
       else if (timerOff()) add("isoff", "warn", "The timer is turned off", "Plug in power to turn it on.");
-      else add("link", "bad", "Timer not heard", "Check that it is on, or move closer.");
+      else add("link", "bad", crew()?.some(t => !t.use && linkUp(tieLink(t))) ? `${esc(tieName(inUse(), true))} is not connected` : "No timer connected", "Check that it is on, or move closer.");
     }
     if (listFails > 2) add("list", "warn", "The pilots cannot be read from the dongle", "Names and channels wait for it. Unplug the dongle and plug it in again.", {float: true});
     const ago = performance.now() - restartAt;
