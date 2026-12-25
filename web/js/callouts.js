@@ -228,11 +228,11 @@ function playAudio(items, ring = false, rate = 1, delayMs = 0) {
 }
 // What the voice calls a pilot: as the list has it said, else their name. A channel without a pilot is called nothing.
 const calledAs = ({id, name}) => { const p = profile(id); return p ? p.say || p.name : id ? name : ""; };
-// The pilot's recording, a name baked into the pack, or "pilot 3" for the pilot who has the third channel. Anyone else
+// The pilot's recording, the name as this browser made it, one baked into the pack, or "pilot 3" for the pilot who has the third channel. Anyone else
 // who flies there in a race is not pilot 3, nor is a channel without a pilot, so the pack says no name: null.
 async function pilotClip(who, sprite) {
   const custom = await clipOf(who), name = `name_${slug(profile(who.id)?.name || who.name)}`;
-  return custom || (!who.id ? null : sprite.meta.clips[name] ? name : who.id === prefs.seated[who.seat] ? `pilot_${who.seat + 1}` : null);
+  return custom || madeName(who) || (!who.id ? null : sprite.meta.clips[name] ? name : who.id === prefs.seated[who.seat] ? `pilot_${who.seat + 1}` : null);
 }
 // Plays [clip, gap] items.
 const playItems = (items, sprite, ring = false) => playAudio(audioItems(items, sprite), ring, prefs.callouts.rate);

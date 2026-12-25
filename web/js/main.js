@@ -365,5 +365,5 @@ new ResizeObserver(() => { if (view === "timing" && mode === "practice") placeKn
 
 render();
 otaPoll();
-const initialAudio = Promise.all([firstPack, ...prefs.profiles.map(p => loadPilot(p).catch(voiceError))]);
+const initialAudio = Promise.all([firstPack, loadNames(), ...prefs.profiles.map(p => loadPilot(p).catch(voiceError))]);
 initialAudio.then(renderPilots);

@@ -50,6 +50,17 @@ const shortPage = change => {
 };
 const PAGE = shortPage(p => p);
 const UPDATES = PAGE.replace("https://raw.githubusercontent.com/liltaket/c5-laptimer/firmware-updates/", "/mock/published/");   // ?published: from the mock, not GitHub
+// ?named: what makes a pilot's name is small files from here, and the runtime a stand-in that says every name as a tone. nameFiles.how: how each is sent to which page.
+const nameFiles = {asked: [], how: {}, bytes: {
+  run: Buffer.from(`export const env = {wasm: {}}; export class Tensor { constructor(type, data, dims) { Object.assign(this, {type, data, dims}); } }
+    export const InferenceSession = {create: async model => { if (new TextDecoder().decode(model) !== "the model" || new TextDecoder().decode(env.wasm.wasmBinary) !== "the runtime") throw Error("other files");
+      return {run: async ({input_ids: {data}}) => ({waveform: {data: Float32Array.from({length: 2400 * data.length}, (_, i) => Math.sin(i * 2 * Math.PI / 110) * .3)}})}; }};`),
+  style: Buffer.alloc(256 * 4 * 60), read: Buffer.concat([Buffer.from([2, 0, 0, 0, 0, 0, 0, 0]), Buffer.from("{}")]), words: Buffer.from(JSON.stringify({ana: "ˈænə", bo: "bˈO"})), wasm: Buffer.from("the runtime"), model: Buffer.from("the model")}};
+const refused = Object.fromEntries(Object.keys(nameFiles.bytes).map(k => [k, "refused"]));
+let namedPage; const NAMED = () => namedPage ??= shortPage(p => {
+  const table = JSON.stringify(Object.entries(nameFiles.bytes).map(([k, b]) => [k, `/names/${k}`, b.length, createHash("sha256").update(b).digest("hex")])).replaceAll('"/names/', 'location.origin + "/names/');
+  const own = p.replace(/return \[\["run"[^]*?\]\];/, () => `return ${table};`).replace("NAMES_LATER_MS = 10000", "NAMES_LATER_MS = 0"); if (own.length === p.length || !own.includes("/names/model") || !own.includes("NAMES_LATER_MS = 0")) throw Error("The table of files is not where it was"); return own;
+});
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const profile = mkdtempSync(join(tmpdir(), "callouts-")), end = (sig, p = browser) => { try { return process.kill(-p.pid, sig); } catch { return false; } };   // end: a browser with the processes it started; 0: is any left
 mkdirSync(process.env.TMPDIR = join(profile, "tmp"));   // what the browsers put beside their profile goes with it
@@ -65,7 +76,13 @@ function serve(...args) {
   servers.push(http.createServer((req, res) => {
     if (clouds.has(i) && req.url.startsWith("/api/links")) return clouds.get(i).answer(req, res);
     if (clouds.has(i) && /^\/($|\?)/.test(req.url)) return res.writeHead(200, {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache"}).end(clouds.page ??= shortPage(p => p.replace(`const LINK_BY = "https:"`, `const LINK_BY = "http:"`)));
-    if (req.url === "/" || req.url.startsWith("/?")) return void (holds[i]?.(req) ?? Promise.resolve()).then(() => res.writeHead(200, {"Content-Type": "text/html; charset=utf-8", ETag: `"${tags[i]}"`, "Cache-Control": "no-cache"}).end(/[?&]published/.test(req.url) ? UPDATES : PAGE));
+    if (req.url === "/" || req.url.startsWith("/?")) return void (holds[i]?.(req) ?? Promise.resolve()).then(() => res.writeHead(200, {"Content-Type": "text/html; charset=utf-8", ETag: `"${tags[i]}"`, "Cache-Control": "no-cache"}).end(/[?&]published/.test(req.url) ? UPDATES : /[?&]named/.test(req.url) ? NAMED() : PAGE));
+    if (req.url.startsWith("/names/")) {
+      const what = req.url.slice(7), who = req.headers.host.split(".")[0], all = nameFiles.bytes[what], how = nameFiles.how[who]?.[what]; nameFiles.asked.push([who, what, `${req.url} ${JSON.stringify(req.headers)}`]);
+      if (how === 404) return res.writeHead(404).end(); if (how === "refused") return res.destroy();
+      res.writeHead(200, {"Content-Type": "application/octet-stream", "Content-Length": all.length}); if (!how) return res.end(all);
+      if (how === "changed") return res.end(Buffer.from(all).fill(32, 0, 1)); res.write(all.subarray(0, 4)); return void (how === "cut" && setTimeout(() => res.destroy(), 300));   // or no more of it: "stuck"
+    }
     const how = lost[i], ask = (then, ms = 0) => setTimeout(() => req.pipe(http.request({port: MOCK + i, host: "127.0.0.1", path: req.url, method: req.method, headers: req.headers}, then).on("error", () => res.destroy())), ms); if (typeof how === "function") return how(req, res, ask); if (how === "refused") return req.socket.destroy(); if (how === "silent") return;
     ask(r => { if (how === "deaf") return r.resume(); setTimeout(() => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }, +how || 0); }, +how || 0);
   }).listen(PORT + i, "127.0.0.1"));
@@ -95,7 +112,7 @@ function firefox() {
 }
 process.on("exit", () => { if (browser) end("SIGKILL"); if (sound) end("SIGKILL", sound); mocks.forEach(m => end("SIGKILL", m)); });   // also after a crash, and when a browser cannot be started
 // WebKit and Firefox have no names of their own for this computer: they go through a proxy, which knows them.
-const proxy = (SAFARI || FIREFOX) && http.createServer((req, res) => { const {port, pathname, search} = new URL(req.url); req.pipe(http.request({port, host: "127.0.0.1", path: pathname + search, method: req.method, headers: req.headers}, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }).on("error", () => res.destroy())); }).listen(DEBUG, "127.0.0.1");
+const proxy = (SAFARI || FIREFOX) && http.createServer((req, res) => { const {port, pathname, search} = new URL(req.url); req.pipe(http.request({port, host: "127.0.0.1", path: pathname + search, method: req.method, headers: req.headers}, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); r.on("close", () => r.complete || res.destroy()); }).on("error", () => res.destroy())); }).listen(DEBUG, "127.0.0.1");
 const webkit = SAFARI && await createRequire(import.meta.url)("playwright").webkit.launch({env: SILENT, proxy: {server: `http://127.0.0.1:${DEBUG}`}});
 async function tidy() {   // every process of a browser writes to its profile, Chrome up to 170 MB, until it has ended
   mocks.forEach(m => end("SIGTERM", m)); if (sound) end("SIGTERM", sound); if (proxy) { proxy.close(); proxy.closeAllConnections(); } if (SAFARI) await webkit.close(); else { end("SIGTERM"); for (let i = 0; end(0); i++) { if (i === 50) end("SIGKILL"); await sleep(100); } }
@@ -408,6 +425,13 @@ const tone = (t, ms = 16000) => until("the tone", () => t.js(`TIMES.some(x => x[
 const lap = `{seat: 0, id: "", name: "Bruno", ms: 12400, key: "lap"}`;
 const said = list => list.filter(x => x !== "chime");
 
+// A browser with only a robot's voices, on the page that makes names from small files (nameFiles), with Ana on the first channel and Bo on the second.
+async function named(host, {people = true} = {}) {
+  const t = await open(host, {kind: "robot", path: "?quiet&named"}); await t.tap(); await until("the backup voice", () => t.js(`!!pack${MUTE ? "" : " && ac?.state === 'running'"}`));
+  if (people) await t.js("{ for (const [i, n] of ['Ana', 'Bo'].entries()) sit(addPerson(n).id, i); savePrefs(); } 0"); return t;
+}
+const MUTE = FIREFOX && !SOUND;   // what would be said is then only looked up
+const nameSaid = async t => { if (MUTE) return await t.js(`pilotClip({id: prefs.seated[0], seat: 0, name: "Ana"}, pack).then(x => typeof x === "string" ? ["backup " + x + " n_12 t_4"] : ["backup n_12 t_4", "recording"])`); await t.clear(); await t.js(`callout({key: "n" + Math.random(), id: prefs.seated[0], seat: 0, name: "Ana", ms: 12400, test: true})`); return said(await t.heard()); };
 // The page with nobody on its list and R1 to R4 on. In Practice it hears only what fly() gives it: passes on a channel, so many ms ago.
 async function people(host, path) {
   const mock = serve(), air = q => fetch(`http://127.0.0.1:${MOCK + mock}/mock/air?${q}`, {method: "POST"}); await until("the mock", () => air("gone=90"));   // a timer that listens, and nobody in the air
@@ -583,6 +607,47 @@ const TESTS = {
     const t = await open("recorded", {kind: "fails"}); await t.tap(); await until("the backup voice", () => t.js("ac.state === 'running' && !!pack")); await t.clear();
     await t.js(`if (typeof brokenVoices !== "undefined") brokenVoices.clear(); clips.set("rec", {buffer: audio().createBuffer(1, 2400, 24000)})`);
     await t.js(`callout({...${lap}, id: "rec"})`); same("heard", (await t.heard()).sort(), ["backup n_12 t_4", "chime", "recording"]);
+  },
+  async "names in the backup voice: fetched when it is asked for and not before, then said, also without the internet"() {
+    const t = await named("names"), asked = () => nameFiles.asked.filter(x => x[0] === "names");
+    await until("the question", () => t.js("askNameVoice()")); same("what it says", await t.js("nameVoice()"), {state: "none", got: 0, size: Object.values(nameFiles.bytes).reduce((n, b) => n + b.length, 0), why: ""});
+    same("until then", await nameSaid(t), ["backup pilot_1 n_12 t_4"]); await sleep(1500); same("nothing was fetched", asked().length, 0);
+    await t.js("fetchNameVoice(); 0"); await until("made", () => t.js(`!!madeNames.get("Ana") && !!madeNames.get("Bo") && !maker.worker`)); same("fetched once each", asked().map(x => x[1]).sort(), Object.keys(nameFiles.bytes).sort());
+    same("no name in what was asked", asked().some(x => /ana|bo\b/i.test(x[2])), false); same("no question any more", await t.js("[askNameVoice(), nameVoice().state]"), [false, "here"]);
+    same("said", await nameSaid(t), ["backup n_12 t_4", "recording"]); same("as long and as loud as it should", await t.js(`{ const x = madeNames.get("Ana").getChannelData(0), top = Math.max(...x); [x.length > 6000, x.length < 24000, top > .2, top < .85] }`), [true, true, true, true]);
+    // Another tab of this browser learns of it, and one that is opened when nothing can be fetched.
+    nameFiles.how.names = refused;
+    try {
+      const b = await named("names", {people: false}); await until("kept", () => b.js(`nameVoice()?.state === "here" && !!madeNames.get("Ana")`)); same("said after a reload", await nameSaid(b), ["backup n_12 t_4", "recording"]);
+      await b.js(`{ const p = addPerson("Ana Bo"); clips.clear(); 0 }`); await until("a new name", () => b.js(`!!madeNames.get("Ana Bo")`)); same("fetched no more", asked().length, 6);
+      same("no question as it is removed", await b.js("(dropNameVoice(), askNameVoice())"), false); await until("told in the other tab", () => t.js(`maker.state === "none" && !madeNames.size`)); same("as before it", await nameSaid(b), ["backup pilot_1 n_12 t_4"]);
+      await until("nothing kept", () => b.js(`nameStore("readonly", s => s.count()).then(n => n === 0)`)); same("not asked again", await b.js("askNameVoice()"), false);
+    } finally { delete nameFiles.how.names; }
+    same("no fault", t.errors, []);
+  },
+  async "names in the backup voice: what goes wrong leaves nothing behind, and the names are said as before"() {
+    const t = await named("namefail"), why = () => t.js("[maker.state, maker.why, !!maker.worker]"), none = () => t.js(`nameStore("readonly", s => s.count())`);
+    const tried = async (what, word) => { await t.js("fetchNameVoice(); 0"); await until(what, async () => (await why())[0] === "failed"); same(what, await why(), ["failed", word, false]); same(`${what}: nothing kept`, await none(), 0); same(`${what}: said`, await nameSaid(t), ["backup pilot_1 n_12 t_4"]); };
+    try {
+      nameFiles.how.namefail = refused; await tried("no internet", "There is no internet"); nameFiles.how.namefail = {};
+      nameFiles.how.namefail = {run: "changed"}; await tried("another program", "A file was not the one expected"); nameFiles.how.namefail = {model: "changed"}; await tried("another model", "A file was not the one expected");
+      nameFiles.how.namefail = {model: "cut"}; await tried("cut", "The download was cut off"); nameFiles.how.namefail = {wasm: 404}; await tried("gone", "The download was cut off"); nameFiles.how.namefail = {};
+      await t.js(`window.STORE = nameStore; nameStore = function nameStore(mode, work) { return mode === "readonly" ? Promise.resolve() : Promise.reject(new DOMException("full", "QuotaExceededError")); }; 0`); await t.js("fetchNameVoice(); 0"); await until("full", async () => (await why())[0] === "failed"); same("full", await why(), ["failed", "There is no room for it in this browser", false]);
+      await t.js("nameStore = STORE; 0"); same("full: nothing kept", await none(), 0);
+      nameFiles.how.namefail = {model: "stuck"}; await t.js("fetchNameVoice(); 0"); await until("under way", () => t.js("nameVoice().got > 0")); same("no question as it is cancelled", await t.js("(cancelNameVoice(), askNameVoice())"), false); same("cancelled", await why(), ["none", "", false]); await sleep(300); same("cancelled: nothing kept, not asked again", [await none(), await t.js("askNameVoice()")], [0, false]);
+      nameFiles.how.namefail = {}; await t.js("fetchNameVoice(); 0"); await until("at last", () => t.js(`!!madeNames.get("Ana")`)); same("said", await nameSaid(t), ["backup n_12 t_4", "recording"]);
+    } finally { nameFiles.how.namefail = {}; }
+    same("no fault", t.errors, []);
+  },
+  async "names in the backup voice: who is asked, and when the names are made"() {
+    const t = await named("nameask"), ask = () => t.js("[askNameVoice(), !!nameVoice()]"); await until("asked", () => t.js("askNameVoice()"));
+    for (const [what, set, back, want] of [["callouts off", "prefs.callouts.on = false", "prefs.callouts.on = true", [false, true]], ["no names wanted", "prefs.callouts.name = false", "prefs.callouts.name = true", [false, true]],
+      ["a good voice", `voices = [{name: "Google US English", voiceURI: "g", lang: "en-US"}]`, "voices = []", [false, false]], ["all have recordings", "for (const p of people()) clips.set(p.id, {})", "clips.clear()", [false, true]],
+      ["a race", "window.SESSION = session; session = () => ({...SESSION(), state: 'running'})", "session = SESSION", [false, true]]]) { await t.js(`${set}; 0`); same(what, await ask(), want); await t.js(`${back}; 0`); same(`${what}, over`, await ask(), [true, true]); }
+    await t.js("session = () => ({...SESSION(), state: 'running'}); fetchNameVoice(); 0"); await until("fetched", () => t.js(`maker.state === "here"`)); await sleep(1500); same("not in a race", await t.js("[madeNames.size, !!maker.worker]"), [0, false]);
+    await t.js("session = SESSION; 0"); await until("after it", () => t.js("madeNames.size === 2"));
+    const no = await named("nameno"); await until("asked", () => no.js("askNameVoice()")); await no.js("noNameVoice(); 0"); same("No", await no.js("[askNameVoice(), nameVoice().state]"), [false, "none"]);
+    await no.js("location.reload()").catch(() => {}); await until("No, remembered", () => no.js("performance.now() < 20000 && !!pack && !!st?.slots && sitting().length === 2 && namesToMake().length === 2 && !askNameVoice()")); same("nothing was fetched", nameFiles.asked.filter(x => x[0] === "nameno"), []);
   },
   async "a tab with nothing to say does not cut off another page's speech"() {
     const t = await open("hush"); await t.js("queue.length = 0; speaking.clear(); CANCELS = 0; hush()"); same("cancelled", await t.js("CANCELS"), 0);

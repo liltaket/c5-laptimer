@@ -26,7 +26,18 @@ GitHub: the browser keeps it and hands it to the station. The download is pinned
 commit that added the files (`VOICE_PACKS` in `web/js/`): move the pin
 after rebuilding a pack. `BACKUP_VOICE` there picks which one.
 
-A pilot without a recording is "pilot 3", by channel. With heats that number would be
+The pack has no names. A browser on a computer without a good voice of its own
+can make them in the same voice, once the user has let it fetch what that takes:
+114 MB in the browser's storage, about 100 MB on the way (`web/js/names.js`).
+
+| Fetched, with a fixed version and checksum | Licence |
+|---|---|
+| `kokoro` model and voice Heart, from `onnx-community/Kokoro-82M-v1.0-ONNX` on Hugging Face | Apache-2.0 |
+| word list and reading model, from `KittenML/kitten-tts-2-nano` on Hugging Face | Apache-2.0 |
+| `onnxruntime-web` 1.31.1, from jsDelivr | MIT |
+
+The names stay in the browser. Until one is made, a pilot without a recording is
+"pilot 3", by channel. With heats that number would be
 another person each round, so the pack then gives the lap without a name.
 
 The timer buzzer stays off.
