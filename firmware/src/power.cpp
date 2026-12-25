@@ -311,8 +311,7 @@ bool turnOff() {
 bool batteryOnly() {
     hw::Power p;
     snapshot(p);
-    bool poe = p.poeMv.known && p.poeMv.value >= powerlogic::kPoePresentMv;
-    return p.source == hw::Source::Battery && !poe;
+    return powerlogic::batteryOnly(p);
 }
 
 void snapshot(hw::Power& out) {

@@ -142,6 +142,11 @@ struct Context {
 // r null: no charger reading. poeMv < 0: the PoE sense is not working.
 void describe(const Registers* r, int poeMv, const Context& c, hw::Power& out);
 
+// The timer runs from its cells: the charger says so, and no PoE is seen.
+inline bool batteryOnly(const hw::Power& p) {
+    return p.source == hw::Source::Battery && !(p.poeMv.known && p.poeMv.value >= kPoePresentMv);
+}
+
 // Holds charging off while the timer is too cold or too hot. An unknown
 // temperature leaves it as it was.
 class TempGuard {
