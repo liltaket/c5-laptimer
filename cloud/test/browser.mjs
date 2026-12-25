@@ -1,7 +1,7 @@
 // The whole way in a browser: the timer's own page over its mock, the uploader and page/view.js in it, the server, and a
 // friend's phone. Needs Chrome (CHROME: another path) and free ports from PORT on. Silent. SHOTS: where to put pictures of a failure.
 // BROWSER: firefox or webkit instead, as `npx playwright-core install` gets them. HOST: this computer's address on the network, where a
-// browser gives a page less than on 127.0.0.1. PARTS: only these, 0,1,2,3 for the live link.
+// browser gives a page less than on 127.0.0.1. PARTS: only these, 0,1,2,3,5 for the live link.
 //   node test/browser.mjs
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -73,6 +73,19 @@ await Promise.all([
     assert.ok(shown); await until("the name", () => friend.evaluate(name => [...document.querySelectorAll(".who b")].some(b => b.textContent === name), shown.slice(0, 24).trim()), 30000);   // the page takes over from the one before the reload after LEASE_MS, 15 s
     assert.equal(await friend.evaluate(() => document.querySelectorAll("main img").length), 0); assert.notEqual(await friend.title(), "broken");
     assert.equal(await pilot.evaluate(() => JSON.parse(localStorage.c5share).url), url);
+  }),
+  part(5, "two timers whose starts have the same number: a switch, a restart in the middle, and a dongle that does not name them", async ({home, pilot, friend, theirs, same}) => {
+    const ask = (path, body) => fetch(home + path, {method: "POST", body}).then(async r => { assert.ok(r.ok, `${path} ${r.status}`); return r; }), told = () => fetch(`${home}/api/state?since=0`).then(r => r.json()), use = id => ask("/api/pair", `do=use&id=${id}`);
+    const shown = () => pilot.evaluate(() => { const k = JSON.parse(localStorage.c5share); return {of: Object.keys(k.says)[0].slice(1).split(".")[0], laps: k.known, clocks: k.clocks}; }), start = s => `${parseInt(s.timer_id, 16) * 65536 + s.timer.boot}`;
+    const at = async (what, of) => { await until(what, async () => { const k = await shown(); return k.of === of && Object.values(k.laps).filter(l => l[0].slice(1).startsWith(`${of}.`)).length >= 4; }, 60000); await same(`${what}, for a friend too`); };
+    await ask("/mock/pair?scene=two&hear_s=0&same_boot=1"); const a = await told(), A = start(a); await at("the first timer's laps", A); const before = Object.entries((await shown()).laps).filter(([id]) => id.startsWith(`${A}.`));
+    await use("5D5D5D5D"); const b = await told(), B = start(b); assert.equal(b.timer.boot, a.timer.boot); assert.notEqual(b.timer_id, a.timer_id); await at("the second timer's laps", B);
+    await use(a.timer_id); await at("the first timer's again", A); const k = await shown(); for (const [id, l] of before) assert.deepEqual(k.laps[id], l);
+    assert.deepEqual(k.clocks.map(c => `${c.boot}`).filter(x => x === A || x === B), [A, B]);
+    await ask("/api/cmd", `cmd=restart&timer=${a.timer_id}`); const c = await until("it has started again", async () => { const s = await told(); return s.timer?.boot && s.timer.boot !== a.timer.boot && s; }, 30000);
+    await ask("/mock/station?restart=1");   // the mock counts a new start's passes from 1 without saying so, which a dongle does not
+    await at("its new laps", start(c));
+    await ask("/mock/pair?no_id=1"); await at("a dongle that does not name its timer", `${c.timer.boot}`); assert.ok(Object.keys(await theirs()).length); assert.equal((await friend.textContent("#status")).trim(), "Live");
   }),
   part(4, "a history: kept on the dongle, opened in another computer, with a new key and a recovery link", async ({pilot, home, site}) => {
     const panel = p => p.locator("#hst-p"), h = (p, act) => p.locator(`[data-h="${act}"]`), laps = id => fetch(`${site}/api/history/${id.id}/look`, {method: "POST", body: JSON.stringify({key: id.key})}).then(r => r.json()).then(d => (d.sessions ?? []).flatMap(s => s.pilots.map(p => [p.name, s.track, p.runs.flat().length])));
