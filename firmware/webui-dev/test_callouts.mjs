@@ -201,7 +201,8 @@ async function foxStart() {
   fox.ws.onmessage = ({data}) => {
     const m = JSON.parse(data), [r, no, context] = fox.waiting.get(m.id) || [];
     if (m.error === "no such frame" && !fox.errors.has(context)) return;   // asked of a page that its test has closed: Chrome says nothing then. Of an open one it is a fault.
-    if (r) { fox.waiting.delete(m.id); m.type === "error" ? no(Error(m.message)) : r(m.result); } else if (m.method === "log.entryAdded" && m.params.type === "javascript" && m.params.level === "error") fox.errors.get(m.params.source.context)?.push(m.params.text);
+    // A server elsewhere that is closed is a line in Firefox's console, as in the others', and no fault of the page.
+    if (r) { fox.waiting.delete(m.id); m.type === "error" ? no(Error(m.message)) : r(m.result); } else if (m.method === "log.entryAdded" && m.params.type === "javascript" && m.params.level === "error" && !/\(Reason: CORS request did not succeed\)/.test(m.params.text)) fox.errors.get(m.params.source.context)?.push(m.params.text);
   };
   await fox.send("session.new", {capabilities: {}}); await fox.send("session.subscribe", {events: ["log.entryAdded"]});
 }
