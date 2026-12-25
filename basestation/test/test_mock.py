@@ -97,7 +97,7 @@ class Pair:
         self.runs = [subprocess.Popen([page_host.host(), str(self.ports[0])]),
                      subprocess.Popen([sys.executable, "-I", MOCK, "--gate", "--port", str(self.ports[1])], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)]
         for port in self.ports:
-            for _ in range(200):
+            for _ in range(1200):   # a minute: the mock's first start on a cold machine has taken 13 s
                 try:
                     ask(port, G, "/api/pair")
                     break
