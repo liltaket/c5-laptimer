@@ -55,7 +55,7 @@ const TOOLS = `{
     point(e, "pointerdown"); point(e, "pointerup");
     if (e.tagName === "SELECT") { e.focus(); e.selectedIndex = Math.floor(value.x * e.options.length); e.dispatchEvent(new Event("input", opts)); e.dispatchEvent(new Event("change", opts)); }
     else if (e.tagName === "TEXTAREA" || e.tagName === "INPUT" && !/^(checkbox|radio|button|submit|range|color)$/.test(e.type)) {
-      e.focus(); e.value = value.text; e.dispatchEvent(new Event("input", opts));
+      e.focus(); e.value = e.maxLength > 0 ? value.text.slice(0, e.maxLength) : value.text; e.dispatchEvent(new Event("input", opts));
       if (value.end === "enter") { if (e.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", ...opts, cancelable: true}))) e.form?.requestSubmit(); } else if (value.end === "escape") e.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", ...opts, cancelable: true}));
       if (value.end !== "stay") { e.dispatchEvent(new Event("change", opts)); e.blur(); }
     } else if (e.type === "range") { e.value = +e.min + value.x * (e.max - e.min); e.dispatchEvent(new Event("input", opts)); e.dispatchEvent(new Event("change", opts)); }
@@ -83,7 +83,7 @@ const TOOLS = `{
   // Whose each pass is that lies ten seconds back, by name and by who that is; and what a user can have changed about it.
   const seat = sit; window.SAT = []; sit = (id, to, back) => { SAT.push(prefs.seated.indexOf(id), to); return seat(id, to, back); };
   window.owners = () => {
-    const by = flown(), own = {}; for (const [key, list] of by) for (const x of list) if (x.ms < timerNow() - 10000) own[x.seat + ":" + x.ms] = [key, nameOf(key).toLowerCase()];
+    const by = flown(), own = {}; for (const [key, list] of by) for (const x of list) own[x.seat + ":" + x.ms] = [key, nameOf(key).toLowerCase(), x.ms < timerNow() - 10000];
     return {boot: boot(), store: kept?.store, set: JSON.stringify([sessionFrom(), stops(), takenOut(), prefs.minLap, prefs.maxLap]), own, stray: [...flownOf.stray], close: passes.filter(p => p.boot === boot() && passes.some(q => q.boot === p.boot && q.seat === p.seat && q.ms < p.ms && p.ms - q.ms < prefs.minLap)).map(p => p.seat + ":" + p.ms), sat: SAT.splice(0).filter(i => i >= 0), n: passes.length};
   };
   window.lapsNow = () => {   // each pass of this session, and under whom it is counted
@@ -146,7 +146,7 @@ export function randomPresses({open, serve, until, sleep, lost, MOCK, PUB, chrom
     lost[i] = (req, res, ask) => {
       const how = net[req.headers["x-tab"]] || 0, wait = how === "late" ? 1500 + rnd() * 3500 : how === "jumble" ? rnd() * 900 : 0;
       if (how === "refused") return req.socket.destroy(); if (how === "silent") return;
-      if (how === "error") { req.resume(); return void res.writeHead(500, {"Content-Type": "text/plain"}).end("out of memory"); } if (how === "page") { req.resume(); return void res.writeHead(200, {"Content-Type": "text/html"}).end("<html><body>Sign in to this network</body></html>"); }
+      if (how === "error") { req.resume(); return void res.writeHead(503, {"Content-Type": "application/json"}).end('{"ok":false,"error":"no memory"}'); } if (how === "page") { req.resume(); return void res.writeHead(200, {"Content-Type": "text/html"}).end("<html><body>Sign in to this network</body></html>"); }
       ask(r => {
         if (how === "deaf") return r.resume(); if (how === "empty") { r.resume(); return res.writeHead(r.statusCode, {"Content-Type": "application/json"}).end(); }
         if (how === "cut") { const all = []; return r.on("data", d => all.push(d)).on("end", () => { const b = Buffer.concat(all); res.writeHead(r.statusCode, {"Content-Type": "application/json"}); res.end(b.subarray(0, b.length >> 1)); }); }
@@ -166,7 +166,7 @@ export function randomPresses({open, serve, until, sleep, lost, MOCK, PUB, chrom
     // closer before it than the shortest lap.
     const owned = async (t, step) => {
       const now = await t.js("owners()"), key = `${t.no}:${now.boot}`, old = was[key]; (old && old.store !== now.store ? [0, 1, 2, 3, 4, 5, 6, 7] : now.sat).forEach(i => { touched[i] = step; }); was[key] = now; if (!old) return [];
-      const bad = []; for (const p in old.own) { if (step - (touched[p[0]] ?? -99) < 30) continue; const a = old.own[p], b = now.own[p]; if (b ? a[0] !== b[0] && a[1] !== b[1] : old.set === now.set && !now.stray.includes(p) && !now.close.includes(p)) bad.push([p, a, b || "gone"]); }
+      const bad = []; for (const p in old.own) { if (step - (touched[p[0]] ?? -99) < 30) continue; const a = old.own[p], b = now.own[p]; if (!a[2]) continue; if (b ? a[0] !== b[0] && a[1] !== b[1] : old.set === now.set && !now.stray.includes(p) && !now.close.includes(p)) bad.push([p, a, b || "gone"]); }
       return bad.length ? [`whose laps they are has changed: ${bad.length} of ${Object.keys(old.own).length}, the first ${JSON.stringify(bad[0])}, ${now.n} passes in the page, before ${old.n}`] : [];
     };
     const calm = async step => {

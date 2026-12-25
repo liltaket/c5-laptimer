@@ -443,7 +443,7 @@ const TESTS = {
     same("faults", t.errors, []); same("heats", await t.js("Array.isArray(prefs.heats)"), true);
   },
   async "a pass said while another tab was loading, or while the word of it is on its way, is not said there"() {
-    let hold = 0; const i = serve("--gate"), a = await open("loading", {mock: i}); lost[i] = (req, res, ask) => ask(r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }, req.url.startsWith("/?") ? hold : 0);
+    let hold = 0; const i = serve("--gate"), a = await open("loading", {mock: i}); lost[i] = (req, res, ask) => ask(r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }, req.url.includes("/?") ? hold : 0);
     await a.tap(); await a.clear(); hold = 1500;
     const opening = open("loading", {mock: i, ready: false}); await sleep(600); await a.js(`{ window.AT = Date.now(); callout({...${lap}, key: "one"}); }`); await until("said", async () => said(await a.heard()).length);
     const b = await opening; await until("the page", () => b.js("!!st?.slots")); await b.js(LISTEN); await b.tap(); await b.js(`callout({...${lap}, key: "one"})`); await b.js(`callout({...${lap}, key: "two"})`);
