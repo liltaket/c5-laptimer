@@ -75,7 +75,7 @@ class Timer : public laps::Source {
 void tell(const laps::Saved& s) {
     static uint32_t failures = 0, lost = 0;
     static bool full = false, clearing = false;
-    if (s.failures != failures) ESP_LOGE(kTag, "flash: %lu writes or erases failed", (unsigned long)s.failures);
+    if (s.failures != failures) ESP_LOGE(kTag, "flash: %lu reads, writes or erases failed", (unsigned long)s.failures);
     if (s.full && !full) ESP_LOGE(kTag, "no erased room: laps wait for a moment when nobody flies");
     if (s.lost != lost && (lost == 0 || !s.full)) ESP_LOGE(kTag, "%lu laps of this start were not saved", (unsigned long)s.lost);
     if (clearing && !s.clearing) ESP_LOGW(kTag, "the saved laps are erased");
@@ -136,15 +136,17 @@ laps::Place newest() { return newestPlace; }
 bool page(laps::Place before, gate::SavedPage* out) {
     laps::Saver* s = saver;
     if (!s || xSemaphoreTake(lock, 0) != pdTRUE) return false;
+    // Not read: no page at all. One that is too short would say that there is nothing more.
     *out = gate::SavedPage();
+    const int n = s->store().run(before, out->records, gate::kSavedPerReply, &out->first);
     const laps::Saved now = s->saved();
     out->before = before;
     out->area = now.area;
     out->clearing = now.clearing;
     out->missing = now.waiting || now.lost;
-    out->count = (uint8_t)s->store().run(before, out->records, gate::kSavedPerReply, &out->first);
+    out->count = (uint8_t)n;
     xSemaphoreGive(lock);
-    return true;
+    return n >= 0;
 }
 
 void told(const laps::Record& date) {
@@ -162,13 +164,13 @@ laps::Saved saved() {
     return now;
 }
 
-bool before(laps::Place* at, laps::Record* out) {
+int before(laps::Place* at, laps::Record* out) {
     laps::Saver* s = saver;
-    if (!s) return false;
+    if (!s) return 0;
     xSemaphoreTake(lock, portMAX_DELAY);
-    *at = s->store().before(*at, out);
+    const int got = s->store().before(at, out);
     xSemaphoreGive(lock);
-    return *at;
+    return got;
 }
 
 void clear(laps::Place upTo) {

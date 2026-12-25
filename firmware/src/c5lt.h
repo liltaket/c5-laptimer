@@ -14,7 +14,7 @@ namespace c5lt {
 
 // ---- Task priorities (one CPU core) ----
 //
-// The scan (the main task, main.cpp) never blocks: it retunes and dumps back
+// The scan (the main task, main.cpp, lend.cpp) never blocks: it retunes and dumps back
 // to back, so a task below it runs only when the scan steps aside. It does
 // that between two cycles, once per kScanSliceUs: it drops to kLendPriority,
 // so whatever is ready above that runs at once, and an esp_timer puts it

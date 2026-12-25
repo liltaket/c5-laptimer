@@ -33,8 +33,8 @@ constexpr size_t kPartCap = 360;      // always fits what is added at once
 class Log {
 public:
     virtual ~Log() {}
-    // The newest before this place (0: of all), the newest first; how many.
-    virtual unsigned read(laps::Place before, laps::Placed* out, unsigned n) = 0;
+    // The newest before this place (0: of all), the newest first; how many. -1: they could not be read.
+    virtual int read(laps::Place before, laps::Placed* out, unsigned n) = 0;
     // Whether nothing is missing between these two.
     virtual bool joined(laps::Place, laps::Place) { return true; }
     // Every record there is. False: it could not be read.
@@ -42,6 +42,7 @@ public:
 };
 
 struct Head {
+    const char* whose = "";   // before the rest, from a base station: "timer_id":"1A2B3C4D",
     bool all = false;
     laps::Place newest = 0;
     // The last moment the timer is known to have had nothing newer, on its

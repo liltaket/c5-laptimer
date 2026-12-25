@@ -549,8 +549,8 @@ void Link::storeSaved(const gate::Reply& r, uint32_t nowMs) {
     if (!savedAsk_) savedNew_ = savedRead_ = false;
     savedArea_ = r.saved.area;
     savedClearing_ = r.saved.clearing;
-    const LapCopy::Next next = copy_->add(r.saved);
-    savedMissing_ = r.saved.missing || next.failed;
+    const LapCopy::Next next = copy_->add(r.saved, timerId_);
+    savedMissing_ = r.saved.missing || next.failed || next.full;
     savedAsk_ = next.ask ? next.before : 0;
     savedRead_ = !next.ask;
     savedMs_ = nowMs;
@@ -634,8 +634,8 @@ void Link::storeModes(const gate::Reply& r, uint32_t nowMs) {
     }
     if (r.saved.before != modes_.ask) return;   // to an earlier question
     modes_.area = r.saved.area;
-    const LapCopy::Next next = modes_.copy->add(r.saved);
-    modes_.missing = r.saved.missing || next.failed;
+    const LapCopy::Next next = modes_.copy->add(r.saved, timerId_);
+    modes_.missing = r.saved.missing || next.failed || next.full;
     if (!modes_.ask && modes_.copy->newest(modes_.area) == r.saved.first) {
         modes_.changed = false;
         // There was nothing newer up to now, if the timer's clock is known.

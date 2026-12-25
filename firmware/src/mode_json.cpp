@@ -100,7 +100,7 @@ void item(const Placed& p, const Placed& newer, Dates& dates, const Head* last, 
 
 bool answer(Log* log, const Head& head, long before, Out& out) {
     char text[kPartCap];
-    snprintf(text, sizeof text, "{\"log\":{\"works\":%s,\"all\":%s,\"newest\":%lu}", log ? "true" : "false", head.all ? "true" : "false",
+    snprintf(text, sizeof text, "{%s\"log\":{\"works\":%s,\"all\":%s,\"newest\":%lu}", head.whose, log ? "true" : "false", head.all ? "true" : "false",
              (unsigned long)head.newest);
     struct Work {
         Placed got[kRead];
@@ -125,9 +125,12 @@ bool answer(Log* log, const Head& head, long before, Out& out) {
         any = true;
     };
     // How long the first one lasted, the end of the answer before it tells.
-    if (at && log->read(laps::after(at), &newer, 1) && newer.at != at) newer.at = 0;
+    if (at && log->read(laps::after(at), &newer, 1) < 0) return false;
+    if (newer.at != at) newer.at = 0;
     while (more) {
-        const unsigned n = log->read(at, work->got, kRead);
+        const int got = log->read(at, work->got, kRead);
+        if (got < 0) return false;
+        const unsigned n = (unsigned)got;
         more = n == kRead;
         Dates& dates = work->dates;
         dates.n = 0;

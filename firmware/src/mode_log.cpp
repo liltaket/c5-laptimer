@@ -78,12 +78,13 @@ modes::Now look() {
 class Mine : public modejson::Log {
 public:
     explicit Mine(laps::Store& store) : store_(store) {}
-    unsigned read(laps::Place before, laps::Placed* out, unsigned n) override {
+    int read(laps::Place before, laps::Placed* out, unsigned n) override {
         xSemaphoreTake(lock, portMAX_DELAY);
         unsigned k = 0;
-        while (k < n && (out[k].at = store_.before(before, &out[k].r))) before = out[k++].at;
+        int got = 1;
+        while (k < n && (got = store_.before(&before, &out[k].r)) > 0) out[k++].at = before;
         xSemaphoreGive(lock);
-        return k;
+        return got < 0 ? -1 : (int)k;
     }
     bool all(void (*f)(void*, laps::Place, const laps::Record&), void* me) override {
         xSemaphoreTake(lock, portMAX_DELAY);
@@ -134,7 +135,7 @@ void poll() {
     s->tick(nowMs(), now, laplog::clock(), laplog::quiet().may());
     const uint32_t failed = s->store().failures();
     xSemaphoreGive(lock);
-    if (failed != failures) ESP_LOGE(kTag, "flash: %lu writes or erases failed", (unsigned long)failed);
+    if (failed != failures) ESP_LOGE(kTag, "flash: %lu reads, writes or erases failed", (unsigned long)failed);
     failures = failed;
 }
 
@@ -156,12 +157,13 @@ bool page(laps::Place before, gate::SavedPage* out) {
     modes::Saver* s = saver;
     if (!s || xSemaphoreTake(lock, 0) != pdTRUE) return false;
     *out = gate::SavedPage();
+    const int n = s->store().run(before, out->records, gate::kSavedPerReply, &out->first);   // as in lap_log.cpp
     out->before = before;
     out->area = s->store().area();
     out->missing = s->missing();
-    out->count = (uint8_t)s->store().run(before, out->records, gate::kSavedPerReply, &out->first);
+    out->count = (uint8_t)n;
     xSemaphoreGive(lock);
-    return true;
+    return n >= 0;
 }
 
 bool answer(long before, modejson::Out& out) {

@@ -40,7 +40,7 @@ void told(const laps::Record& date);
 laps::Saved saved();
 // The newest saved before *at (0: of all), and where it is in *at. False if
 // there is none.
-bool before(laps::Place* at, laps::Record* out);
+int before(laps::Place* at, laps::Record* out);
 // Any task: forget those up to this place.
 void clear(laps::Place upTo);
 

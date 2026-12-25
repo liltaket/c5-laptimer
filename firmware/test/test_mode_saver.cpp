@@ -63,7 +63,7 @@ struct Timer : laps::Clock {
     std::vector<Record> all() {
         std::vector<Record> v;
         Record r;
-        for (Place at = 0; (at = saver.store().before(at, &r));)
+        for (Place at = 0; saver.store().before(&at, &r) > 0;)
             if (r.kind != Kind::Date) v.insert(v.begin(), r);
         return v;
     }
@@ -92,10 +92,11 @@ struct OnFlash : modejson::Log {
     Place cut = 0;   // nothing joins over this place
     bool fails = false;
     explicit OnFlash(laps::Store& s) : store(s) {}
-    unsigned read(Place before, Placed* out, unsigned n) override {
+    int read(Place before, Placed* out, unsigned n) override {
         unsigned k = 0;
-        while (k < n && (out[k].at = store.before(before, &out[k].r))) before = out[k++].at;
-        return k;
+        int got = 1;
+        while (k < n && (got = store.before(&before, &out[k].r)) > 0) out[k++].at = before;
+        return got < 0 ? -1 : (int)k;
     }
     bool joined(Place a, Place b) override { return !(b < cut && cut <= a); }
     bool all(void (*f)(void*, Place, const Record&), void* me) override { return !fails && store.all(f, me); }
@@ -399,7 +400,7 @@ static void answers() {
     // Something is missing: the one before it has no length.
     Record r;
     Place cut = 0;
-    for (int i = 0; i < 3; ++i) cut = t.saver.store().before(cut, &r);
+    for (int i = 0; i < 3; ++i) CHECK(t.saver.store().before(&cut, &r) > 0);
     const std::string a = ask(t, 0, cut);
     CHECK(has(a, "{\"gap\":true}") && has(a, "\"for_ms\":null") && has(a, "\"more\":true"));
     CHECK(has(ask(t, cut, cut), "\"items\":[{\"gap\":true},{\"at\":"));

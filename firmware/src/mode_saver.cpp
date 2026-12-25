@@ -28,9 +28,10 @@ void Saver::started(uint16_t start, Why ended) {
     start_ = start;
     Record last;
     Place at = 0;
-    do at = store_.before(at, &last);
-    while (at && last.kind != Kind::Mode && last.kind != Kind::Battery);
-    if (at) {
+    int got;
+    do got = store_.before(&at, &last);
+    while (got > 0 && last.kind != Kind::Mode && last.kind != Kind::Battery);
+    if (got > 0) {   // else, or not read: how that one ended stays unknown
         const Mode mode = nowOf(last).mode;
         // Turned off, and then the power came: that is how long it was off.
         // After a restart it never was.

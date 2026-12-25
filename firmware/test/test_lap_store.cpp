@@ -26,7 +26,7 @@ static std::vector<Record> all(Store& s) {
     std::vector<Record> v;
     Record r;
     Place last = 0xFFFFFFFF;
-    for (Place at = 0; (at = s.before(at, &r));) {
+    for (Place at = 0; s.before(&at, &r) > 0;) {
         CHECK(at < last);
         last = at;
         v.push_back(r);
@@ -234,8 +234,9 @@ static void clears() {
     for (uint32_t i = 0; i < 700; ++i) CHECK(s.write(lap(i)) == Wrote::Yes), places.push_back(s.newest());
     const Place upTo = places[599];
     CHECK(s.clear(upTo, 77) == Wrote::Yes && s.passes() == 100 && s.clearing());
-    CHECK(s.before(0, &r) == after(places[699]) && r.kind == Kind::Cleared && r.ms == upTo && r.start == 77);
-    CHECK(s.before(places[600], &r) == 0 && s.before(places[300], &r) == 0 && s.before(places[601], &r) == places[600]);
+    const auto before = [&](Place at) { return s.before(&at, &r) > 0 ? at : 0; };
+    CHECK(before(0) == after(places[699]) && r.kind == Kind::Cleared && r.ms == upTo && r.start == 77);
+    CHECK(before(places[600]) == 0 && before(places[300]) == 0 && before(places[601]) == places[600]);
     CHECK(s.write(lap(700)) == Wrote::Yes && all(s).size() == 102);
     const unsigned erases = f.erases;
     const auto bytes = f.bytes;
@@ -303,7 +304,7 @@ static void clearsAnywhere() {
         if (turn % 20) continue;
         std::vector<uint32_t> want, got;
         Record r;
-        for (Place at = 0; (at = s->before(at, &r));) {
+        for (Place at = 0; s->before(&at, &r) > 0;) {
             if (r.kind == Kind::Pass) got.push_back(r.ms);
             CHECK(at > limit);
         }
@@ -329,20 +330,34 @@ static void runs() {
     uint32_t seen = 300;
     unsigned shorter = 0;
     for (Place at = 0;;) {
-        const unsigned n = s.run(at, r, 4, &first);
-        if (!n) break;
+        const int n = s.run(at, r, 4, &first);
+        CHECK(n >= 0);
+        if (n <= 0) break;
         shorter += n < 4;
         Place place = first;
-        for (unsigned k = 0; k < n; ++k) {
+        for (int k = 0; k < n; ++k) {
             Record one;
             --seen;
             CHECK(r[k] == lap(seen, seen < 200 ? 5 : 6) && r[k].start == r[0].start);
-            CHECK(s.before(after(place), &one) == place && one == r[k]);   // each one at the place before
+            Place next = after(place);
+            CHECK(s.before(&next, &one) == 1 && next == place && one == r[k]);   // each one at the place before
             at = place;
             place = place % 256 ? place - 1 : place - 2;
         }
     }
     CHECK(!seen && shorter == 2);
+    // One that cannot be read is no end, and no shorter page: the copy at a
+    // base station would take it for all there is.
+    for (unsigned good : {0u, 1u, 3u}) {
+        Record one;
+        Place at = 0;
+        const uint32_t failures = s.failures();
+        f.readsLeft = good;
+        CHECK(s.run(0, r, 4, &first) == -1 && s.failures() == failures + 1);
+        CHECK(s.before(&at, &one) == -1);
+        f.readsLeft = ~0u;
+    }
+    CHECK(s.run(0, r, 4, &first) == 4);
 }
 
 // Two areas never have one id by rule, and blocks of another one are not ours.

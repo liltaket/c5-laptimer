@@ -24,7 +24,7 @@
 //   LoanStart     0              when          0                  0       0
 //   LoanEnd       0              when          0                  0       0
 //
-//   From          only in a copy (basestation/common/lap_copy.h)
+//   From, Owner   only in a copy (basestation/common/lap_copy.h)
 //
 // The timer's power modes lie in an area of their own, with Dates among them:
 //   Mode, Battery                                                 mode_record.h
@@ -72,7 +72,7 @@ public:
     virtual bool erase(uint32_t at) = 0;                            // one block
 };
 
-enum class Kind : uint8_t { None = 0, Pass = 1, RoundStart = 2, RoundEnd = 3, Date = 4, Cleared = 5, LoanStart = 6, LoanEnd = 7, From = 8, Mode = 9, Battery = 10 };
+enum class Kind : uint8_t { None = 0, Pass = 1, RoundStart = 2, RoundEnd = 3, Date = 4, Cleared = 5, LoanStart = 6, LoanEnd = 7, From = 8, Mode = 9, Battery = 10, Owner = 11 };
 
 struct Record {
     Kind kind = Kind::None;
@@ -129,16 +129,18 @@ public:
     bool clearing() const { return flash_ && lowest() <= cleared_; }
     bool wipeSome();
 
-    // The newest record before this place (0: the newest of all) and where it
-    // is, or 0 if there is none. A Cleared one too: whoever has a copy is to
-    // forget the same.
-    Place before(Place at, Record* out);
+    // The newest record before this place (0: the newest of all), and where it
+    // is: 1. 0: there is none. -1: that could not be read. A Cleared one too:
+    // whoever has a copy is to forget the same.
+    int before(Place* at, Record* out);
     // As many of them as lie side by side and are of one start, at most n, the
     // newest first: the first at *first, each next one at the place before.
-    unsigned run(Place at, Record* out, unsigned n, Place* first);
+    // -1: not all of that could be read.
+    int run(Place at, Record* out, unsigned n, Place* first);
     // Every whole record there is, a forgotten one too, the oldest first, with
-    // its place. False: it could not be read.
-    bool all(void (*f)(void* me, Place at, const Record& r), void* me);
+    // its place; or of the block that begins at this place. False: it could
+    // not be read.
+    bool all(void (*f)(void* me, Place at, const Record& r), void* me, Place block = 0);
     // Overwrites one of them. False: it did not take it.
     bool blank(Place at);
     // Whether the next record is the first of its block.
@@ -150,7 +152,7 @@ public:
     unsigned passes() const;   // held, without the cleared ones
     bool has(uint16_t start);   // any record of it, a cleared one too
 
-    uint32_t failures() const { return failures_; }   // writes and erases that went wrong
+    uint32_t failures() const { return failures_; }   // reads, writes and erases that went wrong
 
 private:
     unsigned block(uint32_t number) const { return number % blocks_; }

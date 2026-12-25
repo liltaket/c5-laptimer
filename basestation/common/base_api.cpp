@@ -94,7 +94,7 @@ int Link::savedLaps(const char* form, char* out, size_t cap, size_t* len) {
     const uint16_t area = savedArea();
     const bool works = copy_ && copy_->works();
     const laps::Place newest = works ? copy_->newest(area) : 0;
-    const bool all = works && givesSaved_ && savedRead_ && !savedNew_ && !savedMissing_ && copy_->whole(area) &&
+    const bool all = works && area && givesSaved_ && savedRead_ && !savedNew_ && !savedMissing_ && copy_->whole(area) &&
                      (newest || savedAt_ == 0xFF);
     TextOut j{out, cap};
     j.add("{");
@@ -104,16 +104,17 @@ int Link::savedLaps(const char* form, char* out, size_t cap, size_t* len) {
     long before;
     if (formInt(form, "before", &before)) {
         LapCopy::Lap lap[kSavedPerAnswer];
-        const unsigned n = works && before >= 0 ? copy_->read(area, (laps::Place)before, lap, kSavedPerAnswer) : 0;
+        const int n = works && before >= 0 ? copy_->read(area, (laps::Place)before, lap, kSavedPerAnswer) : 0;
+        if (n < 0) return reply(500, "{\"ok\":false,\"error\":\"the saved laps could not be read\"}", out, cap, len);
         j.add(",\"laps\":[");
-        for (unsigned i = 0; i < n; ++i) {
+        for (int i = 0; i < n; ++i) {
             char text[lapjson::kPartCap];
             lapjson::record(lap[i].at, lap[i].r, text, sizeof text);
             const laps::Place above = i ? lap[i - 1].at : (laps::Place)before;
             if (above && !copy_->joined(area, above, lap[i].at)) j.add("%s{\"gap\":true}", i ? "," : "");
             j.add("%s%s", j.out[j.n - 1] == '[' ? "" : ",", text);
         }
-        j.add("],\"more\":%s", n == kSavedPerAnswer ? "true" : "false");
+        j.add("],\"more\":%s", n == (int)kSavedPerAnswer ? "true" : "false");
     }
     j.add("}");
     if (j.full) return reply(500, "{\"ok\":false,\"error\":\"answer too long\"}", out, cap, len);
@@ -126,17 +127,21 @@ int Link::savedModes(const char* form, char* out, size_t cap, size_t* len) {
     struct Copy : modejson::Log {
         LapCopy* copy;
         uint16_t area;
-        unsigned read(laps::Place before, laps::Placed* o, unsigned n) override { return copy->read(area, before, o, n); }
+        int read(laps::Place before, laps::Placed* o, unsigned n) override { return copy->read(area, before, o, n); }
         bool joined(laps::Place a, laps::Place b) override { return copy->joined(area, a, b); }
         bool all(void (*f)(void*, laps::Place, const laps::Record&), void* me) override { return copy->all(area, f, me); }
     } log;
     log.copy = modes_.copy;
     const bool works = modes_.copy && modes_.copy->works();
-    log.area = modes_.area ? modes_.area : works ? modes_.copy->onlyArea() : 0;
+    log.area = works ? modes_.copy->areaOf(timerId_, modes_.area) : 0;
+    char id[32];
+    TextOut whose{id, sizeof id};
+    timerId(whose);
     modejson::Head head;
+    head.whose = id;
     if (works) {
         head.newest = modes_.copy->newest(log.area);
-        head.all = modes_.gives && modes_.read && !modes_.changed && !modes_.missing && modes_.copy->whole(log.area);
+        head.all = log.area && modes_.gives && modes_.read && !modes_.changed && !modes_.missing && modes_.copy->whole(log.area);
         head.seen = modes_.seen;
         head.start = modes_.seenBoot;
         head.seenMs = modes_.seenMs;
