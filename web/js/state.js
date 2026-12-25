@@ -80,7 +80,7 @@ async function api(path, body, signal) {
   const j = JSON.parse(inOurWords(await r.text().catch(late)));
   const own = path.startsWith("/api/state") && !path.includes("timer=");   // of the one in use
   if (own) { news = r.headers.get("X-News") || ""; askNow = r.headers.get("X-Ask") === "0"; }
-  if (own) queueMicrotask(() => { syncKept(r.headers.get("X-Kept"), asked); syncSplits(r.headers.get("X-Splits")); });   // once st has it
+  if (own) queueMicrotask(() => { syncKept(r.headers.get("X-Kept"), asked); syncSplits(r.headers.get("X-Splits"), asked); });   // once st has it
   if (j.other_timer) pokeRefresh();   // it was meant for another timer than the one in use now: this page has not seen the change yet
   if (!r.ok) throw Object.assign(new Error(j.sim ? SIM_ON : j.error || r.statusText), {status: r.status, reading: !!j.reading, refused: !!j.refused, sim: !!j.sim});
   return j;

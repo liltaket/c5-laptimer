@@ -319,7 +319,7 @@ async function tied(name, scene = "new", more = "", published = false) {
   const named = async v => { await until("asked for the timer's name", () => t.js(`!!$("pairname")`)); const as = await t.js(`$("pairname").querySelector("input").value`); await (v ? type("pairname", v) : t.js(`$("pairname").requestSubmit()`)); return as; };
   const added = async () => { for (const [x, act] of [["Is this your timer?", "blink"], ["Same on the timer?", "add"]]) { await until(x, () => t.js(`document.querySelector("#pair .say h1")?.textContent === ${JSON.stringify(x)} && !document.querySelector("#pair .go").disabled`)); await t.js(`document.querySelector('#pair .go').click()`); } await until("added", () => t.js(`!!document.querySelector("#pair .plate")`)); };
   return {t, set, api: path => fetch(at + path).then(r => r.json()).catch(() => null), station: q => fetch(`${at}/mock/station?${q}`, {method: "POST"}), owner, named, added, lose: how => { lost[i] = how; }, goggles: () => fetch(`${at}/api/goggles`).then(r => r.json()), pair: () => fetch(`${at}/api/pair`).then(r => r.json()), said: x => until(x, () => t.js(`[...document.querySelectorAll("#pair h1")].some(e => e.textContent === ${JSON.stringify(x)})`)),
-    press: async (act, id) => { const s = `[data-tie="${act}"]${id ? `[data-id="${id}"]` : ""}:not(:disabled)`; await until(`the button ${act}`, () => t.js(`!!document.querySelector('${s}')`)); await t.js(`document.querySelector('${s}').click()`); }};
+    press: async (act, id) => { const s = `[data-tie="${act}"]${id ? `[data-id="${id}"]` : ""}:not(:disabled)`; await until(`the button ${act}`, () => t.js(`(e => !!e && (e.click(), true))(document.querySelector('${s}'))`)); }};
 }
 // Why the browser gives no WebGL, in its own words; "" when it does. It has five seconds, as one that has just started can need some.
 const noWebgl = t => t.js(`(async () => { for (let k = 0, why = "no reason given"; ; k++) { const c = document.createElement("canvas"); c.addEventListener("webglcontextcreationerror", e => { why = e.statusMessage || why; });
@@ -336,10 +336,10 @@ async function several(name, scene) {
   const i = serve("--gate"), at = `http://127.0.0.1:${MOCK + i}`, set = q => fetch(`${at}/mock/${q}`, {method: "POST"}); await until("the mock", () => set(`pair?scene=${scene}`).catch(() => null));
   const t = await open(name, {mock: i, path: "?mode=practice&quiet"}); await until("the timers, and what the dongle says of them", () => t.js("online() && !!st.slots && !!ties && (ties.timers.length < 2 || !!followed)"));
   const settings = async () => { await t.js(`location.hash = "settings"; 0`); await until("Settings", () => t.js(`!!document.querySelector("[data-goto=link]")`)); await t.js(`document.querySelector("[data-goto=link]").click()`); await until("the timers", () => t.js(`!!course && !!document.querySelector("#mytimers .card")`)); };
-  return {t, set, settings, course: () => fetch(`${at}/api/course`).then(r => r.json()), again: async q => { await set(q); await t.js("followedAt = -Infinity; askFollowed()"); },
+  return {t, i, set, settings, course: () => fetch(`${at}/api/course`).then(r => r.json()), again: async q => { await set(q); await t.js("followedAt = -Infinity; askFollowed()"); },
     corner: () => t.js(`(() => { const e = document.querySelector("[data-si=link]"); return [[...e.querySelectorAll(".marks > *")].map(x => x.querySelector(".bars")?.className.slice(-1) ?? "?").join(""), e.querySelector("small").textContent, e.title]; })()`),
     lines: () => t.js(`[...document.querySelectorAll("#mytimers .mtw")].map(e => [...["b", "small", ".lk", ".gg text"].map(s => e.querySelector(".mt").querySelector(s)?.textContent ?? ""), [...e.querySelectorAll(".mtd .btn")].map(x => x.textContent + (x.disabled ? " off" : "")).join(" + ")].join(", "))`),
-    press: async (act, id) => { const s = `#mytimers [data-${act}]${id ? `:is([data-id="${id}"], .mtw:has([data-id="${id}"]) *)` : ""}:enabled`; await until(`the button ${act}`, () => t.js(`!!document.querySelector('${s}')`)); await t.js(`document.querySelector('${s}').click()`); }};
+    press: async (act, id) => { const s = `#mytimers [data-${act}]${id ? `:is([data-id="${id}"], .mtw:has([data-id="${id}"]) *)` : ""}:enabled`; await until(`the button ${act}`, () => t.js(`(e => !!e && (e.click(), true))(document.querySelector('${s}'))`)); }};
 }
 // The page with an address for live links, and a server for them that does what cloud/worker answers, as far as the page can tell.
 // how: "up", "off" (no coverage), "busy" (503) or "slow" (no answer at all). code: what opens a link there. line: what is pasted in Settings, the whole of it when nothing else is said.
@@ -1898,7 +1898,7 @@ const TESTS = {
     await press("row", id); await press("forget", id); await until("given back, and nothing asked", async () => (await pair()).timers.length === 2);
     await settled(); await set("fail=forgetting"); await press("row", "1A2B3C4D"); await press("edit", "owner"); await press("forget", "1A2B3C4D"); await press("yes"); await until("why, and this end alone?", async () => /The timer does not answer.*Forget it here anyway/.test(await text())); same("asked first", (await pair()).timers.length, 2); await press("yes"); await until("gone", async () => (await pair()).timers.length === 1);
     await set("scene=one"); await settled();
-    await until("a name", () => t.js(`!!document.querySelector("[data-tie=edit]")`)); await t.js(`document.querySelector("[data-tie=edit]").click(); $("tieform").querySelector("input").value = "<b>Start</b>"; $("tieform").requestSubmit()`); await until("as text", () => t.js(`$("mytimers").querySelector(".pown").textContent.includes("<b>Start</b>")`));
+    await until("a name", () => t.js(`(e => !!e && (e.click(), true))($("mytimers").querySelector(".pown [data-tie=edit]"))`)); await t.js(`$("tieform").querySelector("input").value = "<b>Start</b>"; $("tieform").requestSubmit()`); await until("as text", () => t.js(`$("mytimers").querySelector(".pown").textContent.includes("<b>Start</b>")`));
   },
   async "pairing: the timer just chosen is connecting everywhere, and not heard only after a while"() {
     const {t, set, press} = await tied("chosen", "two", "", true), id = "5D5D5D5D";
@@ -2243,21 +2243,27 @@ const TESTS = {
     await until("it answers", () => t.js("online() && !!st.race")); await t.js(`command("cmd=start&delay=0")`); await until("a round", () => t.js("inRound()")); await until("held", async () => /Count laps here off$/.test((await lines())[0])); same("no fault on the way", t.errors, []);
   },
   async "several timers: the course begins at the timer just chosen, also when the dongle's next answers are lost or the last change is still on its way"() {
-    for (const how of ["lost", "slow"]) {
-      const {t, settings, course, lines, press} = await several(`crew${how}`, "two"), i = mocks.length - 1, back = "5D5D5D5D", start = "1A2B3C4D", ids = async () => (await course()).timers.map(x => x.id).join();
+    for (const how of ["lost", "slow", "unread", "stale"]) {
+      const {t, i, settings, course, lines, press} = await several(`crew${how}`, "two"), back = "5D5D5D5D", start = "1A2B3C4D", ids = async () => (await course()).timers.map(x => x.id).join();
       await settings(); let till = 0, n = 0;
       if (how === "lost") {
         await press("course=more"); await until("on it", async () => await ids() === `${start},${back}`); await until("shown", async () => /Split times/.test((await lines())[1]));
         lost[i] = (req, res, ask) => { if (req.url === "/api/pair" && req.method === "GET" && Date.now() < till) return n++, req.socket.destroy(); if (req.url === "/api/pair" && req.method === "POST") till = Date.now() + 1200; ask(r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }); };
+      } else if (how === "stale") {   // what the dongle said before it had the course is read after the course itself
+        const late = {"/api/state": 600, "/api/course": 300, "/api/pair": 650}; lost[i] = (req, res, ask) => ask(r => setTimeout(() => { n++; res.writeHead(r.statusCode, r.headers); r.pipe(res); }, req.method === "GET" && late[req.url.split("?")[0]] || 0));
+        await press("course=more");
+      } else if (how === "unread") {   // the change got there, and the answers that tell what the dongle has now are lost
+        lost[i] = (req, res, ask) => { if (req.url === "/api/course" && req.method === "GET" && Date.now() < till) return n++, req.socket.destroy(); if (req.url === "/api/course" && req.method === "POST") till = Date.now() + 900; ask(r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }); };
+        await press("course=more");
       } else {
         lost[i] = (req, res, ask) => ask(r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }, req.url === "/api/course" && req.method === "POST" ? (n++, 700) : 0);
         await press("course=more");
       }
-      await press("tie=use", back); await until("the laps are counted there", async () => /^Back field, Counts laps/.test((await lines())[1])); await until(`the course begins there (${how})`, async () => await ids() === `${back},${start}`); if (!n) throw Error(`Nothing was ${how}`);
+      await press("tie=use", back); await until("the laps are counted there", async () => /^Back field, Counts laps/.test((await lines())[1])); await until(`the course begins there (${how})`, async () => await ids() === `${back},${start}`); if (!n && how !== "unread") throw Error(`Nothing was ${how}`);
     }
   },
   async "several timers: what is changed on the course while the change before it is on its way keeps both"() {
-    const {t, settings, course} = await several("crewboth", "three"), i = mocks.length - 1, is = async () => (await course()).timers.map(x => `${x.id} ${x.m ?? "-"}`).join();
+    const {t, i, settings, course} = await several("crewboth", "three"), is = async () => (await course()).timers.map(x => `${x.id} ${x.m ?? "-"}`).join();
     await settings(); const [a, b, c] = await t.js("ties.timers.map(x => x.id)"); await t.js(`sendCourse("n=3&id0=${a}&id1=${b}&id2=${c}")`); await until("three places", () => t.js("document.querySelectorAll('#s-course .crt input').length === 3"));
     lost[i] = (req, res, ask) => ask(r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }, req.url === "/api/course" && req.method === "POST" ? 600 : 0);
     const up = `document.querySelector("#s-course [data-course=up][data-at='2']").click()`;

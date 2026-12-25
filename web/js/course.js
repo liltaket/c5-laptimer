@@ -32,15 +32,17 @@ function placeWhy(i) {
     : f.why === "room" ? ["No room", `No room for ${name}`, `${cap(server())} hears ${followed.max} timers at once. Turn off one that is not on the course.`] : !f.up ? joining() ? ["Connecting", `Connecting to ${name}`] : ["No link", `Waiting for ${name}`] : null;
 }
 // An answer from before a change, or between two, would put back what was just written over.
+let courseAt = 0;   // when it was read last
 async function readCourse() {
   const turn = courseTurn, a = await api("/api/course");
-  if (turn === courseTurn && !courseOut) course = a;
+  if (turn === courseTurn && !courseOut) { course = a; courseAt = Date.now(); }
 }
 // On every answer: tag is another when a lap is new or has changed, and null without a course.
-async function syncSplits(tag) {
+async function syncSplits(tag, asked) {
   if (direct() || splitsBusy || !st?.timer) return;
   const out = () => Object.keys(takenOut()).slice(-40).join();
   if (tag == null) {   // no course is followed: gone, or the dongle keeps one it had no memory for
+    if (asked <= courseAt) return;   // the dongle can have said so before it got the course
     const was = onCourse(); if (was) course = null; if (was || course === null && kept?.course) askCourse(); else if (course?.no_room) drawCourse();
     if (splits.run != null) splits = noSplits(); splitTag = null; return drawSplits();
   }
@@ -161,12 +163,18 @@ async function postCourse(what) {
   let sent = true;
   try { await api("/api/course", what, AbortSignal.timeout(LOST_MS)); } catch (e) { sent = false; toast(unheard(e) ? `${cap(server())} does not answer` : cap(e.message), {ms: 6000}); }
   courseTurn++; if (--courseOut) return;   // the next one holds this change too, and reads for both
-  try { await readCourse(); } catch (e) { if (!unheard(e)) course = false; else if (!sent) course = null; }   // not saved, so not shown: asked for again
+  for (let n = 1; ; n++) {   // it was saved: what is here is old until it is read back
+    try { await readCourse(); break; } catch (e) { if (!unheard(e)) { course = false; break; } if (!sent || n === 5) { course = null; break; } }   // not shown, and asked for again
+    await new Promise(r => setTimeout(r, 500)); if (courseOut) return;
+  }
   drawTies(); drawCourse();
 }
 // What is changed next begins with what a button changed just before, once that has been read back. Where place i is then: -1 when it is gone.
 let courseStep = false;
-async function courseRead() { for (let was; was !== courseSent;) await (was = courseSent); }   // every change has got there and is read back
+async function courseRead() {   // every change has got there and is read back
+  for (let was; was !== courseSent;) await (was = courseSent);
+  if (course === null) await readCourse().catch(e => console.warn(e));
+}
 async function courseNow(i) {
   const id = course.timers[i]?.id; await courseRead();
   return !course ? -1 : id ? course.timers.findIndex(t => t.id === id) : i;
