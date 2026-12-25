@@ -21,9 +21,12 @@ import {tmpdir} from "node:os";
 import {join, resolve} from "node:path";
 import {randomPresses} from "./random_presses.mjs";
 
-// Its ports are its own for as long as it runs, also beside other runs: whoever listens on 32000 + n has the 500 from 20000 + n * 500.
-const OWN = await (async () => { for (let i = 0; i < 24; i++) { const n = (process.pid + i) % 24; if (await new Promise(r => net.createServer().once("error", () => r(false)).listen(32000 + n, "127.0.0.1", function() { this.unref(); r(true); }))) return n; } throw Error("24 runs at once"); })();
-const DIR = import.meta.dirname, ROOM = 249, PORT = 20000 + OWN * 500, MOCK = PORT + ROOM, DEBUG = MOCK + ROOM;   // room for so many mocks, all below the ports the system hands out
+// Its ports are its own for as long as it runs, also beside other runs: whoever listens on 32000 + n has the 500 from 20000 + n * 500, and a run takes two such.
+const OWN = await (async () => {
+  const take = n => new Promise(r => { const s = net.createServer().once("error", () => r(null)).listen(32000 + n, "127.0.0.1", () => { s.unref(); r(s); }); });
+  for (let i = 0; i < 12; i++) { const n = (process.pid + i) % 12 * 2, a = await take(n), b = a && await take(n + 1); if (b) return n; a?.close(); } throw Error("12 runs at once");
+})();
+const DIR = import.meta.dirname, ROOM = 499, PORT = 20000 + OWN * 500, MOCK = PORT + ROOM, DEBUG = MOCK + ROOM;   // room for so many mocks, all below the ports the system hands out
 const SAFARI = process.env.BROWSER === "webkit", FIREFOX = process.env.BROWSER === "firefox";
 // The page as it is written, its parts put together (tools/page_join.py).
 const WRITTEN = (() => {
