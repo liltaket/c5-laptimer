@@ -242,11 +242,11 @@ let landing = false;   // the page behind it changes, and it stays
 const TIE = {
   first: () => openPair(), blink: id => { if ($("pair")) return pairBlink(); openPair(id).then(() => { if ($("pair")) $("pair").listed = true; }); }, seek: () => { if (!$("pair").listed) return pairSeek(); closePair(); toTimers().then(seekTimers); },   // from the list: back to it
   add: pairAdd, no: () => pairNo(), giveup: () => $("pair") ? pairNo(true) : tieGo("giveup", ""), shut: closePair, land: pairLand,
-  search: seekTimers, home: endSeek, aside: async () => { setAsideUp(null); if (await tieDo("do=aside")) { tieSub = ""; drawTies(); } }, again: () => tieDo("do=add"), guest: id => tieGo("guest", id), stop: id => tieGo("stop", id),
+  search: seekTimers, home: endSeek, aside: async () => { setAsideUp(null); if (await tieDo("do=aside")) { tieSub = ""; drawTies(); } }, again: () => tieDo("do=add"), guest: id => tieGo("guest", id), stop: id => tieGo("stop", id), take: id => tieGo("take", id), only: () => tieDo(`do=only&on=${+!ties.only_own}`),
   row: id => { tieOpen = tieOpen === id ? null : id; tieEdit = null; if (tieSure?.act === "extra") tieSure = null; drawTies(); }, use: id => tieGo("use", id), forget: id => tieGo("forget", id), damaged: () => tieGo("damaged", ""), anew: id => tieGo("anew", id),
   edit: id => { tieEdit = tieEdit === id ? null : id; ownNew = ownClub = false; if (tieSure?.act === "extra") tieSure = null; drawTies(); document.querySelector("#tieform input, #ownform input")?.focus(); },
   own: id => { const v = tieText(profile(id).name); $("pairown") ? pairOwned(v) : ownChange(v); }, ownnew: () => { ownNew = true; if ($("pairown")) return pairForm(pairOwnForm()); drawTies(); $("ownform").querySelector("input").focus(); },
   kind: id => { ownClub = id === "club"; document.querySelectorAll("[data-tie=kind]").forEach(e => e.setAttribute("aria-pressed", (e.dataset.id === "club") === ownClub)); },
-  unsure: () => { tieSure = null; drawTies(); }, yes: () => { const {act, id} = tieSure; if (act === "extra") return ownDrop(); if (!direct()) return tieGo(act, id); tieSure = null; tieDo(`do=${act}`); },
+  unsure: () => { tieSure = null; drawTies(); }, alone: id => tieGo("alone", id), yes: () => { const {act, id} = tieSure; if (act === "extra") return ownDrop(); if (!direct()) return tieGo(act, id); tieSure = null; tieDo(`do=${act}`); },
   ask: act => { tieSure = {act, id: ""}; drawTies(); }};
 

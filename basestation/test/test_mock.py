@@ -115,6 +115,7 @@ class Pair:
     def start(self, timers):
         self.real(*(f"there=0&timer={i}" for i in range(timers, 3)), "run=8000", *(f"pair={i}" for i in range(timers)), "run=60000")
         if timers:
+            assert ask(self.ports[0], O, "/api/pair", "do=cancel")[0] == 200   # over with: it still says that the last one was added
             self.mock(f"pair?scene={'one' if timers == 1 else 'two'}&hear_s=0", "course?follow=up")
             if timers == 2:   # it follows one beside the one in use once that has been in use
                 self.use_other()

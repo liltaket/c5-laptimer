@@ -160,9 +160,10 @@ fails, and how long the row stands:
     curl -X POST 'http://localhost:8081/mock/pair?empty=1'     # nobody flies at the next timer, from its first moment
     curl -X POST 'http://localhost:8081/mock/pair?aside_s=20'  # how long the timer in use waits for it (do=aside)
     curl -X POST 'http://localhost:8081/mock/pair?picture=0'   # the timer's picture cannot be loaded
-    curl -X POST 'http://localhost:8081/mock/pair?friend=alone'   # Kalle has left his timer; or owner, flew (&wait_s=240), guest, round, link, old. owner while it is used: Kalle is back
-    curl -X POST 'http://localhost:8081/mock/pair?guest=Alex&round=1'   # Alex uses the timer in use, and has a round; guest= : no more
-    curl -X POST 'http://localhost:8081/mock/pair?start=flew&wait_s=60'   # why Start cannot be pressed; 1: it can
+    curl -X POST 'http://localhost:8081/mock/pair?friend=alone'   # Kalle's timer can be used (&flew_s=60, &used=1 by somebody else); or own, round, update, old. While it is used here: taken, other, restart or silent, and it is gone
+    curl -X POST 'http://localhost:8081/mock/pair?seats=7'     # which seats of it are Kalle's, a bit each; seats= : not told yet
+    curl -X POST 'http://localhost:8081/mock/pair?guest=Alex&round=1'   # Alex uses the timer in use, and has a round; &off=5658,5695: channels not counted; guest= : no more
+    curl -X POST 'http://localhost:8081/mock/pair?start=old'   # why Start cannot be pressed; 1: it can
 
 and the timer's own: somebody's dongle that asks it for a row, then adds it or not; whose it is, and the friend who uses it:
 
@@ -251,11 +252,16 @@ LIVE_RELOAD = b"""<script>{let v=null;setInterval(async()=>{try{const t=await (a
 if(v!==null&&t!==v)location.reload();v=t}catch(e){}},700)}</script>
 """
 # What a Board has of the base station: the rest is the timer's, and each timer has its own.
-STATIONS = ("lock", "no_start", "clips", "pack", "hw", "gate", "held_asks", "held_most", "asked", "pair", "others", "runs", "offline_until", "quiet_until", "goggles", "old_goggles", "kept", "course", "sim", "idle", "old_detect", "dropped")
+STATIONS = ("lock", "no_start", "clips", "pack", "hw", "gate", "held_asks", "held_most", "asked", "pair", "others", "runs", "offline_until", "quiet_until", "goggles", "old_goggles", "kept", "course", "sim", "idle", "old_detect", "dropped", "address", "address_why", "address_old", "address_lost")
 BOOT_S = 227          # the board has been up this long when the mock starts
 
 
 OWNERS, ONLY_OWNER = ("power", "saving", "detect", "calibrate", "restart", "poweroff"), "only its owner may"   # what a friend cannot do with a timer
+
+
+def address(n):
+    """The dongle's address with that number."""
+    return {"number": n, "address": "192.168.7.1" if n == 1 else f"192.168.{70 + n}.1", "name": "laptimer.local" if n == 1 else f"laptimer-{n}.local"}
 
 
 def lost_text(what, why, seat=""):
@@ -322,7 +328,7 @@ class Board:
         self.gps_state = None   # /mock/gps: fix, search, setup or silent; None: a fix after a minute
         self.gps_t0 = time.monotonic()
         self.stuck = False      # /mock/safe?on=stuck: the next cmd=restart never comes back
-        self.no_start = None    # /mock/pair?start=flew: why Start cannot be pressed
+        self.no_start = None    # /mock/pair?start=old: why Start cannot be pressed
         self.others = {}        # the timers that it has followed, by id: what is their own (own)
         self.boot()
 
@@ -399,8 +405,8 @@ class Board:
         return True
 
     def start_now(self):
-        """/api/timers: (start, start_why, start_wait_s) of the one in use."""
-        return self.no_start or ((False, "round", None) if self.session.state != "idle" else (True, None, None))
+        """/api/timers: (start, start_why) of the one in use."""
+        return self.no_start or ((False, "round") if self.session.state != "idle" else (True, None))
 
     def theirs(self, id=None):
         """That timer, or the one in use, is a friend's."""
@@ -418,6 +424,7 @@ class Board:
         self.t0 = time.monotonic() - BOOT_S
         self.sim_ms = 0
         self.offline_until = 0.0
+        self.address, self.address_why, self.address_old, self.address_lost = 1, None, False, False   # /mock/address
         # The base station's own firmware; /mock/station?old=1: too old to update itself, ?fail=1: a new one does not start.
         self.station_fw = {"version": "0.1.0-alpha.3+gate", "id": "5ac1e0f2b7d94c38", "on_trial": False, "protocol": 1}
         self.station_old = False
@@ -445,6 +452,7 @@ class Board:
         self.pair = getattr(self, "pair", None) or (mock_pair.Dongle(self.other_timer) if self.gate else mock_pair.Timer())   # stored, as well
         if self.gate:
             self.pair.linked = lambda: not self.unheard and time.monotonic() >= self.quiet_until
+            self.pair.heard = lambda id: self.pair.linked() if id == self.pair.use else self.heard(id)
         self.sim = getattr(self, "sim", None) or mock_sim.Sim()   # the base station's
         self.finder = Finder(self.gate)
         self.old_detect = getattr(self, "old_detect", False)   # /mock/detect?old=1: firmware without automatic detection
@@ -1035,6 +1043,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/mock/page-version" and self.live:
             files = page_join.parts(PAGE) + [os.path.join(LOOKS, f) for f in os.listdir(LOOKS)] + ([os.path.join(PROTO, f) for f in os.listdir(PROTO)] if os.path.isdir(PROTO) else [])
             self.send(200, str(max(os.stat(f).st_mtime_ns for f in files)), "text/plain; charset=utf-8")
+        elif path == "/api/address" and b.gate and not b.address_old:
+            self.send(200, json.dumps({**address(b.address), "restarting": False, "refused": b.address_why, "choices": [address(n) for n in range(1, 10)]}))
         elif path == "/api/sim" and b.gate and not b.sim.old:
             with b.lock:
                 self.send(200, json.dumps(b.sim.json()))
@@ -1158,6 +1168,10 @@ class Handler(BaseHTTPRequestHandler):
             secs = float(parse_qs(url.query).get("s", ["10"])[0])
             b.offline_until = time.monotonic() + secs
             return self.send(200, f"offline for {secs} s\n", "text/plain")
+        if path == "/mock/address":   # ?refuse=: why it did not restart after all; ?lost=1: the answer to a new number gets lost; ?old=1: it has no numbers
+            q = {k: v[0] for k, v in parse_qs(url.query, keep_blank_values=True).items()}
+            b.address_why, b.address_lost, b.address_old = q.get("refuse") or None, q.get("lost") == "1", q.get("old") == "1"
+            return self.send(200, "ok\n", "text/plain")
         if path == "/mock/power":
             q = {k: v[0] for k, v in parse_qs(url.query).items()}
             with b.lock:
@@ -1260,7 +1274,7 @@ class Handler(BaseHTTPRequestHandler):
                     c.next.append(q["case"])
                 if "scene" in q:
                     if len(b.pair.timers) < 2:
-                        b.pair.scene("many")
+                        b.pair.scene("three")
                     c.scene(q["scene"], [t["id"] for t in b.pair.timers])
                     b.kept.set("course", c.text())
                 if "room" in q:
@@ -1309,15 +1323,23 @@ class Handler(BaseHTTPRequestHandler):
                         p.fail = {q["fail"]: q.get("why", mock_pair.NOT_ANSWERED)}
                     for k in ("find_s", "key_s", "row_s", "add_s", "join_s", "stop_s", "aside_s", "hear_s"):
                         setattr(p, k, float(q.get(k, getattr(p, k))))
+                    if "aside_over" in q and p.aside:   # nothing was done for as long as it waits
+                        p.aside["until"] = time.monotonic()
                     p.same_boot = q.get("same_boot", str(int(p.same_boot))) == "1"
                     p.empty = q.get("empty", str(int(p.empty))) == "1"
                     p.no_id = q.get("no_id", str(int(p.no_id))) == "1"
                     if "friend" in q:
-                        p.friend(None if q["friend"] == "alone" else q["friend"], int(q["wait_s"]) if "wait_s" in q else None)
-                    if "guest" in q and p.use:   # nobody: the friend is done
-                        p.held(p.use)["guest"] = {"by": q["guest"], "round": q.get("round") == "1"} if q["guest"] else p.leaves(p.use)
+                        p.friend(q["friend"], int(q["flew_s"]) if "flew_s" in q else None, q.get("used") == "1")
+                        if q["friend"] == "restart" and p.KALLES in b.others:   # a new start the next time, without the round
+                            b.others.pop(p.KALLES)["laps"].close()
+                    if "seats" in q:   # which of Kalle's are his, a bit each; none: not told yet
+                        p.owner_seats = int(q["seats"]) if q["seats"] else None
+                        for t in p.timers:
+                            t["owner_seats"] = None if t["mine"] else p.owner_seats
+                    if "guest" in q and p.use:
+                        p.used(q["guest"], q.get("round") == "1", None if q.get("off") == "" else [int(x) for x in q.get("off", "").split(",") if x])
                     if "start" in q:
-                        b.no_start = None if q["start"] == "1" else (False, q["start"], int(q["wait_s"]) if "wait_s" in q else None)
+                        b.no_start = None if q["start"] == "1" else (False, q["start"])
                 else:
                     if "owner" in q:
                         p.state, p.owner, p.guest = "paired", q["owner"], {"by": q["guest"]} if "guest" in q else None
@@ -1454,6 +1476,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(*b.laps.answer("POST", self.body.decode()))
             if b.sim.on and path in ("/api/cmd", "/api/ota", "/api/ota/package", "/api/station/firmware"):
                 return self.sim_busy()
+            if path == "/api/address" and b.gate and not b.address_old:
+                n = self.form().get("number", "")
+                why = ("the simulator is on" if b.sim.on else "a round is staged or runs: stop it first" if b.session.state != "idle" else "an update is running" if self.ota.blocks()
+                       else "a timer is being paired" if b.pair.radio() else None if n in list("123456789") else "the number is 1 to 9")
+                if why:
+                    return self.ok(False, why)
+                moves = int(n) != b.address
+                if moves:   # nobody is at the old address any more, unless it is refused after all (/mock/address?refuse=)
+                    b.offline_until = time.monotonic() + (2 if b.address_why else float("inf"))
+                    b.address = b.address if b.address_why else int(n)
+                if b.address_lost:
+                    self.close_connection = True
+                    return
+                return self.send(200, json.dumps({"ok": True, "restarting": moves, **address(int(n))}))
             if path == "/api/sim" and b.gate and not b.sim.old:
                 against = ("a round is staged or runs: stop it first" if b.session.state != "idle" else "LiveTime runs a race" if b.laprf["race"]
                            else "the timer's update is running" if self.ota.blocks() else None)

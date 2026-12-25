@@ -49,7 +49,7 @@ function alerts() {
   const out = [], add = (id, lvl, title, text, o = {}) => out.push({id, lvl, title, text, float: lvl === "bad", ...o});
   const pw = power(), name = cap(server()), listed = !!$("mytimers")?.offsetParent, near = !listed && friends().find(o => o.alone);   // a friend's timer that can be used now. listed: the timers are on the screen, with what can be done
   if (keepBad) add("keep", "warn", keepBad === "full" ? "This browser's storage is full" : "This browser saves nothing", `${keepBad === "full" ? "Free some space" : "Allow site data"}, or new results are lost.`, {float: true, now: true});
-  if (!reachable && (restarting || simWait) || reachable && flying()) return out;   // away on purpose
+  if (!reachable && (restarting || simWait || addrGone) || reachable && flying()) return out;   // away on purpose
   if (cutAt && cutAt === boot()) add("cut", "warn", "The first laps are no longer counted", "There are too many of them. Start a new session.", {float: true});
   if (fault) add("fault", "warn", "This page has a fault", "Load it again.", {float: true});
   if (!reachable) add("server", "bad", `${name} does not answer`, direct() ? "Check its cable and power." : "Check its cable.");
@@ -59,12 +59,13 @@ function alerts() {
     else if (receiverDown()) add("scan", "bad", "Receiver stopped", `Nothing is timed. ${canRestart() ? `${toSettings("restart", "Restart the timer")}.` : "Turn the timer off and on."}`);
     if (ties?.state === "damaged") add("pair", "bad", direct() ? "The timer's owner cannot be read" : "The timer cannot be read", toSettings("pair", direct() ? "Remove the owner" : "Forget it and add it again"));
     else if (ties?.aside) add("aside", "warn", `${esc(tieName(tieOf(ties.aside.id)))} waits`, `The dongle ${online() ? "is on" : "looks for"} an older timer. ${toSettings("pair", "Timers")}`, {float: true, brief: true});
-    else if (inUse()?.guest?.round) !tieBusy() && !listed && add("guest", "warn", `${esc(guestSay(inUse().guest))}${ties.timers.length > 1 ? ` with ${esc(tieName(inUse(), true))}` : ""}`, `<button class="lnk" data-tie="stop" data-id="${ties.id}">Stop it</button>`, {float: true});
-    else if (!direct() && !st.link?.up && (st.link?.polls || near) && !updating() && !restarting && !simBack() && !joining() && !inUse()?.guest && !tieBusy() && !$("pair")) {
+    else if (inUse()?.guest) !tieBusy() && !listed && add("guest", "warn", esc(guestSay(inUse().guest, ties.timers.length > 1 ? tieName(inUse()) : "the timer")), `${esc(guestText(inUse()))} ${guestBtns(inUse(), "", true)}`, {float: true});
+    else if (!direct() && !st.link?.up && (st.link?.polls || near) && !updating() && !restarting && !simBack() && !joining() && !tieBusy() && !$("pair")) {
       if (modemDown()) add("modem", "bad", "The dongle's radio has stopped", "Unplug it and plug it in again.");
       else if (timerOff()) add("isoff", "warn", "The timer is turned off", "Plug in power to turn it on.");
-      else add("link", "bad", crew()?.some(t => !t.use && linkUp(tieLink(t))) ? `${esc(tieName(inUse(), true))} is not connected` : "No timer connected", `${inUse() ? "Check that it is on, or move closer." : ""}${near ? ` ${useIt(near)}` : ""}`);
+      else add("link", "bad", crew()?.some(t => !t.use && linkUp(tieLink(t))) ? `${esc(tieName(inUse()))} is not connected` : "No timer connected", `${inUse() || !near ? "Check that it is on, or move closer." : ""}${near ? ` ${useIt(near)}` : ""}`);
     }
+    if (roundCut) add("roundcut", "warn", ...roundCutSay(), {float: true, now: true});
     if (listFails > 2) add("list", "warn", "The pilots cannot be read from the dongle", "Names and channels wait for it. Unplug the dongle and plug it in again.", {float: true});
     const ago = performance.now() - restartAt;
     if (ago < RESTART_SAY_MS) add("restarted", "warn", "The timer restarted", earlier().length ? `The laps are in <button class="lnk" data-act="earlier">Earlier sessions</button>` : "", {float: ago < 60000, now: true});

@@ -20,6 +20,7 @@ function shortFlew(log, fits) {
 }
 // The pilots on the channels are the same at every timer: one that the page comes to, or comes back to, has them from now on.
 function seatHere() {
+  if (seatsWait()) { if (!prefs.flew[boot()]) { prefs.flew = keepStart(prefs.flew, boot(), []); savePrefs(); } return; }   // the channels are not one's own yet
   const log = prefs.flew[boot()], now = Math.round(timerNow());
   if (!log) { prefs.flew = keepStart(prefs.flew, boot(), flewLog()); return savePrefs(); }
   const rows = prefs.seated.flatMap((id, i) => (log.findLast(x => x[1] === i)?.[2] || "") === (id || "") ? [] : [[now, i, id || ""]]); if (rows.length) { noteFlew(...rows); savePrefs(); }
@@ -46,3 +47,36 @@ function sit(id, seat, back) {
   savePrefs(); arrange();
 }
 
+
+// ---------- one's pilots on a friend's timer ----------
+// Its owner's channels stay on, and the owner gets their laps afterwards. So one's own pilots, with the channel that each flies, get the
+// seats that are not the owner's (owner_seats, a bit each) first, and one of the owner's only when no other is left. Back on a
+// timer of one's own, each goes where that channel is there. prefs.guestAt: the friend's timer that they were placed for last.
+const hostSeats = () => { if (!theirs()) return []; const n = inUse().owner_seats ?? nowOf(inUse().id)?.owner_seats; return n == null ? null : [0, 1, 2, 3, 4, 5, 6, 7].filter(i => n >> i & 1); };
+let guestSat = null, guestAsk = 0;   // the start of a friend's timer that they are placed at; when that was tried last
+const seatsWait = () => !direct() && (theirs() ? guestSat !== boot() : !!prefs.guestAt);
+// Where each one goes: {seated, heats, jobs: what the timer has to be told first, lost: the owner's channels that go}.
+function placePlan(host) {
+  const slots = slotsNow().map(s => ({...s})), his = theirs(), mine = new Map(), jobs = [], lost = [], taken = new Set();
+  const seatFor = (id, was, used) => {
+    const mhz = profile(id)?.mhz ?? slots[was]?.mhz; let i = mine.get(mhz) ?? slots.findIndex((s, k) => s.mhz === mhz && !taken.has(k)); if (i >= 0 && !used[i]) { mine.set(mhz, i); taken.add(i); return i; }
+    const free = slots.map((_, k) => k).filter(k => !used[k] && !taken.has(k)).sort((a, b) => host.includes(a) - host.includes(b) || (b === was) - (a === was) || slots[a].on - slots[b].on || b - a);
+    if (!free.length) return -1; i = free[0]; taken.add(i); if (!his) return i;
+    if (host.includes(i) && slots[i].on) lost.push(slots[i].mhz); slots[i].mhz = mhz; mine.set(mhz, i); return i;
+  };
+  const move = seats => { const out = {}; for (const [was, id] of seats) { const i = seatFor(id, +was, out); if (i >= 0) out[i] = id; } return out; };
+  const sat = move(prefs.seated.flatMap((id, i) => id ? [[i, id]] : [])), heats = (prefs.heats || []).map(h => move(Object.entries(h)));
+  if (his) slotsNow().forEach((s, i) => { const on = !!s.on || !!sat[i]; if (taken.has(i) && (on !== !!s.on || slots[i].mhz !== s.mhz)) jobs.push({i, on, mhz: slots[i].mhz}); });
+  return {seated: prefs.seated.map((_, i) => sat[i] || ""), heats, jobs, lost};
+}
+async function seatGuests() {
+  if (!seatsWait() || !st?.slots || !online() || racing() || !listRead() || timerId() !== ties?.id || performance.now() - guestAsk < 5000) return;
+  const host = hostSeats(), at = boot(); if (!host) return;   // the timer has not told yet
+  guestAsk = performance.now(); const {seated, heats, jobs, lost} = placePlan(host), good = !jobs.length || await sendSeats(() => jobs);
+  if (!good || boot() !== at) return;   // tried again
+  prefs.seated = seated; if (prefs.heatsSet) prefs.heats = heats;
+  if (theirs()) { prefs.guestAt = timerId(); guestSat = at; } else { delete prefs.guestAt; guestSat = null; }   // the same timer is a new one the next time
+  guestAsk = 0; seatHere(); savePrefs(); arrange(); seatsMoved();
+  if (lost.length) toast(`No channel was free. ${inUse().owner || "The owner"}'s ${andList(lost.map(label))} ${lost.length > 1 ? "are" : "is"} not counted now`, {ms: 10000});
+  if (view === "timing" && mode === "practice") toPractice();
+}
