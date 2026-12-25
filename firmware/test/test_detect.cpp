@@ -1504,6 +1504,15 @@ void oneStay() {
         CHECK(run.got.size() == 14 && doubted(run, 4) <= 4 && !doubted(run, 11));
         CHECK(!(run.got[4].peak & laprf::kDoubt) && (run.got[5].peak & laprf::kDoubt) == (lapMs < 6000));
     }
+    // The threshold is moved while a drone comes in: the rest of its pass is no stay.
+    Ramp moved;
+    laps(moved);
+    moved(1000, 2500, 200);
+    moved.d.stop(0, true);
+    moved(2500, 2600, 50);
+    moved(2600, 1000, 250);
+    moved(1000, 1000, 9500);
+    CHECK(moved.got.size() == 5);
     // One lap says nothing of what is usual, two do.
     for (int known : {1, 2}) {
         Ramp run;

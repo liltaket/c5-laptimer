@@ -41,6 +41,8 @@ public:
         away_ = false;
         return was;
     }
+    // That pass is broken off: what is left of it is the one that begins.
+    void brokenOff() { away_ = true; }
     // A race begins: the laps before it say nothing of those in it.
     void round() {
         if (count_ > 1) drop(count_ - 1);

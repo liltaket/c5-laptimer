@@ -440,6 +440,8 @@ SeatState Detector::stateOf(const Seat& s) const {
 
 void Detector::stop(unsigned seat, bool armed) {
     if (seat >= kSeats) return;
+    // What is left of the pass broken off comes from as far away as it did.
+    if (seats_[seat].crossing && seats_[seat].fresh) seats_[seat].judge.brokenOff();
     seats_[seat].crossing = false;
     seats_[seat].armed = armed;
     seats_[seat].finder.stop();
