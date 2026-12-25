@@ -58,9 +58,11 @@ struct Flyer : Timer {
         noteStart(0);
     }
     void noteStart(uint32_t at) {   // a mode record for this start
-        laps::Record r;
-        r.kind = laps::Kind::Mode, r.start = boot, r.ms = at, r.low = 1;
-        modeStore.write(r);
+        modes::Now n;
+        n.battery.mv = 3850, n.battery.pct = 64, n.battery.haveTemp = true, n.battery.tempC = 29;
+        n.mode = modes::Mode::Awake, n.why = modes::Why::Start;
+        modeStore.write(modes::record(laps::Kind::Mode, boot, at, n));
+        modeStore.write(modes::record(laps::Kind::Battery, boot, at + 500, n));
     }
     void again(uint32_t at, uint16_t number = 0) {   // it starts anew
         if (number) boot = (uint16_t)(number - 1);

@@ -29,7 +29,7 @@ MAY = [   # (address, field or "error", why)
     ("/api/pair", r"^error$", "the list of what it takes, in another order"),
 ]
 KINDS_MAY = [   # null at one of them, for what they have around them
-    r"\.air$", r"\.gps\.", r"\.detect\.seats\[\]\.(floor|peak|enter|exit)$", r"\.noise(_peak)?$", r"\.timers\[\]\.(kept|lent)$", r"\.link\.(age|rtt_ms)$",
+    r"\.air$", r"\.gps\.", r"\.detect\.seats\[\]\.(floor|peak|enter|exit)$", r"\.noise(_peak)?$", r"\.timers\[\]\.(kept|lent)$", r"\.link\.(age|rtt_ms)$", r"\.items\[\]\.(utc|from)$",
 ]
 
 
@@ -121,6 +121,8 @@ class Pair:
                 self.use_other()
                 self.real("run=60000")
                 time.sleep(0.2)
+            self.until("/api/modes", lambda j: j["log"]["all"])
+            self.until("/api/ota", lambda j: j["timer"])
         self.names()
 
     def __enter__(self):
@@ -137,6 +139,14 @@ class Pair:
         for q in what:
             status, said, _ = ask(self.ports[0], G, f"/mock/do?{q}")
             assert status == 200 and said in ("ok", "paired"), (q, said)
+
+    def until(self, path, good):
+        """The simulated radio goes on until the base station has read that much."""
+        for _ in range(100):
+            if good(ask(self.ports[0], G, path)[1]):
+                return
+            self.real("run=3000")
+        raise AssertionError(f"{path} never got so far")
 
     def mock(self, *what):
         for q in what:
@@ -185,7 +195,7 @@ def two_timers():
                (O, "/api/pair", "do=use"), (O, "/api/pair", "do=use&id=FFFFFFFF"), (O, "/api/kept", ""), (O, "/api/kept?store=x", "a\tb"), (O, "/api/nothing", "x=1"))
         was = p.ids
         p.use_other()   # and what was meant for the one before
-        p.real("run=20")
+        p.until("/api/ota", lambda j: j["timer"])
         p.names()
         p.same("just after a change", (G, "/api/pair"), (G, "/api/ota"), (G, "/api/laps"))
         assert [i["use"] for i in p.ids] == [i["other"] for i in was]
@@ -196,6 +206,15 @@ def two_timers():
 def commands():
     with Pair(1) as p:
         p.same("one timer", *READ, *((O, "/api/cmd", f"{x}{'&' if x else ''}timer={{use}}") for x in CMDS))
+    return p
+
+
+def searching():
+    """A search for another timer: what it heard last of the one in use stays, and after a while that one counts as lost."""
+    with Pair() as p:
+        p.same("looking for a timer", (O, "/api/pair", "do=find"), (G, "/api/state?since=0"), (G, "/api/state?since=0&timer={use}"), (G, "/api/timers"), (G, "/api/laps"))
+        up = [ask(port, G, "/api/state?since=0")[1]["link"]["up"] for port in p.ports]
+        p.bad += [] if up == [True, True] else [f"looking for a timer: link.up is {up[0]} at first, in the mock {up[1]}"]
     return p
 
 
@@ -237,7 +256,7 @@ def reading():
 
 if __name__ == "__main__":
     bad, asked = [], 0
-    for run in (two_timers, commands, unpaired, simulator, reading):
+    for run in (two_timers, commands, searching, unpaired, simulator, reading):
         try:
             p = run()
             bad, asked = bad + p.bad, asked + p.asked
