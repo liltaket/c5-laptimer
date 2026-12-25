@@ -19,7 +19,7 @@ import time
 
 import mock_host
 
-SOURCES = ["firmware/webui-dev/laps_host.cpp"] + [f"basestation/common/{x}.cpp" for x in ("lap_copy", "base_link", "turns")] + [
+SOURCES = ["firmware/webui-dev/laps_host.cpp"] + [f"basestation/common/{x}.cpp" for x in ("lap_copy", "base_link", "base_api", "turns")] + [
     f"firmware/src/{x}" for x in ("lap_store.cpp", "lap_saver.cpp", "lap_json.cpp", "mode_record.cpp", "mode_json.cpp", "wall_time.cpp", "form.cpp", "gate_link.cpp",
                                   "lora_packet.cpp", "lora_air.cpp", "ota_proto.cpp", "power_logic.cpp", "hw_json.cpp", "race_json.cpp", "channel_finder.cpp", "who_flies.cpp", "detect.cpp",
                                   "auto_finder.cpp", "pass_shape.cpp", "detect_json.cpp", "laprf_usb.cpp", "seal.cpp", "third_party/monocypher/monocypher.c",

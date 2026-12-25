@@ -3,6 +3,9 @@
 // with the reason, a chip that stops receiving, and an update with no radio.
 #include "lora.cpp"
 
+#include <sys/wait.h>
+#include <unistd.h>
+
 #include <string>
 #include <vector>
 
@@ -632,6 +635,15 @@ static void updateMode() {
     lora::radio.powerDown();
     free(lora::hal.buf);   // the timer starts again
     delete lora::keeper;
+    // No memory for the task that writes the pieces: a normal start at once.
+    const pid_t child = fork();
+    if (!child) {
+        noTask = "update";
+        lora::beginUpdate(manifest);
+        _exit(restarts == 1 ? 0 : 1);
+    }
+    int status;
+    CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status));
     CHECK(lora::beginUpdate(manifest));
     run(2000);
     CHECK(chip.khz() == 2482000 && lora::keeper->is() == pairing::Keeper::Is::Owned);   // the pair, on everybody's channel

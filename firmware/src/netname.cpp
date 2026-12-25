@@ -39,11 +39,12 @@ void task(void*) {
     // The network stack starts in eth::begin, after this task: a socket
     // before it panics. An address means the stack is up.
     while (!address) vTaskDelay(pdMS_TO_TICKS(200));
-    const int sock = mdns::openSocket(250);
+    int sock = mdns::openSocket(250);
     if (sock < 0) {
-        ESP_LOGE(kTag, "no socket on port %u", mdns::kPort);
-        vTaskDelete(nullptr);
-        return;
+        // Not given up: a task that deletes itself keeps its stack while the timer scans.
+        ESP_LOGE(kTag, "no socket on port %u, tried again every 10 s", mdns::kPort);
+        while (sock < 0) vTaskDelay(pdMS_TO_TICKS(10000)), sock = mdns::openSocket(250);
+        ESP_LOGW(kTag, "answering on port %u after all", mdns::kPort);
     }
 
     static uint8_t in[512];

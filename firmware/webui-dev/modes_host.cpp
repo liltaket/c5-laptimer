@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <algorithm>
 #include <vector>
 
 #include "../../basestation/common/lap_copy.h"
@@ -77,10 +78,11 @@ bool plan(const char* kind, std::vector<Part>& p) {
 struct OnFlash : modejson::Log {
     laps::Store& store;
     explicit OnFlash(laps::Store& s) : store(s) {}
-    unsigned read(Place before, laps::Placed* out, unsigned n) override {
+    int read(Place before, laps::Placed* out, unsigned n) override {   // as mode_log.cpp has it
         unsigned k = 0;
-        while (k < n && (out[k].at = store.before(before, &out[k].r))) before = out[k++].at;
-        return k;
+        int got = 1;
+        while (k < n && (got = store.before(&before, &out[k].r)) > 0) out[k++].at = before;
+        return got < 0 ? -1 : (int)k;
     }
     bool all(void (*f)(void*, Place, const laps::Record&), void* me) override { return store.all(f, me); }
 };
@@ -88,7 +90,7 @@ struct Copied : modejson::Log {
     base::LapCopy& copy;
     uint16_t area;
     Copied(base::LapCopy& c, uint16_t a) : copy(c), area(a) {}
-    unsigned read(Place before, laps::Placed* out, unsigned n) override { return copy.read(area, before, out, n); }
+    int read(Place before, laps::Placed* out, unsigned n) override { return copy.read(area, before, out, n); }
     bool joined(Place a, Place b) override { return copy.joined(area, a, b); }
     bool all(void (*f)(void*, Place, const laps::Record&), void* me) override { return copy.all(area, f, me); }
 };
@@ -120,8 +122,8 @@ struct Timer : laps::Clock {
         while (asks--) {
             gate::SavedPage page;
             page.before = ask, page.area = saver.store().area(), page.missing = saver.missing();
-            page.count = (uint8_t)saver.store().run(ask, page.records, gate::kSavedPerReply, &page.first);
-            const base::LapCopy::Next next = copy.add(page);
+            page.count = (uint8_t)std::max(0, saver.store().run(ask, page.records, gate::kSavedPerReply, &page.first));   // the flash here never fails
+            const base::LapCopy::Next next = copy.add(page, 0);
             copy.tick((uint32_t)utc, true);
             if (!next.ask) return;
             ask = next.before;

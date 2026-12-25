@@ -143,7 +143,6 @@ inline int esp_ota_get_partition_description(const esp_partition_t*, esp_app_des
 struct httpd_config_t { int stack_size, max_open_sockets, backlog_conn; bool lru_purge_enable; int recv_wait_timeout, task_priority, max_uri_handlers; };
 #define HTTPD_DEFAULT_CONFIG() {}
 esp_err_t httpd_start(httpd_handle_t*, const httpd_config_t*);
-inline esp_err_t httpd_resp_send_chunk(httpd_req_t* r, const char* s, int n) { if (s) r->answer.append(s, n < 0 ? strlen(s) : (size_t)n); return ESP_OK; }
 inline esp_err_t httpd_resp_sendstr_chunk(httpd_req_t* r, const char* s) { return httpd_resp_send_chunk(r, s, -1); }
 inline esp_err_t httpd_resp_sendstr(httpd_req_t* r, const char* s) { return httpd_resp_send(r, s, -1); }
 inline esp_err_t httpd_resp_send_500(httpd_req_t* r) { return r->status = "500", ESP_FAIL; }

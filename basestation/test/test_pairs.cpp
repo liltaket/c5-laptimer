@@ -4024,6 +4024,7 @@ int main(int argc, char** argv) {
     savedDates(15);
     savedModes(0);
     savedModes(15);
+    savedWhose();
     takingFails();
     several();
     halfStored();

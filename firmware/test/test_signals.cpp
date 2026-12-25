@@ -1101,6 +1101,84 @@ static void weeks() {
     }
 }
 
+// ---- anything -----------------------------------------------------------------
+
+// Every state and event in any order, close together and far apart, and the
+// LED task late now and then. Every frame is within the limit (Sim), and once
+// it is over the ring is as one that never saw any of it: nothing stays.
+static void anything() {
+    static uint32_t dice;
+    const auto roll = [](int n) { return dice = dice * 1664525u + 1013904223u, (int)((dice >> 8) % (uint32_t)n); };
+    int shown[sig::kSceneCount] = {};
+    for (uint32_t seed = 0; seed < 60; ++seed) {
+        dice = seed * 2654435761u + 7;
+        Sim m;
+        m.hard = true;
+        m.p.fadeIn(m.t);
+        if (seed % 5 == 0) m.t = 0u - 60000;   // the clock comes round meanwhile
+        bool race = false, staged = false;     // as the race itself has it
+        uint32_t startMs = 0;
+        const auto event = [&] {
+            sig::Status& st = m.status;
+            // In every other run what covers most else stays away.
+            const int e = roll(23);
+            if (seed % 2 && (e <= 2 || e == 4 || e == 7 || e == 8 || e == 9 || e == 13 || e == 14 || e == 20)) return;
+            switch (e) {
+            case 0: st.lowBattery = !st.lowBattery; break;
+            case 1: st.radioFault = !roll(3); break;
+            case 2: st.offline = !st.offline; break;
+            case 3: st.baseLost = !st.baseLost; break;
+            case 4: st.updating = !roll(4); break;
+            case 5: st.battery = !roll(3); break;
+            case 6: st.charge = (sig::Charge)roll(5), st.batPct = (int8_t)(roll(102) - 1); break;
+            case 7: st.lights = (sig::Lights)roll(3); break;
+            case 8: st.whose = (sig::Owner)roll(sig::kOwners + 1); break;
+            case 9: st.pairing = (sig::Pairing)roll(4); break;
+            case 10: for (auto& c : st.row) c = (sig::RowColour)roll(sig::kRowColours); break;
+            case 11: m.look.brightness = (uint8_t)roll(101), m.look.maxLevel = (uint8_t)(1 + roll(sig::kMaxLevelPoe)); break;
+            case 12: m.look.budgetMa = roll(2) ? sig::kBudgetMa : sig::kBudgetMaPoe; break;
+            case 13: set(m, Scene::Lab, roll(3) == 0); break;
+            case 14: if (roll(3) == 0) m.p.selfTestLeds(m.t); else m.p.selfTestBuzzer(m.t); break;
+            case 15: m.p.ready(m.t); break;
+            case 16: m.p.hold(); if (roll(4)) m.p.fadeIn(m.t); break;
+            case 17: if (!race && !staged) staged = true, startMs = m.t + (uint32_t)roll(5000), m.p.raceStaged(startMs); break;
+            case 18: if (staged) staged = false, m.p.raceCalledOff(m.t); break;
+            case 20: st.turningOff = !roll(3); break;
+            case 19: race = !race && !staged, m.p.raceState(race, m.t); break;
+            default: for (int n = 1 + roll(12); n; --n) m.p.pass((uint8_t)roll(9), m.t);
+            }
+        };
+        for (int i = 0; i < 300; ++i) {
+            event();
+            if (roll(3) == 0) continue;   // before the LED task's next turn
+            const uint32_t for_ = (uint32_t)(roll(4) ? 10 + roll(400) : roll(6000));
+            for (uint32_t gone = 0; gone < for_; gone += 10) {
+                if (staged && (int32_t)(m.t - startMs) >= 0) staged = false, race = true, m.p.raceState(1, m.t);
+                m.run(10);
+                ++shown[(int)owner(m)];
+            }
+            if (roll(8) == 0) m.t += (uint32_t)roll(700);   // late
+        }
+        // Over: no race, no lab, and a while without anything.
+        if (staged) m.p.raceCalledOff(m.t);
+        m.p.raceState(0, m.t);
+        m.p.labOff();
+        m.p.fadeIn(m.t);
+        m.status.pairing = sig::Pairing::None, m.status.offline = false;   // two movements at once: never the same twice
+        Sim fresh;
+        fresh.hard = true;
+        fresh.look = m.look, fresh.status = m.status, fresh.t = m.t;
+        fresh.p.fadeIn(fresh.t);
+        m.run(sig::kFlyingMs + 5000), fresh.run(sig::kFlyingMs + 5000);   // dimmed that long after the last pass
+        CHECK(owner(m) == owner(fresh) && owner(m) != Scene::Race && owner(m) != Scene::Staged);
+        m.mark(), fresh.mark();
+        m.run(20000), fresh.run(20000);
+        CHECK(fabs(m.low - fresh.low) < 0.02 && fabs(m.high - fresh.high) < 0.02);
+        CHECK(m.f.toneHz == 0);
+    }
+    for (int i = 0; i < (int)Scene::Dark; ++i) CHECK(shown[i] > 20);   // it has been everywhere
+}
+
 int main() {
     pairs();
     comesBack();
@@ -1126,6 +1204,7 @@ int main() {
     colours();
     buzzer();
     weeks();
+    anything();
     printf("test_signals: %d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

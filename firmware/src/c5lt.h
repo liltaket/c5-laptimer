@@ -102,15 +102,21 @@ size_t describe(char* out, size_t cap);
 namespace leds {
 constexpr int kPilots = 8;
 struct Settings {
-    uint8_t brightness = 60;     // percent of the board's cap
+    uint8_t brightness = 100;    // percent of the board's cap
     uint8_t idle[3] = {0, 0, 255};
-    uint8_t pilot[kPilots][3] = {};
+    // By channel, 1 to 8: red, orange, yellow, green, teal, blue, violet, pink.
+    // The web page's LAMPS has the same list.
+    uint8_t pilot[kPilots][3] = {{255, 0, 0}, {255, 80, 0}, {255, 176, 0}, {0, 255, 0},
+                                 {0, 255, 160}, {0, 80, 255}, {110, 0, 255}, {255, 0, 120}};
     uint16_t flashMs = 400;
     bool beep = false;
 };
 // First thing at start, in every mode: the LEDs dark. Until the data pin is
 // driven they may have latched any colour while the board powered up.
 void dark();
+// The stored settings, for get() and set(): safe mode too, where begin() is
+// not called, or a change there would store the defaults over the others.
+void load();
 void begin();
 void pass(uint8_t slot0Based);   // from the scan task: never blocks
 void test();

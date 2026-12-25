@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "bytes.h"
 #include "gate_link.h"
 #include "lora_air.h"
 #include "third_party/monocypher/monocypher-ed25519.h"
@@ -11,17 +12,14 @@
 namespace pairing {
 namespace {
 
+using namespace bytes;
+
 constexpr size_t kId = 4, kKey = 32, kTag = 8;
 constexpr uint8_t kOwned = 0x80;   // beside the No in kTypePairHere
 constexpr uint32_t kReplyMs = 8;   // the base station's modem listens again
 // A timer shows its row as it answers; the base station has the answer so much later.
 uint32_t rowHeardMs() {
     return kReplyMs + (air::airtimeUs(air::kModulation, lorapkt::kHeader + kId + 1 + kTag) + 500) / 1000;
-}
-
-uint32_t get32(const uint8_t* p) { return p[0] | p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
-void put32(uint8_t* p, uint32_t v) {
-    for (int i = 0; i < 4; ++i) p[i] = (uint8_t)(v >> 8 * i);
 }
 
 void hashOf(const uint8_t (&key)[kKey], uint8_t (&out)[kKey]) {

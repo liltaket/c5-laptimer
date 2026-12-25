@@ -119,13 +119,13 @@ struct Dongle {
         gate::SavedPage p;
         const laps::Saved s = timer.saver->saved();
         p.before = before, p.area = s.area, p.clearing = s.clearing, p.missing = s.waiting || s.lost;
-        p.count = (uint8_t)timer.saver->store().run(before, p.records, gate::kSavedPerReply, &p.first);
+        p.count = (uint8_t)std::max(0, timer.saver->store().run(before, p.records, gate::kSavedPerReply, &p.first));   // the flash here never fails
         return p;
     }
     // What the link reads in the timer's idle hours, at once.
     void read(unsigned asks) {
         for (Place ask = 0; asks--;) {
-            const base::LapCopy::Next next = copy.add(page(ask));
+            const base::LapCopy::Next next = copy.add(page(ask), link.timerId());
             for (unsigned i = 0; i < 4; ++i) copy.tick(now += 100, true);
             if (!next.ask) return;
             ask = next.before;
@@ -207,7 +207,7 @@ std::string own(Timer& t, long before) {
         Record r;
         unsigned n = 0;
         out += ",\"laps\":[";
-        for (Place at = (Place)before; n < base::kSavedPerAnswer && (at = t.saver->store().before(at, &r)); ++n)
+        for (Place at = (Place)before; n < base::kSavedPerAnswer && t.saver->store().before(&at, &r) > 0; ++n)
             lapjson::record(at, r, part, sizeof part), out += n ? "," : "", out += part;
         out += n == base::kSavedPerAnswer ? "],\"more\":true" : "],\"more\":false";
     }
@@ -235,6 +235,7 @@ int main(int argc, char** argv) {
     d.station = gate::Station(gate::kDefaultNet, boot);
     d.link.keepLaps(d.copy);
     d.heard = strcmp(kind, "part");
+    if (!d.heard) d.link.pair(seal::Pair(), [](uint8_t* out, size_t n) { memset(out, 0, n); }, 0x1A2B3C4D);   // whose laps they are it knows from its pairing alone
     if (strcmp(kind, "broken")) d.read(d.heard ? 4000 : 14);
     if (dongle && d.heard) d.run(70000);   // the link is quiet for a minute before it asks what it has not, and clears nothing until then
     char line[256], method[8], form[200];

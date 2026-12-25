@@ -187,7 +187,7 @@ list, lap= the seconds of a lap, and empty=1 takes all but the first channel off
     curl -X POST 'http://localhost:8080/mock/air?land=5732&gone=10'
 
 The API shapes follow the page's header comment, src/webui.cpp, src/eth.cpp
-and basestation/common/base_link.cpp; when those change, change this file too.
+and basestation/common/base_api.cpp; when those change, change this file too.
 """
 import argparse
 import json
@@ -222,7 +222,7 @@ import mock_pair  # noqa: E402
 import mock_sim  # noqa: E402
 import page_files  # noqa: E402 (firmware/tools, as ota_package)
 
-# How a base station names a command the timer never confirmed (base_link.cpp pageCommand); a seat change by its seat.
+# How a base station names a command the timer never confirmed (base_api.cpp pageCommand); a seat change by its seat.
 LOST = {"start": "the race start", "stop": "the race stop", "format": "the race format", "session": "forgetting the rounds",
         "slot": "the change of seat 1", "power": "the power settings", "poweroff": "turning off", "saving": "the power saving settings",
         "detect": "the pass detection settings", "calibrate": "the calibration step", "restart": "the restart", "find": "the search for a channel"}
@@ -1410,7 +1410,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send(404, "Nothing matches the given URI", "text/plain")
 
     def race_cmd(self, b, what, f):
-        """cmd=start|stop|format|session: (ok, why not), as webui.cpp and base_link.cpp answer."""
+        """cmd=start|stop|format|session: (ok, why not), as webui.cpp and base_api.cpp answer."""
         se = b.session
         if what == "start":   # no delay: the format's random one
             if b.laprf["race"]:
