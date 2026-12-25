@@ -3656,6 +3656,7 @@ const pickList = () => { const {seat, h} = pick; return h == null ? peopleFor(se
 const lapsOn = seat => (flown().get(prefs.seated[seat]) || []).filter(x => x.seat === seat && x.lap).length;
 function drawPick() {
   const box = $("psheet"), {seat, h, id} = pick; if (!box) return void (pick = null);
+  if (!slotsNow().length) return closeSheet();   // now a timer that is not heard: it has no channels yet
   const race = h != null, now = race ? "" : prefs.seated[seat], ch = race ? "" : chip(seat, slotsNow()[seat].mhz), where = p => { const i = prefs.seated.indexOf(p.id), at = race && placeOf(p.id); return race ? at && heatsOn() ? `<small>Heat ${heatName(at.h)}</small>` : "" : i >= 0 ? chip(i, slotsNow()[i].mhz) : ""; };
   const head = race ? heatsOn() ? `Add to heat ${heatName(h)}` : "Add a pilot" : now ? nameOf(now) : UNKNOWN, n = id && lapsOn(seat);
   const html = id ? `<p>${esc(nameOf(id))} flies here now. ${esc(nameOf(now))} has ${lapsSay(n)} on ${label(slotsNow()[seat].mhz)}.</p>
