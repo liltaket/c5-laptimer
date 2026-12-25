@@ -437,6 +437,22 @@ const TESTS = {
     await b.js(`callout(${lap})`); await a.tap(); await a.js(`callout(${lap})`);
     same("heard", said([...await a.heard(), ...await b.heard()]).length, 1);
   },
+  async "settings stored by another tab's older page, without heats: the race view draws them at once"() {
+    const t = await open("older", {path: "?mode=race"}); await until("the race", () => t.js(`!!document.querySelector("[data-spot], [data-spotadd]")`)); await t.stop();
+    await t.js(`{ const now = JSON.parse(localStorage.getItem("c5gate")); delete now.heats; delete now.heatsSet; const text = JSON.stringify(now); localStorage.setItem("c5gate", text); dispatchEvent(new StorageEvent("storage", {key: "c5gate", newValue: text})); }`);
+    same("faults", t.errors, []); same("heats", await t.js("Array.isArray(prefs.heats)"), true);
+  },
+  async "a pass said while another tab was loading, or while the word of it is on its way, is not said there"() {
+    let hold = 0; const i = serve("--gate"), a = await open("loading", {mock: i}); lost[i] = (req, res, ask) => ask(r => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }, req.url.startsWith("/?") ? hold : 0);
+    await a.tap(); await a.clear(); hold = 1500;
+    const opening = open("loading", {mock: i, ready: false}); await sleep(600); await a.js(`{ window.AT = Date.now(); callout({...${lap}, key: "one"}); }`); await until("said", async () => said(await a.heard()).length);
+    const b = await opening; await until("the page", () => b.js("!!st?.slots")); await b.js(LISTEN); await b.tap(); await b.js(`callout({...${lap}, key: "one"})`); await b.js(`callout({...${lap}, key: "two"})`);
+    same("while it loaded", [said(await a.heard()).length, said(await b.js("HEARD")).length], [1, 1]);
+    // Between two tabs of a busy computer a message takes a while.
+    for (const t of [a, b]) { await t.js("{ const post = chan.postMessage; chan.postMessage = m => setTimeout(() => post.call(chan, m), 40); }"); }
+    const took = []; for (let k = 0; k < 6; k++) { const [x, y] = k % 2 ? [a, b] : [b, a]; await sleep(300); took.push((await Promise.all([y.js(`myTurn("t${k}")`), x.js(`dispatchEvent(new PointerEvent("pointerdown")); myTurn("t${k}")`)])).filter(Boolean).length); }
+    same("tapped as it was said", took, [1, 1, 1, 1, 1, 1]);
+  },
   async "a voice that needs the internet, without it: the backup says each callout once, in time"() {
     const t = await open("offline", {kind: "silent"}); await t.tap(); await t.clear();
     await t.js(`callout(${lap})`); await t.js(`callout({text: "Race stopped", parts: ["race_stopped"], key: "stop"})`);

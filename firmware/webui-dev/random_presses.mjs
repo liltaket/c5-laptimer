@@ -84,7 +84,7 @@ const TOOLS = `{
   const seat = sit; window.SAT = []; sit = (id, to, back) => { SAT.push(prefs.seated.indexOf(id), to); return seat(id, to, back); };
   window.owners = () => {
     const by = flown(), own = {}; for (const [key, list] of by) for (const x of list) if (x.ms < timerNow() - 10000) own[x.seat + ":" + x.ms] = [key, nameOf(key).toLowerCase()];
-    return {boot: boot(), store: kept?.store, set: JSON.stringify([sessionFrom(), stops(), takenOut(), prefs.minLap, prefs.maxLap]), own, stray: [...flownOf.stray], sat: SAT.splice(0).filter(i => i >= 0), n: passes.length};
+    return {boot: boot(), store: kept?.store, set: JSON.stringify([sessionFrom(), stops(), takenOut(), prefs.minLap, prefs.maxLap]), own, stray: [...flownOf.stray], close: passes.filter(p => p.boot === boot() && passes.some(q => q.boot === p.boot && q.seat === p.seat && q.ms < p.ms && p.ms - q.ms < prefs.minLap)).map(p => p.seat + ":" + p.ms), sat: SAT.splice(0).filter(i => i >= 0), n: passes.length};
   };
   window.lapsNow = () => {   // each pass of this session, and under whom it is counted
     const by = flown(), all = [...by.values()].flat(), n = new Map(); for (const x of all) { const k = x.seat + ":" + x.ms; n.set(k, (n.get(k) || 0) + 1); }
@@ -162,10 +162,11 @@ export function randomPresses({open, serve, until, sleep, lost, MOCK, PUB, chrom
     const kinds = new Set(), tellOf = (list, t, step) => { for (const what of list) { const kind = what.replace(/\d+/g, "#").slice(0, 160); if (kinds.has(kind)) continue; kinds.add(kind); found.push({kind, what, tab: t?.no, step}); if (!quiet) console.log(`      seed ${seed}, step ${step}, tab ${t?.no}: ${what}`); } };
     const errorsOf = t => t.errors.splice(0).map(x => `thrown: ${x}`);
     // A pass that has been somebody's for ten seconds stays theirs, in every tab, over a reload and when its timer is in use again,
-    // unless somebody was seated on its channel or moved from there, or the dongle has another list; and it does not vanish while the session is the same.
+    // unless somebody was seated on its channel or moved from there, or the dongle has another list; and it does not vanish while the session is the same, unless a pass that came late lies
+    // closer before it than the shortest lap.
     const owned = async (t, step) => {
       const now = await t.js("owners()"), key = `${t.no}:${now.boot}`, old = was[key]; (old && old.store !== now.store ? [0, 1, 2, 3, 4, 5, 6, 7] : now.sat).forEach(i => { touched[i] = step; }); was[key] = now; if (!old) return [];
-      const bad = []; for (const p in old.own) { if (step - (touched[p[0]] ?? -99) < 30) continue; const a = old.own[p], b = now.own[p]; if (b ? a[0] !== b[0] && a[1] !== b[1] : old.set === now.set && !now.stray.includes(p)) bad.push([p, a, b || "gone"]); }
+      const bad = []; for (const p in old.own) { if (step - (touched[p[0]] ?? -99) < 30) continue; const a = old.own[p], b = now.own[p]; if (b ? a[0] !== b[0] && a[1] !== b[1] : old.set === now.set && !now.stray.includes(p) && !now.close.includes(p)) bad.push([p, a, b || "gone"]); }
       return bad.length ? [`whose laps they are has changed: ${bad.length} of ${Object.keys(old.own).length}, the first ${JSON.stringify(bad[0])}, ${now.n} passes in the page, before ${old.n}`] : [];
     };
     const calm = async step => {
@@ -217,7 +218,7 @@ export function randomPresses({open, serve, until, sleep, lost, MOCK, PUB, chrom
         for (const t of tabs) net[t.no] = 0;
       }
       else if (what === "clock") await t.js(`OFF = ${value}; 0`);
-      else if (what === "store") { for (const k in was) delete was[k]; await t.js(`DISK = ""; localStorage.setItem(${JSON.stringify(value[0])}, ${JSON.stringify(value[1])}); setTimeout(() => location.reload()); 0`); await sleep(400); await ready(t); }
+      else if (what === "store") { for (let i = 0; i < 8; i++) touched[i] = step; await t.js(`DISK = ""; localStorage.setItem(${JSON.stringify(value[0])}, ${JSON.stringify(value[1])}); setTimeout(() => location.reload()); 0`); await sleep(400); await ready(t); }
       else if (what === "disk") await t.js(`DISK = ${JSON.stringify(value)}; 0`);
       else if (what === "voices") await t.js(`{ const s = speechSynthesis, all = s.getVoices(); s.getVoices = () => ${x < .5} ? [] : all.slice(0, 1); s.dispatchEvent(new Event("voiceschanged")); } 0`);
       trace.push(did || [what, n, x, value, rest]); await sleep(rest);

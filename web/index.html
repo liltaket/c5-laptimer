@@ -2279,7 +2279,7 @@ function askedFor(n) { const a = lineups[sessKey(st.race || {})]?.plan; return a
 addEventListener("storage", e => {
   if (e.key === ARCHIVE && st) { recalled = older.is = ""; recall(); }
   if (e.key === LINEUPS && e.newValue) takeLineups(JSON.parse(e.newValue));
-  if (e.key === "c5gate" && e.newValue) { takePrefs(JSON.parse(e.newValue)); if (view === "timing") renderTiming(); else if (view === "settings") renderPilots(); }
+  if (e.key === "c5gate" && e.newValue) { takePrefs(JSON.parse(e.newValue)); arrange(); if (view === "timing") renderTiming(); else if (view === "settings") renderPilots(); }
 });
 
 // The live dots: a place per channel, lit in its colour when someone flies there; those in the air breathe.
@@ -4263,7 +4263,8 @@ const chan = window.BroadcastChannel ? new BroadcastChannel("c5voice") : null;
 const ANSWER_MS = 250, SETTLE_MS = 60, SAID_MS = 10000;
 let answered = null;               // called with true when the tab that speaks answers, with false when it gives way
 let settling = null;
-const saidElsewhere = new Map();   // callout: when another tab took it
+const saidAt = new Map();          // callout: {at, here}, when it was taken and whether by this tab
+let handing = null, handed = null;   // while the tab that spoke has not answered a tap here: what it said last comes before its answer
 function elsewhere() { return !!speaker && speaker.id !== TAB; }
 // Who should speak: a tab the browser lets play sound (it has been tapped) before one in view.
 const rank = () => (navigator.userActivation?.hasBeenActive ?? true ? 2 : 0) + (document.hidden ? 0 : 1);
@@ -4300,19 +4301,22 @@ if (chan) {
   chan.onmessage = ({data: m}) => {
     const mine = speaker?.id === TAB;
     if (m.said) {
-      const now = performance.now();
-      for (const [k, t] of saidElsewhere) if (now - t > SAID_MS) saidElsewhere.delete(k);
-      saidElsewhere.set(m.said, now);
+      for (const [key, ms] of m.said) if (!saidAt.has(key)) saidAt.set(key, {at: performance.now() - ms, here: false});
     } else if (m.claim) {   // the latest wins, in every tab alike
-      if (!speaker || m.claim.at > speaker.at || m.claim.at === speaker.at && m.claim.id >= speaker.id) { setSpeaker(m.claim); answered?.(true); }
+      if (!speaker || m.claim.at > speaker.at || m.claim.at === speaker.at && m.claim.id >= speaker.id) { setSpeaker(m.claim); answered?.(true); if (mine) chan.postMessage({gave: m.claim.id}); }
       else if (mine) chan.postMessage({claim: speaker});
-    } else if (m.ask != null && mine) {
+    } else if (m.gave) { if (m.gave === TAB) handed?.(); }
+    else if (m.ask != null && mine) {
+      const said = lastSaid(); if (said.length) chan.postMessage({said});   // while that tab was loading it heard none of it
       if (rank() >= m.ask) chan.postMessage({claim: speaker});
       else { setSpeaker(null); chan.postMessage({yours: m.id}); }
     } else if (m.yours === TAB) answered?.(false);
     else if (m.bye && m.bye === speaker?.id) { setSpeaker(null); settleSpeech(); }
   };
-  const touched = () => { tookSpeech = elsewhere(); claimSpeech(); };
+  const touched = () => {
+    tookSpeech = elsewhere(); if (speaker?.id === TAB) return;
+    handing = new Promise(resolve => { handed = resolve; setTimeout(resolve, ANSWER_MS); }); claimSpeech();
+  };
   addEventListener("pointerdown", touched, true); addEventListener("keydown", touched, true);
   addEventListener("pagehide", () => { if (speaker?.id === TAB) { setSpeaker(null); chan.postMessage({bye: TAB}); } });
   addEventListener("pageshow", () => settleSpeech());
@@ -4331,13 +4335,19 @@ function settleSpeech() {
     if (!taken) { claimSpeech(); await new Promise(resolve => setTimeout(resolve, SETTLE_MS)); }   // time for a tab that asked at the same moment
   })().finally(() => { answered = settling = null; });
 }
+// The callouts of the last seconds, each with how long ago it was taken.
+function lastSaid() {
+  const now = performance.now(); for (const [key, {at}] of saidAt) if (now - at > SAID_MS) saidAt.delete(key);
+  return [...saidAt].map(([key, {at}]) => [key, now - at]);
+}
 // True when this tab says the callout; the others are told, so that none says it after taking over.
 async function myTurn(key) {
   if (!chan) return true;
   if (speaker?.id === TAB) await caughtUp();
   if (speaker?.id !== TAB) await settleSpeech();
-  if (elsewhere() || performance.now() - saidElsewhere.get(key) < SAID_MS) return false;
-  chan.postMessage({said: key}); return true;
+  await handing; lastSaid();
+  if (elsewhere() || saidAt.get(key)?.here === false) return false;
+  saidAt.set(key, {at: performance.now(), here: true}); chan.postMessage({said: [[key, 0]]}); return true;
 }
 
 // ---------- callouts (spoken by this browser) ----------
