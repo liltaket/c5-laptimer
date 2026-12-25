@@ -48,6 +48,7 @@
 #include "esp_rom_gpio.h"
 #include "esp_rom_sys.h"
 #include "esp_system.h"
+#include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -136,6 +137,7 @@ constexpr TickType_t kTick = pdMS_TO_TICKS(100);   // the task's wake without a 
 SemaphoreHandle_t lock;   // the radio: the LoRa task and the transmit test
 volatile bool rxDone;     // DIO1 rose
 TaskHandle_t waiter;      // the LoRa task, woken by DIO1
+std::atomic<bool> watched{false};   // by the task watchdog: watch()
 
 // Shown by /api/hw; written under lock.
 struct Shown {
@@ -585,6 +587,10 @@ void poll(int64_t nowUs) {
     followModulation();
     followPairing();
     xSemaphoreGive(lock);
+    // Only after a whole round with the lock: a transfer that never ends
+    // (the driver waits for ever) or a task that keeps the radio left the
+    // timer silent until its power was cut.
+    if (watched) esp_task_wdt_reset();
 }
 
 // The LoRa task: the radio served on a packet and every kTick.
@@ -672,6 +678,12 @@ void begin() {
     setUp();
 }
 
+void watch() {
+    // Not when setUp() failed: then there is no task.
+    if (waiter && esp_task_wdt_add(waiter) == ESP_OK) watched = true;
+    else ESP_LOGE(kTag, "the LoRa task is not watched");
+}
+
 bool beginUpdate(const uint8_t* manifest) {
     ota::Device& d = theDevice();
     if (!d.startUpdate(manifest, nowMs())) {
@@ -688,6 +700,7 @@ bool beginUpdate(const uint8_t* manifest) {
         ESP_LOGE(kTag, "update: no memory for the worker task: a normal start");
         esp_restart();   // the LoRa task alone would wait two minutes for it
     }
+    watch();
     ESP_LOGW(kTag, "update mode: waiting for the base station");
     return true;
 }

@@ -36,7 +36,8 @@ typedef uint32_t TickType_t;
 typedef int BaseType_t;
 typedef unsigned UBaseType_t;
 inline SemaphoreHandle_t xSemaphoreCreateMutex() { static int m; return &m; }
-inline int xSemaphoreTake(SemaphoreHandle_t, TickType_t) { return pdTRUE; }
+inline bool taken = false;   // by a task that does not give it back
+inline int xSemaphoreTake(SemaphoreHandle_t, TickType_t) { return taken ? pdFALSE : pdTRUE; }
 inline int xSemaphoreGive(SemaphoreHandle_t) { return pdTRUE; }
 inline void vTaskNotifyGiveFromISR(TaskHandle_t, BaseType_t*) {}
 inline uint32_t ulTaskNotifyTake(int, TickType_t) { return 0; }
@@ -46,11 +47,16 @@ inline void vTaskPrioritySet(TaskHandle_t, UBaseType_t) {}
 int xTaskCreate(void (*)(void*), const char*, int, void*, int, TaskHandle_t*);
 #else
 inline const char* noTask = nullptr;   // this one does not start
-inline int xTaskCreate(void (*)(void*), const char* name, int, void*, int, TaskHandle_t*) {
-    return noTask && !strcmp(noTask, name) ? pdFALSE : pdPASS;
+inline int xTaskCreate(void (*)(void*), const char* name, int, void*, int, TaskHandle_t* task) {
+    static int handle;
+    if (noTask && !strcmp(noTask, name)) return pdFALSE;
+    if (task) *task = &handle;
+    return pdPASS;
 }
 #endif
 void vTaskDelay(TickType_t ms);
+int esp_task_wdt_add(TaskHandle_t);
+int esp_task_wdt_reset();
 
 #define MALLOC_CAP_DMA 1
 #define MALLOC_CAP_INTERNAL 2

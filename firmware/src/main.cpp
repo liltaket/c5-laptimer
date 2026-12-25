@@ -209,6 +209,7 @@ extern "C" void app_main(void) {
     timing::begin(scanRadio, radioOk);
     heap("radio");
     ESP_ERROR_CHECK(esp_task_wdt_add(nullptr));   // fed in lendIfDue (sdkconfig.defaults)
+    lora::watch();
     int64_t sliceStartUs = esp_timer_get_time();
     for (;;) {
         timing::step();
