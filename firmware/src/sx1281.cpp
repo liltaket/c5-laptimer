@@ -236,6 +236,17 @@ bool Radio::receiving() {
     return rx[0] >> 5 == kModeRx ? true : fail("stopped receiving by itself");
 }
 
+bool Radio::state(State* out) {
+    const uint8_t tx[2] = {kGetStatus, 0};
+    uint8_t rx[2] = {}, hi = 0, lo = 0;
+    if (!command(tx, sizeof tx, rx) || !answered(rx[0]) || !irqStatus(&out->irq) || !readRegister(kRegSfConfig, &out->sfConfig) ||
+        !readRegister(kRegFreqErrorCorrection, &out->freqCorrection) || !readRegister(kRegSyncWordLsb - 1, &hi) || !readRegister(kRegSyncWordLsb, &lo))
+        return false;
+    out->status = rx[0];
+    out->syncWord = (uint16_t)(hi << 8 | lo);
+    return true;
+}
+
 int Radio::pollReceive(Packet& out) {
     if (!ready_) {
         fail("radio not started");

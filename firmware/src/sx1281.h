@@ -108,6 +108,13 @@ public:
     // reset itself answers as before but sits in standby, deaf. False:
     // begin again (error()).
     bool receiving();
+    // What a chip that hears nothing says of itself, for the log: its status
+    // byte, IRQ flags, and the registers that only a reset puts back.
+    struct State {
+        uint8_t status = 0, sfConfig = 0, freqCorrection = 0;
+        uint16_t irq = 0, syncWord = 0;
+    };
+    bool state(State* out);
     uint32_t crcErrors() const { return crcErrors_; }
     uint32_t badPackets() const { return crcErrors_ + headerErrors_; }
     bool ready() const { return ready_; }

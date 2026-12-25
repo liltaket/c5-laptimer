@@ -83,6 +83,12 @@ constexpr int64_t kNoiseEveryUs = 500000;   // one reading; the floor is the mea
 // each time it fails again soon after a start, up to a minute.
 constexpr int64_t kRetryFirstUs = 1000000, kRetryMaxUs = 60 * 1000000;
 constexpr int64_t kCheckEveryUs = 2000000;   // with nothing heard: whether the chip still receives
+// This long without one packet, the chip is reset and set up again, whatever
+// it says of itself: one said for an hour that it received and heard nothing,
+// and neither setting it up again nor transmitting helped. A base station
+// that uses this timer asks every 2 s. With none there it costs about 10 ms
+// of listening each time.
+constexpr int64_t kSilentUs = 10 * 1000000;
 constexpr int kNoiseReadings = 4;
 constexpr int64_t kPolledUs = 6000000;   // a base station answered this recently is polling (idle: every 2 s)
 // While a base station polls, the channel is quiet only for about 20 ms
@@ -156,6 +162,8 @@ portMUX_TYPE stationLock = portMUX_INITIALIZER_UNLOCKED;
 gate::Station* station;
 int64_t nextStartUs, nextNoiseUs, nextCheckUs, lastAnswerUs = INT64_MIN / 2;
 int64_t startedUs, retryUs = kRetryFirstUs;   // the last start, and the wait after the next failure
+int64_t heardUs, silentFromUs;   // the last packet, 0: none yet; and the same or the last reset, whichever is later
+uint32_t silentResets;   // since the last packet
 std::atomic<uint32_t> lastAnswerMs{0};   // the same for the other tasks, 0: never
 bool answered;   // a poll was answered on this wake
 // Updates: the Device, always there; in update mode its worker task too.
@@ -371,6 +379,15 @@ void pin(int num, gpio_mode_t mode, int level = 0) {
     if (mode == GPIO_MODE_OUTPUT) gpio_set_level((gpio_num_t)num, level);
 }
 
+// The radio's pins. The front end is off then, and the chip out of reset.
+void setPins() {
+    pin(board::kLoraTxen, GPIO_MODE_OUTPUT);
+    pin(board::kLoraRxen, GPIO_MODE_OUTPUT);
+    pin(board::kLoraNrst, GPIO_MODE_OUTPUT, 1);
+    pin(board::kLoraBusy, GPIO_MODE_INPUT);
+    pin(board::kLoraDio1, GPIO_MODE_INPUT);
+}
+
 void failed(const char* what) {
     const char* why = radio.error();
     if (shown.error != why) ESP_LOGE(kTag, "%s: %s", what, why);
@@ -396,10 +413,27 @@ void start(int64_t nowUs) {
     if (strcmp(shown.state, "rx")) ESP_LOGW(kTag, "SX1281 firmware 0x%04X receiving at %lu kHz", v, (unsigned long)radio.khz());
     shown.state = "rx";
     shown.error = nullptr;
+    silentFromUs = nowUs;
     nextNoiseUs = nowUs;
     nextCheckUs = nowUs + kCheckEveryUs;
     noiseSum = 0;
     noiseCount = 0;
+}
+
+// Nothing heard for kSilentUs: the chip is reset, and its pins set up as at
+// boot, for a dead DIO1 looks the same. Said once for each silence, with what
+// the chip says, and again when something is heard after it.
+void resetSilent(int64_t nowUs) {
+    if (heardUs && !silentResets++) {
+        sx::Radio::State s;
+        if (!radio.state(&s)) return failed("SX1281 state");
+        ESP_LOGW(kTag, "nothing heard for %d s: SX1281 reset; status 0x%02X, irq 0x%04X, 0x925 0x%02X, 0x93C 0x%02X, sync 0x%04X",
+                 (int)((nowUs - heardUs) / 1000000), s.status, s.irq, s.sfConfig, s.freqCorrection, s.syncWord);
+    }
+    setPins();
+    const int64_t since = startedUs;
+    start(nowUs);
+    if (radio.ready()) startedUs = since;   // no failure: the wait after the next one starts from the first
 }
 
 // One packet to the base station, then receiving again.
@@ -515,6 +549,10 @@ void receive() {
         if (got < 0) return failed("SX1281 receive");
         if (!got) return;
         ++shown.packets;
+        const int64_t atUs = esp_timer_get_time();
+        if (silentResets) ESP_LOGW(kTag, "heard again after %lld s and %lu resets", (long long)((atUs - heardUs) / 1000000), (unsigned long)silentResets);
+        silentResets = 0;
+        heardUs = silentFromUs = atUs;
         shown.lastRssi = p.rssiDbm;
         shown.lastSnr = p.snrDb;
         shown.haveRssi = true;
@@ -569,6 +607,7 @@ void poll(int64_t nowUs) {
             nextCheckUs = nowUs + kCheckEveryUs;
             if (!radio.receiving()) failed("SX1281 receive");
         }
+        if (radio.ready() && nowUs - silentFromUs >= kSilentUs && !keeper->waits()) resetSilent(nowUs);
         // Not right after a packet heard: readings then came out several dB
         // above the floor. While a base station polls, only after the reply.
         bool polled = nowUs - lastAnswerUs < kPolledUs;
@@ -635,12 +674,7 @@ bool setUp() {
         ESP_LOGE(kTag, "no memory: LoRa off");
         return false;
     }
-    // Front end off first; c5lt::safePins() did so at boot already.
-    pin(board::kLoraTxen, GPIO_MODE_OUTPUT);
-    pin(board::kLoraRxen, GPIO_MODE_OUTPUT);
-    pin(board::kLoraNrst, GPIO_MODE_OUTPUT, 1);
-    pin(board::kLoraBusy, GPIO_MODE_INPUT);
-    pin(board::kLoraDio1, GPIO_MODE_INPUT);
+    setPins();   // c5lt::safePins() had the front end off at boot already
     gpio_isr_handler_add((gpio_num_t)board::kLoraDio1, onDio1, nullptr);
     spi_device_interface_config_t dev = {};
     dev.mode = 0;
