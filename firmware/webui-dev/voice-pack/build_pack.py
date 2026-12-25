@@ -1,19 +1,25 @@
 #!/usr/bin/env python3
-"""Build the voice packs (Piper TTS): US English, the page's backup voice for a
-browser that cannot speak, and Norwegian, kept for later use.
+"""Build the voice packs: US English, the page's backup voice for a browser
+without a good one (Kokoro, voice Heart), and Norwegian, kept for later use (Piper).
 
 Each is one MP3 sprite and a JSON manifest of clip times, holding everything
 the page says: numbers, lap calls and race announcements. Numbers above 19 are
-composed from the tens and the ones. The start call, "In less than five.", is
-one recording for each number up to 10: a number put in afterwards is louder and
-higher. in_less, for the numbers above, is the start of in_less_5. Variable bit rate: an MP3 over
-MAX_MP3 is refused, and the one there was stays.
+composed from the tens and the ones, and a lap from "lap" and its number. The
+start call, "In less than five.", is one recording for each number up to 5, and
+above that two. Variable bit rate: an MP3 over MAX_MP3 is refused, and the one
+there was stays.
 
-The models (<model>.onnx and .onnx.json) go in ~/.cache/piper-voices, from
-huggingface.co/rhasspy/piper-voices.
+The English words are said one by one, quickly, and the page leaves the pauses
+between them. A word that ends a callout falls in pitch and one inside it does
+not, so the last digit of a time has clips of its own, t_0 to t_9.
+
+The models go in ~/.cache:
+  kokoro/  onnx/model_quantized.onnx, voices/af_heart.bin and tokenizer.json from
+           huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX, revision 1939ad2a
+  piper-voices/  <model>.onnx and .onnx.json from huggingface.co/rhasspy/piper-voices
 
 Usage:
-    uv run --no-project --with piper-tts --with numpy python3 build_pack.py
+    uv run --no-project -p 3.12 --with onnxruntime --with praat-parselmouth --with numpy python3 build_pack.py --voices en
     uv run --no-project --with piper-tts --with numpy python3 build_pack.py --voices no --names Anna Erik
 """
 import argparse
@@ -25,10 +31,10 @@ import wave
 from pathlib import Path
 
 import numpy as np
-from piper import PiperVoice
 
 OUT_DIR = Path(__file__).resolve().parent
 MODEL_DIR = Path.home() / ".cache" / "piper-voices"
+KOKORO = Path.home() / ".cache" / "kokoro"
 TENS = range(20, 100, 10)
 MAX_MP3 = 52 * 4096   # the base station's room for it, in flash blocks (basestation/common/voice_flash.h)
 
@@ -37,6 +43,7 @@ VOICES = {
         "name": "Norwegian",
         "model": "no_NO-talesyntese-medium",
         "credit": "Talesyntese voice (Piper), CC0 dataset",
+        "quality": 8,   # LAME's -V: lower is better and larger
         "numbers": "null en to tre fire fem seks sju åtte ni ti elleve tolv tretten fjorten femten seksten sytten "
                    "atten nitten",
         "tens": "tjue tretti førti femti seksti sytti åtti nitti",
@@ -63,36 +70,96 @@ VOICES = {
     },
     "en": {
         "name": "English (US)",
-        "model": "en_US-joe-medium",
-        "credit": "Joe voice (Piper), CC0 dataset",
-        "numbers": "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
-                   "sixteen seventeen eighteen nineteen",
-        "tens": "twenty thirty forty fifty sixty seventy eighty ninety",
-        "pilot": "Pilot",
-        "lap": "Lap",
-        "in_less": "In less than",
-        "phrases": {
-            "oh": "Oh.",
-            "plus": "Plus.",
-            "minus": "Minus.",
-            "personal_best": "Personal best!",
-            "holeshot": "Holeshot!",
-            "fastest_lap": "Fastest lap!",
-            "finished": "Finished!",
-            "last_lap": "Last lap!",
-            "final": "Final.",
-            "time_up": "Time is up, finish your lap.",
-            "start_cancelled": "Start cancelled.",
-            "race_stopped": "Race stopped.",
-            "next_round": "Next round in ten seconds.",
-            "practice_started": "Practice started.",
-            "new_session": "New session.",
-            "race_finished": "Race finished.",
-            "final_finished": "Final finished.",
-            "wins": "wins.",
-        },
+        "model": "kokoro-82m-af_heart",
+        "credit": "Kokoro, voice Heart (Apache-2.0)",
+        "quality": 8.5,
     },
 }
+
+# What Heart says, in Kokoro's phonemes: no text is read, so nothing has to guess at the words.
+NUMBERS = ("zˈɪɹO wˈʌn tˈu θɹˈi fˈɔɹ fˈIv sˈɪks sˈɛvən ˈAt nˈIn tˈɛn əlˈɛvən twˈɛlv θˌɜɹtˈin fˌɔɹtˈin fˌɪftˈin "
+           "sˌɪkstˈin sˌɛvəntˈin ˌAtˈin nˌIntˈin").split()
+TENS_SAID = "twˈɛnti θˈɜɹTi fˈɔɹTi fˈɪfti sˈɪksti sˈɛvənti ˈATi nˈIndi".split()
+INSIDE = {   # words inside a callout, which goes on after them
+    **{f"n_{n}": w for n, w in enumerate(NUMBERS)},
+    **{f"n_{n}": w for n, w in zip(TENS, TENS_SAID, strict=True)},
+    **{f"pilot_{i}": f"pˈIlət {NUMBERS[i]}" for i in range(1, 9)},
+    "lap": "lˈæp", "oh": "ˈO", "plus": "plˈʌs", "minus": "mˈInəs",
+}
+LAST = {   # words that end one
+    **{f"t_{n}": NUMBERS[n] for n in range(10)},
+    "personal_best": "pˈɜɹsᵊnəl bˈɛst", "holeshot": "hˈOlʃˌɑt", "fastest_lap": "fˈæstᵻst lˈæp",
+    "finished": "fˈɪnəʃt", "last_lap": "lˈæst lˈæp", "wins": "wˈɪnz", "final": "fˈInᵊl",
+}
+SENTENCES = {
+    **{f"in_less_{i}": f"ɪn lˈɛs ðən {NUMBERS[i]}" for i in range(1, 6)},
+    "in_less": "ɪn lˈɛs ðən",
+    "time_up": "tˈIm ɪz ˌʌp, fˈɪnəʃ jʊɹ lˈæp", "start_cancelled": "stˈɑɹt kˈænsəld", "race_stopped": "ɹˈAs stˈɑpt",
+    "next_round": "nˈɛkst ɹˈWnd ɪn tˈɛn sˈɛkəndz", "practice_started": "pɹˈæktəs stˈɑɹTᵻd", "new_session": "nˈu sˈɛʃən",
+    "race_finished": "ɹˈAs fˈɪnəʃt", "final_finished": "fˈInᵊl fˈɪnəʃt",
+}
+SPEED = 1.2                      # Kokoro's own; faster than that and it slurs
+PACE, SENTENCE_PACE = 1.2, 1.07  # on top of it, without a change of pitch
+PITCH_HZ, TUNE = 224, 1.3        # the middle of the voice, and how much livelier than Kokoro makes it
+VOICE_HZ = 210                   # Heart's own middle
+FALL = 4.5                       # semitones down over the last word
+RATE = 24000
+
+
+def trim(x: np.ndarray) -> np.ndarray:
+    e = np.sqrt(np.convolve(x**2, np.ones(RATE // 100) / (RATE // 100), "same"))
+    loud = np.flatnonzero(e > e.max() * 0.02)
+    return x[max(0, loud[0] - RATE // 200):loud[-1] + RATE // 50].copy()
+
+
+def reshape(x: np.ndarray, pace: float, fall: float) -> np.ndarray:
+    """Praat's overlap-add: quicker, livelier, and falling towards the end."""
+    import parselmouth
+    from parselmouth.praat import call
+    sound = parselmouth.Sound(np.pad(x, (480, 480)).astype(np.float64), RATE)
+    manipulation = call(sound, "To Manipulation", 0.01, 75, 450)
+    tier = call(manipulation, "Extract pitch tier")
+    points = [(call(tier, "Get time from index", i + 1), call(tier, "Get value at index", i + 1))
+              for i in range(int(call(tier, "Get number of points")))]
+    call(tier, "Remove points between", 0, sound.duration)
+    t0, t1 = points[0][0], points[-1][0]
+    for t, hz in points:
+        done = max(0.0, (t - t0) / max(t1 - t0, 0.01) - 0.35) / 0.65
+        call(tier, "Add point", t, PITCH_HZ * (hz / VOICE_HZ) ** TUNE * 2 ** (-fall * done / 12))
+    call([tier, manipulation], "Replace pitch tier")
+    durations = call("Create DurationTier", "pace", 0, sound.duration)
+    call(durations, "Add point", 0, 1 / pace)
+    call([durations, manipulation], "Replace duration tier")
+    return trim(call(manipulation, "Get resynthesis (overlap-add)").values[0].astype(np.float32))
+
+
+def heart() -> tuple[dict[str, np.ndarray], int]:
+    import onnxruntime
+    options = onnxruntime.SessionOptions()
+    options.intra_op_num_threads = 2   # these are short words; more threads mostly wait for each other
+    session = onnxruntime.InferenceSession(str(KOKORO / "model_quantized.onnx"), options, providers=["CPUExecutionProvider"])
+    ids = json.loads((KOKORO / "tokenizer.json").read_text())["model"]["vocab"]
+    styles = np.fromfile(KOKORO / "af_heart.bin", dtype=np.float32).reshape(-1, 256)
+
+    def say(phonemes: str, speed: float) -> np.ndarray:
+        tokens = [ids[c] for c in phonemes]   # a phoneme that Kokoro does not know is a fault here
+        out = session.run(None, {session.get_inputs()[0].name: np.array([[0, *tokens, 0]], dtype=np.int64),
+                                 "style": styles[len(tokens)][None], "speed": np.array([speed], dtype=np.float32)})
+        return trim(out[0].reshape(-1).astype(np.float32))
+
+    clips = {}
+    for words, mark, pace, fall in ((INSIDE, ",", PACE, 0), (LAST, ".", PACE, FALL), (SENTENCES, ".", SENTENCE_PACE, FALL)):
+        for key, phonemes in words.items():
+            goes_on = key == "in_less"
+            if phonemes == NUMBERS[6]:   # said like the rest it ends in a vowel, "sixa"
+                x = reshape(say(phonemes, 1), 1.35, fall)
+            else:
+                x = reshape(say(phonemes + ("," if goes_on else mark), SPEED), pace, 0 if goes_on else fall)
+            if phonemes.endswith("Iv") and words is not SENTENCES:   # its last sound is so strong that it is heard as "fives"
+                x *= np.interp(np.arange(len(x)) - len(x), [-0.14 * RATE, -0.09 * RATE], [1, 0.25]).astype(np.float32)
+            x *= 10 ** (-16.5 / 20) / np.sqrt(np.mean(x[np.abs(x) > np.abs(x).max() * 0.03] ** 2))
+            clips[key] = x * min(1.0, 10 ** (-1.5 / 20) / np.abs(x).max())
+    return clips, RATE
 
 
 def build_vocab(voice: dict, names: list[str]) -> dict[str, str]:
@@ -102,11 +169,6 @@ def build_vocab(voice: dict, names: list[str]) -> dict[str, str]:
     for i in range(1, 9):
         clips[f"pilot_{i}"] = f"{voice['pilot']} {numbers[i]}."
     clips["lap"] = f"{voice['lap']}."
-    for i in range(1, 11):
-        clips[f"lap_{i}"] = f"{voice['lap']} {numbers[i]}."
-    if "in_less" in voice:
-        for i in range(1, 11):
-            clips[f"in_less_{i}"] = f"{voice['in_less']} {numbers[i]}."
     clips.update(voice["phrases"])
     for nm in names:
         clean = nm.strip()
@@ -163,16 +225,6 @@ def trim_and_normalize(x: np.ndarray, sr: int, thresh_db: float = -44.0) -> np.n
     return y
 
 
-def before_last_word(x: np.ndarray, sr: int) -> int:
-    """The quietest point before the last word: where the voice closes for it."""
-    win = int(sr * 0.02)
-    a, b = len(x) - int(sr * 0.65), len(x) - int(sr * 0.30)
-    rms = [float(np.sqrt(np.mean(x[i:i + win] ** 2))) for i in range(a, b, win // 4)]
-    if min(rms) > 10 ** (-50.0 / 20.0):
-        raise SystemExit("No pause before the last word: build again")
-    return a + int(np.argmin(rms)) * (win // 4) + win // 2
-
-
 def first_hit(x: np.ndarray) -> int:
     hits = np.flatnonzero(np.abs(x) > (10 ** (-48.0 / 20.0)))
     return int(hits[0]) if len(hits) else 0
@@ -221,30 +273,31 @@ def encode_sprite(wavs: dict[str, np.ndarray], sr: int, quality: float, out_mp3:
     return spans, round(dur, 3), out_mp3.stat().st_size
 
 
-def build(vid: str, names: list[str], quality: float) -> None:
-    spec = VOICES[vid]
+def piper(spec: dict, names: list[str]) -> tuple[dict[str, np.ndarray], int]:
+    from piper import PiperVoice
     model_path = MODEL_DIR / f"{spec['model']}.onnx"
     if not model_path.exists():
         raise SystemExit(f"Missing {model_path} (see the top of this file)")
-    voice = PiperVoice.load(str(model_path))
-    wavs: dict[str, np.ndarray] = {}
-    sr = 22050
+    voice, wavs, sr = PiperVoice.load(str(model_path)), {}, 22050
     for k, text in build_vocab(spec, names).items():
         chunks = list(voice.synthesize(text))
         sr = chunks[0].sample_rate
         wavs[k] = trim_and_normalize(np.concatenate([c.audio_float_array for c in chunks]), sr)
+    return wavs, sr
+
+
+def build(vid: str, names: list[str], quality: float | None) -> None:
+    spec = VOICES[vid]
+    wavs, sr = heart() if vid == "en" else piper(spec, names)
 
     out_mp3 = OUT_DIR / f"voice_{vid}.mp3"
     with tempfile.TemporaryDirectory() as td:
         made = Path(td) / out_mp3.name
-        spans, dur, nbytes = encode_sprite(wavs, sr, quality, made, Path(td))
+        spans, dur, nbytes = encode_sprite(wavs, sr, spec["quality"] if quality is None else quality, made, Path(td))
         if nbytes > MAX_MP3:
             raise SystemExit(f"{out_mp3.name} not written: {nbytes:,} B is {nbytes - MAX_MP3:,} more than the base station "
                              f"keeps ({MAX_MP3:,}). Use fewer words or a higher --quality")
         shutil.copyfile(made, out_mp3)
-    if "in_less_5" in wavs:
-        start = spans["in_less_5"][0]
-        spans["in_less"] = [start, round(start + before_last_word(wavs["in_less_5"], sr) / sr, 3)]
     spans.setdefault("oh", spans["n_0"])   # where zero is also "oh", one recording
     manifest = {
         "id": vid,
@@ -267,8 +320,8 @@ def build(vid: str, names: list[str], quality: float) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--voices", nargs="*", choices=VOICES, default=list(VOICES))
-    ap.add_argument("--names", nargs="*", default=[], help="Optional pilot names to bake into the sprite")
-    ap.add_argument("--quality", type=float, default=8, help="LAME VBR quality, -V (lower is better and larger)")
+    ap.add_argument("--names", nargs="*", default=[], help="Pilot names to bake into the sprite (Piper voices only)")
+    ap.add_argument("--quality", type=float, help="LAME VBR quality, -V (lower is better and larger), in place of the voice's own")
     args = ap.parse_args()
     for vid in args.voices:
         build(vid, args.names, args.quality)
