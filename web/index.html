@@ -1438,8 +1438,8 @@ const roundOf = (told, had) => ({f: !!told.f, h: told.h, l: told.h == null ? nul
 async function syncKept(tag, at) {   // at: when that was asked, for a phone can sleep with the answer on its way
   if (tag !== undefined) keptTag = tag, keptAt = at;
   if (keptBusy) return void (keptAgain = true);
-  if (keptTag == null || !st?.slots || !prefs.heats || prefs.names || prefs.seatProfiles) return;   // no dongle's list, or prefs is not ready
-  if (tag !== undefined && kept?.tag === tag && !keptLate || keptLate && performance.now() < keptRest) return;   // a change made while it waits goes with the rest
+  if (keptTag == null || !st?.slots || !prefs.heats || prefs.names || prefs.seatProfiles) return void (keptAgain ||= !!kept && tag === undefined);   // no dongle's list, or prefs is not ready: a change goes in when there is one
+  if (tag !== undefined && kept?.tag === tag && !keptLate && !keptAgain || keptLate && performance.now() < keptRest) return;   // a change made while it waits goes with the rest
   if (kept?.tag !== keptTag && performance.now() < listAgain) return void (keptLate = true);
   keptBusy = true;
   try { do { keptAgain = false; if (kept?.tag !== keptTag) { listAgain = performance.now() + Math.min(5000, 500 * 2 ** listFails++); await readKept(); } await sendKept(); } while (keptAgain && keptTag != null); }
