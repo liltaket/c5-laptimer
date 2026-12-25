@@ -91,9 +91,9 @@ struct Set {
         link.setRun(rnd() | 1);
         if (p) link.pair(*p, random);
     }
-    void command(uint8_t mark, uint32_t now) {   // a seat change that carries a mark in its threshold
+    bool command(uint8_t mark, uint32_t now) {   // a seat change that carries a mark in its threshold
         const uint8_t a[7] = {0, 1, 0x1A, mark, 0x84, 0x03, 255};
-        CHECK(link.command(gate::kCmdSetSlot, a, sizeof a, now, true));
+        return link.command(gate::kCmdSetSlot, a, sizeof a, now, true);
     }
     void collect() {
         while (read < link.passCount()) ++got[link.pass(++read)->ms];
@@ -200,8 +200,9 @@ static void poorLink(unsigned loss, unsigned attackMs) {
     w.lossPct = loss, w.attackMs = attackMs;
     CHECK(w.linked(0));
     std::map<uint32_t, int> sent;
+    int refused = 0;   // too many wait already: the page is told
     for (uint8_t mark = 1; mark <= 60; ++mark) {
-        s.command(mark, w.now);
+        refused += !s.command(mark, w.now);
         for (int k = 0; k < 3; ++k) {
             t.station->addPass((uint8_t)k, w.now + (uint32_t)k, 900);
             ++sent[w.now + (uint32_t)k];
@@ -216,11 +217,11 @@ static void poorLink(unsigned loss, unsigned attackMs) {
         missing += !t.done[mark];
     }
     // The ones not carried out are the ones the page was told of.
-    CHECK(missing <= (int)s.link.failedCommands() && (loss || attackMs || !missing));
+    CHECK(missing <= (int)s.link.failedCommands() + refused && (loss || attackMs || !missing));
     CHECK(s.got == sent && !s.link.lostPasses());
     CHECK(t.starts.empty());
-    printf("  %u %% lost, somebody every %u ms (%lu packets): %d of 60 commands not carried out, %lu told, passes %zu of %zu\n",
-           loss, attackMs, w.attacks, missing, (unsigned long)s.link.failedCommands(), s.got.size(), sent.size());
+    printf("  %u %% lost, somebody every %u ms (%lu packets): %d of 60 commands not carried out, %lu told, %d refused, passes %zu of %zu\n",
+           loss, attackMs, w.attacks, missing, (unsigned long)s.link.failedCommands(), refused, s.got.size(), sent.size());
 }
 
 static unsigned long number(Set& s, const char* key) {
@@ -252,7 +253,7 @@ static void twoSets(bool otherPaired, bool busy) {
     unsigned long worst = 0, before[2] = {number(a, "replies"), number(b, "replies")};
     for (uint8_t i = 1; i <= 20; ++i) {
         if (!busy) w.run(70000);   // the pace is slow again
-        a.command(i, w.now), b.command((uint8_t)(100 + i), w.now);
+        CHECK(a.command(i, w.now) && b.command((uint8_t)(100 + i), w.now));
         mine.station->addPass(0, 1000u + i, 900), theirs.station->addPass(0, 5000u + i, 900);
         const uint32_t added = w.now;
         while (w.now - added < 6000) {
@@ -280,7 +281,7 @@ static void restarts() {
     World w;
     Set* s = &w.add(&t, &p);
     CHECK(w.linked(0));
-    s->command(1, w.now);
+    CHECK(s->command(1, w.now));
     w.run(3000);
     CHECK(t.done[1] == 1);
     uint32_t worst = 0;
@@ -302,7 +303,7 @@ static void restarts() {
         CHECK(w.linked(0));
         if (w.now - from > worstBase) worstBase = w.now - from;
         const uint8_t mark = (uint8_t)(50 + i);
-        s->command(mark, w.now);
+        CHECK(s->command(mark, w.now));
         w.run(5000);
         CHECK(t.done[mark] == 1);
     }
@@ -386,7 +387,7 @@ static void numberMovedOn() {
         }
         s.link.pair(p, random);   // a new session
         const uint8_t mark = (uint8_t)(10 + used);
-        s.command(mark, w.now);
+        CHECK(s.command(mark, w.now));
         w.run(5000);
         CHECK(t.done[mark] == 1);
     }

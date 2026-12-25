@@ -167,7 +167,8 @@ void Link::hearOthers(const uint8_t* data, size_t n, uint32_t nowMs) {
     }
     const uint16_t net = gate::netOnAir(data, n);
     if (!net || net == place_ || (!paired() && data[1] != seal::kVersion)) return;   // its own: said again by somebody
-    turns().heard(net, data[2] == lorapkt::kTypeGatePoll || data[2] == lorapkt::kTypeHello, nowMs);
+    const bool hello = data[2] == lorapkt::kTypeHello;
+    turns().heard(net, hello || data[2] == lorapkt::kTypeGatePoll, nowMs, hello);
 }
 
 size_t Link::close(uint8_t* packet, size_t n, size_t cap) {
@@ -467,20 +468,21 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
     if (quietMs_ && !cmdCount_) return 0;
     if (!turns().mine(place_, nowMs)) return 0;
 
-    auto sent = [&](size_t n) {
+    auto sent = [&](size_t n, bool hello = false) {
         awaiting_ = true;
+        due_ = false;
         sentDone_ = false;
         sending_ = true;
         if (polls_) cycleMs_ = nowMs - sentMs_;
         sentMs_ = nowMs;
         sentKhz_ = taking_ ? 0 : turns().khz();   // it answers from where the borrower is, whatever is pressed meanwhile
         ++polls_;
-        turns().sent(place_, nowMs);
+        turns().sent(place_, nowMs, hello);
         helloNow_ = false;
         return n;
     };
     if (paired() && (seal_.needsHello() || silent_ >= kSilentPolls))
-        return sent(seal_.hello(out, cap));
+        return sent(seal_.hello(out, cap), true);
 
     if (olderDue(nowMs)) passesFromStart();
     gate::Poll p;

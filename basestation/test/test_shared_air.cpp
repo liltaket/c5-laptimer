@@ -222,6 +222,7 @@ struct Air {
     void round(uint32_t ms) {
         for (auto& p : pairs) p->timer->state.race = gate::kRaceRunning;
         run(6000);
+        for (auto& p : pairs) p->timer->asked = 0;   // from when its base station knows of the round
         laps.clear();
         for (const uint32_t end = now + ms; now < end;) {
             step();
@@ -373,7 +374,6 @@ static void testSaved(int bases, unsigned loss) {
         waits[saved] = squares / sum / 2;   // of a pass at any moment, for the next poll
         for (auto& p : a.pairs) {
             CHECK(p->link.linkUp(a.now) && (!saved || (p->copy.whole(p->timer->store.area()) && same(*p))));
-            p->timer->asked = 0;
             if (saved) mode(*p->timer, 5);
             for (uint32_t i = 1; saved && i <= 40; ++i) p->timer->store.write(laps::passRecord(7, (uint16_t)(600 + i), 1, i * 4000, 900, 5658));
         }
@@ -606,8 +606,48 @@ static void testOneSilent() {
     CHECK(t.places(now) == 1);
 }
 
-// Whose the packets are that somebody else's set hears: a search for timers
-// from before pairing speaks on their net, and is still no set.
+// Another set's timer that is off has no place, or its turns would go by unused;
+// but its base station is about.
+static void testGreeted() {
+    using base::Turns;
+    Turns t;
+    uint32_t now = 100000;
+    t.replyWait(200);
+    const auto ask = [&](bool answers, bool hello = false) {
+        now = turn(t, 20, now + 1, 3000);
+        CHECK(now);
+        t.sent(20, now, hello);
+        t.ended(20, answers, now += answers ? 250 : 400);
+        if (answers) t.told(20, 1);
+    };
+    ask(true);
+    CHECK(t.places(now) == 1);   // one that only its timer hears
+    for (int i = 0; i < 5; ++i) {
+        t.heard(40, true, now += 300, true);
+        CHECK(t.others(now) == 0 && !t.alone(now) && t.places(now) == 0);
+        ask(true);
+        CHECK(turn(t, 20, now + 1, 1000) == now + 1);
+    }
+    // It answers its greeting: from then on it has a turn.
+    t.heard(40, true, now += 300, true);
+    t.heard(40, false, now += 200);
+    CHECK(t.others(now) == 1);
+    ask(true);
+    CHECK(turn(t, 20, now + 1, 1000) >= now + Turns::kSlotMs);
+    // Nothing more of it: its place goes, but it is no unknown one out of range.
+    const uint32_t last = now;
+    while (now - last < Turns::kThereMs + 1000) ask(true);
+    CHECK(t.others(now) == 0 && t.places(now) == 0 && !t.alone(now));
+    while (now - last < Turns::kKnownMs) ask(true);
+    CHECK(t.places(now) == 1);
+    // One's own has none while it is greeted either, and has one again with its answer.
+    CHECK(t.ownBeside(99, now));
+    ask(false, true);
+    CHECK(!t.ownBeside(99, now));
+    ask(true);
+    CHECK(t.ownBeside(99, now));
+}
+
 // Two base stations that ask timers which are off, from the same moment on:
 // they do not go on in step, neither ever hearing the other.
 static void testInStep() {
@@ -643,6 +683,78 @@ static void testInStep() {
     CHECK(most < 20000);
 }
 
+// Sets that hear each other and somebody flies at all of them: polls that meet
+// once do not go on meeting.
+static void testMeeting(unsigned sets, unsigned timers, uint32_t within) {
+    using base::Turns;
+    struct Packet {
+        uint32_t from, to;
+        uint16_t net;
+        bool asks, spoiled;
+    };
+    std::vector<uint32_t> took;
+    for (int k = 0; k < 200; ++k) {
+        struct Side {
+            Turns t;
+            uint32_t first, over = 0, answered = 0;   // when it begins; and its poll is given up
+            uint16_t net = 0;
+        };
+        std::vector<Side> sides(sets);
+        const auto netOf = [&](unsigned i, unsigned n) { return (uint16_t)(100 * (n + 1) + 10 * i); };
+        uint32_t now = 1000;
+        for (Side& s : sides) s.t.seed(rnd()), s.t.replyWait(200), s.t.tune(2482600, now);
+        for (unsigned round = 0; round < 2; ++round)   // each has a place, and all know it
+            for (unsigned at = 0; at < sets * timers; ++at) {
+                const uint16_t net = netOf(at % sets, at / sets);
+                for (unsigned i = 0; i < sets; ++i) i == at % sets ? sides[i].t.sent(net, now) : sides[i].t.heard(net, true, now + 137);
+                now += 250;
+                for (unsigned i = 0; i < sets; ++i) i == at % sets ? sides[i].t.ended(net, true, now) : sides[i].t.heard(net, false, now);
+            }
+        const uint32_t met = now + 1;
+        for (Side& s : sides) s.first = met + rnd() % 60;
+        std::vector<Packet> air;
+        const auto send = [&](uint16_t net, bool asks, uint32_t ms) {
+            Packet p = {now, now + ms, net, asks, false};
+            for (Packet& o : air)
+                if (o.to > now) o.spoiled = p.spoiled = true;
+            air.push_back(p);
+        };
+        const auto left = [&] { return std::any_of(sides.begin(), sides.end(), [](const Side& s) { return !s.answered; }); };
+        for (++now; left() && now < met + 120000; ++now) {
+            for (size_t p = 0; p < air.size();) {
+                const Packet got = air[p];
+                if (got.to != now) {
+                    ++p;
+                    continue;
+                }
+                air.erase(air.begin() + (long)p);
+                if (got.spoiled) continue;
+                for (Side& s : sides) {
+                    if (got.net != s.net) s.t.heard(got.net, got.asks, now);
+                    else if (!got.asks) s.t.ended(s.net, true, now), s.net = 0, s.answered = now;
+                }
+                if (got.asks) send(got.net, false, 100);
+            }
+            for (unsigned i = 0; i < sets; ++i) {
+                Side& s = sides[i];
+                if (s.net && now == s.over) s.t.ended(s.net, false, now), s.net = 0;
+                for (unsigned n = 0; n < timers && !s.net; ++n) {
+                    if (s.over ? !s.t.mine(netOf(i, n), now) : now < s.first) continue;
+                    s.net = netOf(i, n), s.over = now + 137 + 200;
+                    s.t.sent(s.net, now);
+                    send(s.net, true, 137);
+                }
+            }
+        }
+        took.push_back(now - met);
+    }
+    std::sort(took.begin(), took.end());
+    printf("  %u sets of %u whose polls met: all are answered within %u ms, half of the times %u\n", sets, timers, took.back(), took[took.size() / 2]);
+    CHECK(took.back() <= within);
+}
+
+// Whose the packets are that somebody else's set hears: a search for timers
+// from before pairing speaks on their net, and is still no set.
 static void testWhose() {
     uint8_t out[sx::kMaxPayload];
     gate::Poll q;
@@ -665,6 +777,11 @@ int main() {
     testBesideAPairing();
     testRing();
     testInStep();
+    testMeeting(2, 1, 12000);
+    testMeeting(2, 3, 12000);
+    testMeeting(3, 1, 12000);
+    testMeeting(3, 3, 12000);
+    testGreeted();
     testJoining();
     testSaved(1, 0);
     testSaved(2, 10);

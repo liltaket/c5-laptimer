@@ -117,8 +117,8 @@ constexpr uint32_t kLentGapMs = 5000;    // from one word about a loan to the ne
 // One that does not answer takes time from the others of this base station that
 // do: after kBesideTries in vain it is asked every kBesideGapMs or so (crew.h),
 // and the one in use, whose laps the page shows, every kBesideUseMs: on its own channel
-// and on everybody's in turn, so on each about every 4 s. While another set is
-// heard, kBesideSetsMs, and on everybody's one time in five.
+// and on everybody's in turn, so on each about every 4 s. While another set's timer
+// answers, kBesideSetsMs, and on everybody's one time in five.
 constexpr uint32_t kBesideGapMs = 15000, kBesideUseMs = 1500;
 constexpr uint32_t kBesideSetsMs = 5000;
 constexpr unsigned kBesideTries = 15;
@@ -406,7 +406,12 @@ public:
     // Somebody flies there or is about to, or did a moment ago.
     bool flown(uint32_t nowMs) const;
     // Whether it is time for the next poll, if the turn is its own.
-    bool due(uint32_t nowMs) const { return !awaiting_ && !paused_ && (!polls_ || nowMs - endMs_ >= gap(nowMs)); }
+    // It stays so until that poll: what makes the gap longer meanwhile is for
+    // the next one, or its turn would come and go while it waits.
+    bool due(uint32_t nowMs) const {
+        if (awaiting_ || paused_) return false;
+        return due_ = due_ || !polls_ || nowMs - endMs_ >= gap(nowMs);
+    }
     uint16_t boot() const { return boot_; }
     uint8_t race() const { return race_; }
     // Why a race keeps the timer from a firmware update now, or null: a
@@ -637,6 +642,7 @@ private:
     // the link
     bool seeking_ = false;
     bool awaiting_ = false, sentDone_ = false, sending_ = false;
+    mutable bool due_ = false;
     uint32_t sentMs_ = 0, sentDoneMs_ = 0, lastReplyMs_ = 0;
     uint32_t sentKhz_ = 0;   // where the last poll went
     struct Answered {

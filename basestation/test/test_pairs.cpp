@@ -3735,9 +3735,8 @@ static void othersGoOn() {
 
 // Two base stations with three timers each on one channel, each with the one in
 // use off: looking for it takes neither the other's place in the ring nor its own.
-// A known fault that this does not show: 6 of 64 sets of random numbers go over
-// the limits here, and a pass can come half a minute late or more. See
-// run.sh sets 64.
+// 95 % of the passes are here within a few seconds. The slowest one takes 8 s in
+// half of the sets of random numbers, and half a minute in the worst: run.sh sets 32.
 static void besideAnotherSet() {
     sameNumbers();
     for (unsigned loss : {0u, 10u}) {
@@ -3799,7 +3798,8 @@ static void besideAnotherSet() {
         figure((at + "95 % are, s").c_str(), waits.empty() ? 99 : waits[waits.size() * 95 / 100] / 1000.);
         figure((at + "the slowest takes at least, s").c_str(), std::max(late, waits.empty() ? 0 : waits.back()) / 1000.);
         printf("  beside another set, both with the timer in use off, %u %% lost: a link is down %.1f %% of the time, a pass is here after %.2f s\n", loss, 100 * down / n, half);
-        CHECK(down / n < (loss ? .15 : .08) && half < (loss ? 2.5 : 1.7));
+        CHECK(down / n < (loss ? .05 : .02) && half < (loss ? 1.7 : 1.2));
+        CHECK(!waits.empty() && waits[waits.size() * 95 / 100] < (loss ? 7500 : 4500));
     }
 }
 

@@ -365,8 +365,8 @@ A base station follows up to four of its own timers at once (`common/crew.h`).
 - More can be held than there is room for. One that is off gives its place to
   the next, and is asked again when it is its turn.
 - One that is off is asked seldom, so that it takes little time from the others:
-  the one in use every 2 s, the others every 15 s or so. While another set is
-  heard on the channel the one in use is asked every 5 s, and is back in 5 to
+  the one in use every 2 s, the others every 15 s or so. While another timer
+  answers on the channel the one in use is asked every 5 s, and is back in 5 to
   10 s most often. It has taken 50 s (simulated).
 - When all of them have a good signal, two or more go to a faster speed (SF8)
   together during a round or practice. A pass is then here in a third of the
