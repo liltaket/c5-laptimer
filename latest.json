@@ -1,0 +1,304 @@
+{
+ "version": "0.1.0-alpha.26+c5laptimer",
+ "id": "d2fef93e99bb0e8d",
+ "commit": "53e67f401fc2",
+ "date": "2026-12-25T18:35:40Z",
+ "notes": "Coming from alpha.20: unplug the dongle and plug it in again before you update. Do it again if the page says that memory is short; Not flown with a real drone yet: do a few test laps before you rely on it; Press Update once: it updates both, the timer first, then the dongle. Keep the computer awake and its lid open until it is done; Reload every open tab once afterwards; The timer saves every pass on its own flash. The laps are under Earlier sessions, also after a restart; Several of your own timers at once, up to four. All are shown as connected, and you choose which one counts the laps. Tried with two timers for a few minutes; Practice finds who flies: a channel that is heard shows up by itself, as Unknown pilot until you give it a name; One list of pilots, few settings, and the rest under Expert; A view for a TV; Manual starts at the same threshold on every channel, and takes the time in the middle of the pass. Simulated only; In Auto, start about 10 m from the gate; On battery the timer lets its GPS sleep and looks for a network cable less often; The battery's level stays when one reading from the charger is missed; If the timer's radio stops hearing, the timer now resets it by itself within about 10 seconds. The fault came with alpha.23 and was there until alpha.25. None of those were published here; Splits and speeds between timers (beta). Simulated only; Known: in Manual about one lap in 20 is more than half a second wrong, and more with the threshold set far too low. Simulated; Known: a drone that hovers beside the gate gives extra passes; Known: with two timers, do not change timer in another tab while an update downloads, or the update can go to the other one; Known: with two timers, going to the other one can lose who flew in a round for a page that is opened later. In a long Practice where pilots take turns, it can also give a pilot a lap that is not theirs; Known: in Firefox or Zen on Linux with eSpeak's voices, a page that is opened at Settings can stop there. Open another view first; Known: on a slow computer with more than one tab open, a lap can be said twice, for example when a second tab is opened just as a pilot passes. Laps, times and results are not touched",
+ "protocol": 1,
+ "min_station_protocol": 1,
+ "package": "packages/d2fef93e99bb0e8d.c5u",
+ "bytes": 954970,
+ "parts": [
+  {
+   "kind": "full",
+   "bytes": 954766
+  }
+ ],
+ "history": [
+  {
+   "version": "0.1.0-alpha.26+c5laptimer",
+   "id": "d2fef93e99bb0e8d",
+   "commit": "53e67f401fc2",
+   "date": "2026-12-25T18:35:40Z",
+   "notes": "Coming from alpha.20: unplug the dongle and plug it in again before you update. Do it again if the page says that memory is short; Not flown with a real drone yet: do a few test laps before you rely on it; Press Update once: it updates both, the timer first, then the dongle. Keep the computer awake and its lid open until it is done; Reload every open tab once afterwards; The timer saves every pass on its own flash. The laps are under Earlier sessions, also after a restart; Several of your own timers at once, up to four. All are shown as connected, and you choose which one counts the laps. Tried with two timers for a few minutes; Practice finds who flies: a channel that is heard shows up by itself, as Unknown pilot until you give it a name; One list of pilots, few settings, and the rest under Expert; A view for a TV; Manual starts at the same threshold on every channel, and takes the time in the middle of the pass. Simulated only; In Auto, start about 10 m from the gate; On battery the timer lets its GPS sleep and looks for a network cable less often; The battery's level stays when one reading from the charger is missed; If the timer's radio stops hearing, the timer now resets it by itself within about 10 seconds. The fault came with alpha.23 and was there until alpha.25. None of those were published here; Splits and speeds between timers (beta). Simulated only; Known: in Manual about one lap in 20 is more than half a second wrong, and more with the threshold set far too low. Simulated; Known: a drone that hovers beside the gate gives extra passes; Known: with two timers, do not change timer in another tab while an update downloads, or the update can go to the other one; Known: with two timers, going to the other one can lose who flew in a round for a page that is opened later. In a long Practice where pilots take turns, it can also give a pilot a lap that is not theirs; Known: in Firefox or Zen on Linux with eSpeak's voices, a page that is opened at Settings can stop there. Open another view first; Known: on a slow computer with more than one tab open, a lap can be said twice, for example when a second tab is opened just as a pilot passes. Laps, times and results are not touched"
+  },
+  {
+   "version": "0.1.0-alpha.20+c5laptimer",
+   "id": "3a5cea29baad5612",
+   "commit": "3350cc45b94c",
+   "date": "2026-12-24T09:28:28Z",
+   "notes": "Not flown with a real drone yet: do a few test laps before you rely on it; In Manual, set the threshold for each drone before you rely on the laps, or use Auto (beta); Press Update once: it updates both, the timer first, then the base station. Keep the computer awake and its lid open until it is done; Reload every open tab once afterwards; A timer can be yours: pair it on the base station's page over USB, name it, lend it out and take it back. Nothing changes until you pair. If a lent timer is not back within a minute, press again; Two timers and base stations can share a channel. Tried in simulation only; The newest laps come first when a base station has restarted; A dip in the supply could leave the timer dead until its power was cut. That cause is fixed. Seen and tried on a test board only, not with a real dip; With only a few channels on, Auto and Auto with tuning (both beta) missed passes, and Manual counted extra ones more often. All three now do as well as with eight channels on. The even reading is measured on a timer board, the passes only in simulation; Auto and Auto with tuning (both beta) no longer take short bursts from Wi-Fi beside the timer for laps. A download at full speed can still count; A phrase for the goggles can be saved from the page again. The last two versions refused it; The timer's card shows the battery's level, not NaN"
+  },
+  {
+   "version": "0.1.0-alpha.19+c5laptimer",
+   "id": "0e1fb4a8126c7d6e",
+   "commit": "9b2787265170",
+   "date": "2026-12-23T12:13:48Z",
+   "notes": "Not flown with yet: do a few test laps before you rely on it; Press Update once: it updates both, the timer first, then the base station. Keep the computer awake and its lid open until it is done; Reload every open tab once afterwards; Three ways to find a pass (Settings). Manual works as before and stays chosen. Auto (beta) learns from each pilot's first passes. Auto with tuning learns from one fly-through each. The two new ones have not met a real drone yet; A large download over Wi-Fi right beside the timer can still count as laps in the two new ways. Manual does not have the problem; Find channel (Settings, Pilots, the three dots): the timer picks the channel by the drone's signal. Not tried with a real drone yet; New lights: green on the start itself, each pass in its channel's color, the battery's charge on the ring. Not checked on a real timer yet; The battery in the corner tells how the timer is running: a bolt on a cable, a moon when it rests, neither when it is awake. A broken frame means the timer has not said; The page says when a trigger is set so low that noise can count as laps; The timer can take the time of day from the internet through its network cable. Not tried on a real timer yet; A computer plugged straight into the timer gets its address in 3 seconds instead of 15. Not tried on a real timer yet"
+  },
+  {
+   "version": "0.1.0-alpha.18+c5laptimer",
+   "id": "66b2708665308c48",
+   "commit": "2807bad37cd2",
+   "date": "2026-12-22T18:06:26Z",
+   "notes": "Not flown with yet: do a few test laps before you rely on it; Press Update once: it updates both, the timer first, then the base station; Reload every open tab once afterwards; Lap times in HDZero goggles: each lap and the gap to the best. Set it up under Settings, Pilots, on the pilot's row. Not tried with real goggles yet; The time of day without a GPS: it comes from the computer or phone that has the page open, and the page shows it and where it is from; A wrong lap in Practice can be taken out: tap it. It can be undone; Choose what the callouts say for each lap: name, lap time, difference to your best, new best (Settings, Callouts); The page tries to keep the screen on while laps are called. Not tried on a real phone yet; Two fixes for narrow phones; The next update after this one should take less time"
+  },
+  {
+   "version": "0.1.0-alpha.17+c5laptimer",
+   "id": "6b5bebd873b5aec3",
+   "commit": "adaedd73d055",
+   "date": "2026-12-22T12:29:42Z",
+   "notes": "Not tried on real hardware yet: fly a few test laps before you rely on it; Press Update once: it updates both, the timer first, then the base station; Reload every open tab once afterwards; Race on a phone: one press does one thing, New session must be held, and the laps are on screen during a race; Rounds by laps and finals show their time limit, and you can set it; Another phone no longer turns off a channel someone else uses; A session counts all its rounds, also after 32, and the final gets the right pilots; Best 3 in a row no longer counts laps from before and after a landing as one run; The page says when the timer has restarted, and keeps the laps under Earlier sessions; A long practice survives a reload; The page gives up a start it says has failed, and Start no longer locks up; Practice can be stopped and resumed; Shorter warnings, a simpler status panel, and the sound button beside the name; LED and beep settings are saved as you change them"
+  },
+  {
+   "version": "0.1.0-alpha.16+c5laptimer",
+   "id": "1e996da67cd16af5",
+   "commit": "783c68a0f414",
+   "date": "2026-12-22T09:53:04Z",
+   "notes": "Not tried on real hardware yet: fly a few test laps before you rely on it; This time the base station is updated first, then the timer. If it stops after the base station, press Update once more; Reload every open tab once afterwards; Every pilot has a channel of their own, and you change it right on the card in Practice; Race: choose the number of heats and the channels, move pilots between heats or press Shuffle. The timer switches to the race's channels when you press Start; Each channel has one colour, the same on the page and on the LEDs. Colours you have saved on the timer stay until you press Save LEDs; The start call is shorter: \"In less than 5.\", then the tone; With several tabs open, each callout is heard once, and a button mutes one device; From the next update on, one press updates both, the timer first"
+  },
+  {
+   "version": "0.1.0-alpha.15+c5laptimer",
+   "id": "f535a3a79317eaf6",
+   "commit": "9c529800aef0",
+   "date": "2026-12-22T00:30:43Z",
+   "notes": "Not tried on real hardware yet: do a few test laps before you rely on it; Update the base station first, then the timer; On a computer the status panel now grows up inside the sidebar, so it covers no lap times"
+  },
+  {
+   "version": "0.1.0-alpha.14+c5laptimer",
+   "id": "3d5eb4779174e965",
+   "commit": "4992dd50836a",
+   "date": "2026-12-22T00:02:07Z",
+   "notes": "Not tried on real hardware yet: do a few test laps before you rely on it; Update the base station first, then the timer; New status button: battery, link and LiveTime at a glance, and a row for each part of the timer when you open it; Clearer warnings, also when LiveTime drops out of a heat, the GPS is silent, or it is too cold or hot to charge"
+  },
+  {
+   "version": "0.1.0-alpha.13+c5laptimer",
+   "id": "5bd373bec1357ea6",
+   "commit": "b23bd33a8bf6",
+   "date": "2026-12-21T23:49:48Z",
+   "notes": "Not tried on real hardware yet: do a few test laps before you rely on it; Update the base station first, then the timer; Pilots who are here today, and heats that take turns when there are more pilots than channels; Callouts say which heat is up; A new page, with settings in groups and better contrast in sunlight; The page warns when the 5.8 GHz receiver has stopped and when the timer runs in safe mode; The timer can be restarted from Settings, but not while a round runs; Passes and channel changes are kept when LiveTime loses its connection for a short while; The timer finds a stopped LoRa radio by itself and starts it again"
+  },
+  {
+   "version": "0.1.0-alpha.12+c5laptimer",
+   "id": "fb530db7228e854a",
+   "commit": "a0b260584333",
+   "date": "2026-12-21T19:49:21Z",
+   "notes": "The backup voice is always English, also on a base station that held another pack"
+  },
+  {
+   "version": "0.1.0-alpha.11+c5laptimer",
+   "id": "a02cf32a87db50f5",
+   "commit": "14e1b7da60ba",
+   "date": "2026-12-21T19:38:51Z",
+   "notes": "The browser's own voice says the callouts, with an English voice pack as backup; The voice picker is gone"
+  },
+  {
+   "version": "0.1.0-alpha.10+c5laptimer",
+   "id": "1b08a0016ccd774e",
+   "commit": "673fdfb6fd18",
+   "date": "2026-12-21T19:25:53Z",
+   "notes": "Norwegian, Swedish and US English voice packs, picked on the page; Race announcements are spoken from the voice pack; The GPS voice suggestion is gone"
+  },
+  {
+   "version": "0.1.0-alpha.9+c5laptimer",
+   "id": "e99afc3c8abc0d7d",
+   "commit": "c5733b445e10",
+   "date": "2026-12-21T16:26:38Z",
+   "notes": "Norwegian lap callouts from a voice pack, downloaded once with internet and then offline; Pilot profiles with optional recorded names; Lap callouts and race announcements no longer talk over each other; GPS position in the timer status"
+  },
+  {
+   "version": "0.1.0-alpha.8+c5laptimer",
+   "id": "e11e2ab3ed4d2ee2",
+   "commit": "181ffd2826f3",
+   "date": "2026-12-21T16:05:57Z",
+   "notes": "Cyan rotating LED chase during firmware updates (hides lost-link blinks); updated web page with Practice/Race feedback and callouts"
+  },
+  {
+   "version": "0.1.0-alpha.7+c5laptimer",
+   "id": "8c2a26f00c67e51d",
+   "commit": "4e0724092658",
+   "date": "2026-12-21T15:50:37Z",
+   "notes": "Wait up to 10 s for charging to start so LEDs fade straight into green; livelier 3.2 s breathing"
+  },
+  {
+   "version": "0.1.0-alpha.6+c5laptimer",
+   "id": "8bde88e4039a61ce",
+   "commit": "f62dd71b86e0",
+   "date": "2026-12-21T15:20:45Z",
+   "notes": "Wake GPS automatically if a reset happens during battery rest; forward-compatible link status and protocol reporting"
+  },
+  {
+   "version": "0.1.0-alpha.5+c5laptimer",
+   "id": "aa2da3b901f30e9a",
+   "commit": "ab06607fc2bf",
+   "date": "2026-12-21T14:36:08Z",
+   "notes": "Wait for battery presence before fading in LEDs; updated web page"
+  },
+  {
+   "version": "0.1.0-alpha.4+c5laptimer",
+   "id": "ee1dd73544fcde71",
+   "commit": "b297a21bf61b",
+   "date": "2026-12-21T13:35:34Z",
+   "notes": "LED timing fixes, dark start, LEDs stay off on battery"
+  },
+  {
+   "version": "0.1.0-alpha.3+c5laptimer",
+   "id": "b699ff9bd99cdbc5",
+   "commit": "09e3686b26de",
+   "date": "2026-12-21T12:59:14Z",
+   "notes": "LED start fix; an update can start right after a file upload"
+  },
+  {
+   "version": "0.1.0-alpha.2+c5laptimer",
+   "id": "ac17174378d724eb",
+   "commit": "3b5da3c682d7",
+   "date": "2026-12-21T12:11:59Z",
+   "notes": "Recovers from a lost link during an update; LED fix"
+  }
+ ],
+ "delta_package": {
+  "package": "packages/d2fef93e99bb0e8d.deltas.c5u",
+  "bytes": 1529577,
+  "parts": [
+   {
+    "kind": "full",
+    "bytes": 954766
+   },
+   {
+    "kind": "delta",
+    "bytes": 268665,
+    "from": "3a5cea29baad5612"
+   },
+   {
+    "kind": "delta",
+    "bytes": 305550,
+    "from": "0e1fb4a8126c7d6e"
+   }
+  ]
+ },
+ "station": {
+  "version": "0.1.0-alpha.26+gate",
+  "id": "d2be32d1a8f4a837",
+  "commit": "53e67f401fc2",
+  "date": "2026-12-25T18:36:58Z",
+  "notes": "Coming from alpha.20: unplug the dongle and plug it in again before you update; It keeps the pilots and settings, so every page that is open shows the same; It follows up to four of your own timers at the same time, and changing between them does not drop the link; It moves a timer in use to the channel your other timers are on; A lap reaches the page sooner, since the dongle answers as soon as there is one; Its own Wi-Fi network is gone. The page is on USB as before; It sends to HDZero goggles with 17 dBm at most, before that up to 20. Not tried with real goggles yet; It uses less memory, and says so when there is too little; Many pages open at the same time no longer make each other lose answers; Known: beside another dongle a lap can come up some seconds late, and now and then more than 10. It is worse beside an older version, so update both. Simulated; Known: many connections that send only half a question can hold the page up for about a minute; Known: a restart just as it moves a timer to another channel can leave that timer silent for up to 10 minutes. It comes back by itself; Known: with several timers a lap shows a little later than with one: about 0.4 seconds with two, 0.7 with four. Simulated",
+  "protocol": 1,
+  "min_timer_protocol": 1,
+  "package": "packages/d2be32d1a8f4a837.c5u",
+  "bytes": 872904,
+  "history": [
+   {
+    "version": "0.1.0-alpha.26+gate",
+    "id": "d2be32d1a8f4a837",
+    "commit": "53e67f401fc2",
+    "date": "2026-12-25T18:36:58Z",
+    "notes": "Coming from alpha.20: unplug the dongle and plug it in again before you update; It keeps the pilots and settings, so every page that is open shows the same; It follows up to four of your own timers at the same time, and changing between them does not drop the link; It moves a timer in use to the channel your other timers are on; A lap reaches the page sooner, since the dongle answers as soon as there is one; Its own Wi-Fi network is gone. The page is on USB as before; It sends to HDZero goggles with 17 dBm at most, before that up to 20. Not tried with real goggles yet; It uses less memory, and says so when there is too little; Many pages open at the same time no longer make each other lose answers; Known: beside another dongle a lap can come up some seconds late, and now and then more than 10. It is worse beside an older version, so update both. Simulated; Known: many connections that send only half a question can hold the page up for about a minute; Known: a restart just as it moves a timer to another channel can leave that timer silent for up to 10 minutes. It comes back by itself; Known: with several timers a lap shows a little later than with one: about 0.4 seconds with two, 0.7 with four. Simulated"
+   },
+   {
+    "version": "0.1.0-alpha.20+gate",
+    "id": "c85b70adb810eeb5",
+    "commit": "3350cc45b94c",
+    "date": "2026-12-24T09:28:35Z",
+    "notes": "The page no longer loses the base station for some seconds when a browser leaves a connection open; The base station can be a game controller for a drone simulator and read an ExpressLRS radio by listening. It needs the radio board's version 7, and the radio set to 500 Hz LoRa. The link to the timer rests meanwhile; LiveTime gets the laps that were made while the base station restarted; The page is also at laptimer.local; It keeps what it was doing when it restarted by itself, to make faults easier to find; Joining the base station's own Wi-Fi has not been tried in this version. The page over USB does not use it; Pairing goes on by itself when the base station was away for a moment, and its colours blink in step with the timer; A timer with older firmware can be updated while another is in use: that one waits, still paired, and comes back by itself"
+   },
+   {
+    "version": "0.1.0-alpha.19+gate",
+    "id": "a0d17fe77740c643",
+    "commit": "9b2787265170",
+    "date": "2026-12-23T12:13:56Z",
+    "notes": "Not flown with yet; Press Update once: it updates both, the timer first; If its USB connection goes silent it restarts by itself, and is back in about 7 seconds; It takes in new firmware faster; The same new page as on the timer; Joining the base station's own Wi-Fi has not been tried in this version. The page over USB does not use it"
+   },
+   {
+    "version": "0.1.0-alpha.18+gate",
+    "id": "1b593a6f29a91966",
+    "commit": "2807bad37cd2",
+    "date": "2026-12-22T18:06:42Z",
+    "notes": "Not flown with yet; Press Update once: it updates both, the timer first; It sends lap times to HDZero goggles, once a pilot has them set up. Not tried with real goggles yet; It takes the time of day from the page when there is no GPS; It notes why it restarted; The same new page as on the timer"
+   },
+   {
+    "version": "0.1.0-alpha.17+gate",
+    "id": "bb2a5153d29c23d6",
+    "commit": "adaedd73d055",
+    "date": "2026-12-22T12:29:55Z",
+    "notes": "Not tried on real hardware yet; Press Update once: it updates both, the timer first; The same new page as on the timer: race fixes, shorter warnings and a simpler status panel"
+   },
+   {
+    "version": "0.1.0-alpha.16+gate",
+    "id": "fd52c8005477a67e",
+    "commit": "783c68a0f414",
+    "date": "2026-12-22T09:53:17Z",
+    "notes": "Not tried on real hardware yet; This time update the base station first, then the timer. If it stops after this one, press Update once more; The same new page as on the timer: heats, a channel for every pilot, and one colour per channel"
+   },
+   {
+    "version": "0.1.0-alpha.15+gate",
+    "id": "66e9f0a2b35e58ca",
+    "commit": "9c529800aef0",
+    "date": "2026-12-22T00:30:58Z",
+    "notes": "Not tried on real hardware yet; Update this first, then the timer; The same new status panel as on the timer"
+   },
+   {
+    "version": "0.1.0-alpha.14+gate",
+    "id": "a7f8e5f108f3cba1",
+    "commit": "4992dd50836a",
+    "date": "2026-12-22T00:02:20Z",
+    "notes": "Not tried on real hardware yet; Update this first, then the timer; The new status button and warnings, as on the timer; The page says when the base station's own radio has stopped"
+   },
+   {
+    "version": "0.1.0-alpha.13+gate",
+    "id": "2889938f71778016",
+    "commit": "b23bd33a8bf6",
+    "date": "2026-12-21T23:49:52Z",
+    "notes": "Not tried on real hardware yet; Update this first, then the timer; A base station that restarts during a race gets the passes it missed; Channel changes made while the timer is away are sent when it is back; A timer update that is broken off can go on where it stopped; A race that starts ends the wait for a timer update; The same new page as the timer, with pilots and heats"
+   },
+   {
+    "version": "0.1.0-alpha.12+gate",
+    "id": "bd86053ecad574c7",
+    "commit": "a0b260584333",
+    "date": "2026-12-21T19:49:21Z",
+    "notes": "The page replaces an older voice pack with the English backup voice"
+   },
+   {
+    "version": "0.1.0-alpha.11+gate",
+    "id": "4d52b664854e0ac5",
+    "commit": "14e1b7da60ba",
+    "date": "2026-12-21T19:38:51Z",
+    "notes": "The page speaks with the browser's own voice, with an English voice pack as backup; The voice picker and pack upload are gone"
+   },
+   {
+    "version": "0.1.0-alpha.10+gate",
+    "id": "7a0409e8b49edf0d",
+    "commit": "673fdfb6fd18",
+    "date": "2026-12-21T19:25:53Z",
+    "notes": "More room for timer updates, so they can send only the changes; The voice pack is installed again after this update, recorded pilot names are kept; The last timer update's log is kept across restarts; The LED blinks during updates"
+   },
+   {
+    "version": "0.1.0-alpha.9+gate",
+    "id": "05126c3470fde330",
+    "commit": "c5733b445e10",
+    "date": "2026-12-21T16:26:38Z",
+    "notes": "Offline voice pack and pilot clips kept on the base station (downloaded once with internet); Pilot profiles with optional recorded names; Norwegian lap callouts, queued behind race announcements; Timer update packages now up to 892 KB"
+   },
+   {
+    "version": "0.1.0-alpha.8+gate",
+    "id": "093ffc333ab82309",
+    "commit": "181ffd2826f3",
+    "date": "2026-12-21T16:05:57Z",
+    "notes": "Atomic race round snapshots (no Round undefined); snappy Practice/Race start feedback, tones and speech callouts; Firmware Check button, menu update dot and tighter card copy"
+   },
+   {
+    "version": "0.1.0-alpha.6+gate",
+    "id": "a7dec9d6f68f68fd",
+    "commit": "f62dd71b86e0",
+    "date": "2026-12-21T15:20:45Z",
+    "notes": "One unified Firmware card with paired base station then timer updates; protocol version checks and mismatch warning; forward-compatible link status"
+   },
+   {
+    "version": "0.1.0-alpha.5+gate",
+    "id": "5d661876af6e5792",
+    "commit": "ab06607fc2bf",
+    "date": "2026-12-21T14:36:08Z",
+    "notes": "Self-update from Settings; refuse updates during a race; faster timer version lookup; show race commands the timer did not confirm; tidier release notes"
+   }
+  ]
+ }
+}
