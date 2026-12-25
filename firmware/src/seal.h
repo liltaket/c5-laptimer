@@ -122,7 +122,7 @@ public:
     ~Timer() { unpair(); }
     void pair(const Pair& p, Random random, uint8_t says = 0);
     void unpair();
-    // From the next session on, which starts at once.
+    // From the next session on, which starts once the last packet is replied to.
     void says(uint8_t says);
     bool paired() const { return paired_; }
     bool inSession() const { return session_.on; }
@@ -140,7 +140,7 @@ private:
     Pair pair_;
     Random random_ = nullptr;
     uint8_t says_ = 0;
-    bool paired_ = false;
+    bool paired_ = false, renew_ = false;
     Session session_, next_;   // next_: said hello, no packet of it yet
     uint16_t counter_ = 0;     // of the last packet taken
     uint16_t acks_ = 0;        // of the last ack sent

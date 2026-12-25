@@ -1540,8 +1540,8 @@ static void guests(unsigned loss) {
             w.post(b, "do=find");
             CHECK(w.until(b, "\"state\":\"mine\",\"no\":null", pairing::kFindMs));   // to use, not to ask for again
             w.post(b, "do=cancel");
-            CHECK(has(w.api(b, "POST", "do=guest&id=00000007", 400), "has it already"));
-            CHECK(w.linked(b, t, 20000) && has(w.api(b, "POST", "do=stop", 400), "only its owner may"));
+            CHECK(w.linked(b, t, 20000) && has(w.api(b, "POST", "do=guest&id=00000007", 400), "has it already"));
+            CHECK(has(w.api(b, "POST", "do=stop", 400), "only its owner may"));
             // Only what a friend may, as the timer says too.
             CHECK(has(w.api(b, "POST", "action=start&timer=00000007", 400, "/api/ota"), "only its owner may"));
             for (const char* f : {"cmd=detect&mode=auto", "cmd=off", "cmd=clear", "cmd=name"}) CHECK(has(w.api(b, "POST", f, 400, "/api/cmd"), "only its owner may"));
@@ -1634,7 +1634,9 @@ struct Three {
         w.timers = {&t};
         w.lossPct = loss;
         w.post(a, "do=owner&name=Kim"), w.post(b, "do=owner&name=Alex"), w.post(c, "do=owner&name=Robin");
-        CHECK(w.pair(a, t) && w.linked(a, t, 60000));
+        bool linked = false;   // and again with packets lost
+        for (int i = 0; i < (loss ? 4 : 1) && !linked; ++i) w.pair(a, t), linked = w.linked(a, t, 60000);
+        CHECK(linked);
         for (const uint32_t end = w.now + 60000; w.now < end && t.store.owner != "Kim";) w.step();
         w.post(a, "do=cancel");   // "added" has been seen
     }

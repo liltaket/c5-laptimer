@@ -34,7 +34,7 @@ bool keptPass(uint16_t id, gate::Pass* out) {
     if (p) *out = *p;
     return p;
 }
-bool lent() { return false; }
+bool guest() { return false; }
 }  // namespace lora
 bool gps::toUtcUs(int64_t, int64_t*, uint32_t*) { return false; }
 bool ntp::utc(int64_t, int64_t*, uint32_t*) { return false; }

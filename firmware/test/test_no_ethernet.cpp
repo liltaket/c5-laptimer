@@ -123,7 +123,7 @@ namespace laprftcp {
 bool clientConnected() { return false; }
 size_t describe(char*, size_t) { return 0; }
 }
-namespace lora { bool lent() { return false; } }
+namespace lora { bool guest() { return false; } }
 namespace otaesp { bool linkConfirmed() { return false; } }
 namespace laplog {
 laps::Saved saved() { return {}; }

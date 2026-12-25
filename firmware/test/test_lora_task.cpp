@@ -644,7 +644,7 @@ static void paired() {
     source = hw::Source::Battery;
     const std::vector<uint8_t> was = stored;
     base.start(0x01020304, 3, ms());
-    step(), step();
+    for (int k = 0; k < 20 && base.state() != pairing::Base::State::Row; ++k) step();   // kEveryMs after the last one
     CHECK(base.state() == pairing::Base::State::Row && lora::paired(shown) && shown.look == pairing::Keeper::Look::None && leds::pairing == sig::Pairing::None);
     CHECK(base.add(2, ms()));
     timing::busyFor = 1;   // told again
@@ -654,9 +654,12 @@ static void paired() {
     CHECK(lora::paired(shown) && shown.guest && shown.made == 2 && !strcmp(shown.owner, "Kim") && !*shown.guestName);
     static seal::Base guest(gate::kDefaultNet);
     guest.pair(base.pair(), rng::fill);
-    // On both channels by turns, and mostly on the guest's.
+    // On both channels by turns, and mostly on the guest's, who is heard of now and then.
     int there = 0, here = 0;
-    for (int i = 0; i < 1000; ++i) run(100), here += chip.khz() == 2482600, there += chip.khz() == 2483200;
+    for (int i = 0; i < 1000; ++i) {
+        if (i % 300 == 0) hello(guest);
+        run(100), here += chip.khz() == 2482600, there += chip.khz() == 2483200;
+    }
     CHECK(here + there == 1000 && there >= 50 && there <= 80);
     // The guest runs races and gives itself a name; what lasts is the owner's.
     hello(guest);
@@ -697,6 +700,7 @@ static void paired() {
     CHECK(told.type == lorapkt::kTypeGateLent && !strcmp(told.lentTo, "Kim") && lora::paired(shown) && !shown.guest && !guestSettings);
     run(200);
     CHECK(shown.is == pairing::Keeper::Is::Owned && chip.khz() == 2483200 && stored == was);
+    run(pairing::kWasMs);   // told so until then
     n = guest.hello(out, sizeof out);
     CHECK(hears(out, n).empty());
     pairedBase = &sealed;
