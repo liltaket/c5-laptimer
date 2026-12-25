@@ -115,7 +115,7 @@ void Pairs::use(unsigned place) {
     pauseMs_ = 0;
     newly_ = true;
     if (followed) lookedFrom_ = link_.silent();   // on its own channel so far
-    else if (paired()) link_.pair(held_[place].record.pair, random_);
+    else if (paired()) link_.pair(held_[place].record.pair, random_, held_[place].record.id);
     else link_.unpair();
 }
 
@@ -143,6 +143,13 @@ void Pairs::begin(uint32_t nowMs) {
                 if (!pairing::goodName(text)) text[0] = 0;
         }
         crypto_wipe(stored, sizeof stored);
+    }
+    // One added, whose pair was stored and this one not removed.
+    const unsigned done = pending().is == Held::Is::Good ? placeOf(pending().record.id) : kTimers;
+    if (done < kTimers && held_[done].record.pair.net == pending().record.pair.net &&
+        !crypto_verify32(held_[done].record.pair.key, pending().record.pair.key)) {
+        keep_.save(kPending, nullptr, 0);
+        pending().clear();
     }
     // One that cannot be read is not passed over for another: that is for
     // whoever sees it to decide.
@@ -215,8 +222,8 @@ void Pairs::follow(uint32_t nowMs) {
             // it. The new one is followed beside it.
             const unsigned was = paired() ? use_ : aside_;
             const bool stays = was < kTimers && was != k && linked_;
-            keep_.save(kPending, nullptr, 0);
-            if (!stays) keep_.saveUse((uint8_t)k);
+            keep_.save(kPending, nullptr, 0);   // still there after a restart: begin() sees that it is done
+            if (!stays && !keep_.saveUse((uint8_t)k)) why_ = "the timer is added, but the base station could not store that it is the one in use: choose it again";
             held_[k].clear();
             held_[k] = pending();
             pending().clear();
@@ -593,6 +600,7 @@ const char* Pairs::act(const char* form, const char* hold, uint32_t nowMs) {
     if (!is("add") && !is("find") && !is("blink") && !is("use") && !is("aside") && !is("take") && !is("forget"))
         return "need do=find, blink, add, cancel, use, aside, take, forget, name or owner";
     if (!hold) hold = link_.raceHold(nowMs);
+    if (!hold && others_ && !is("use")) hold = others_->raceHold(nowMs);
     if (hold) return hold;
     if (adding_) return "a timer is still being added";
     if (forgetting_ || taking_) return "the timer is still being asked";

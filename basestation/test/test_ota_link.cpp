@@ -287,6 +287,7 @@ struct Air {
         store.b = package;
     }
     uint32_t airMs(const air::Modulation& m, size_t n) const { return air::airtimeUs(m, n) / 1000 + 1; }
+    bool modemStuck = false;   // it does not confirm the modulation it is told
     bool lost(const Packet& p) {
         if (p.lost || deaf || (deafFast && !(p.mod == air::kModulation))) return true;
         return lossPct && rnd() % 100 < lossPct;
@@ -306,7 +307,7 @@ struct Air {
             modemSwitching = true;
             modemAt = now + kModemMs;
         }
-        if (modemSwitching && now >= modemAt) {
+        if (modemSwitching && now >= modemAt && !modemStuck) {
             modemSwitching = false;
             modem = updater.modemWanted();
             modemKhz = wantKhz;
@@ -395,7 +396,10 @@ struct Air {
     std::string api(const char* method, const char* form, const char* path = "/api/ota") {
         char out[8192];
         size_t len;
-        base::Gate{link, updater, pairs, crew}.api(method, path, form, false, false, now, out, sizeof out, &len);
+        std::string whole = form;   // as the page: for the timer it means
+        char id[20];
+        if (link.timerId()) snprintf(id, sizeof id, "%stimer=%08lX", whole.empty() ? "" : "&", (unsigned long)link.timerId()), whole += id;
+        base::Gate{link, updater, pairs, crew}.api(method, path, whole.c_str(), false, false, now, out, sizeof out, &len);
         return std::string(out, len);
     }
 };
@@ -1204,6 +1208,35 @@ struct Own {
     }
 };
 
+// The modem does not come back to the link's modulation when every piece is
+// there: the update ends, and goes on once the modem answers again.
+static void testModemStuck() {
+    for (const bool comesBack : {true, false}) {
+        Timer t(2450);
+        Air a(t);
+        loadAndStart(a);
+        toStep(a, Step::Verify);
+        a.modemStuck = true;
+        a.run(base::Updater::kVerifyMs - 1000);
+        CHECK(a.updater.active());
+        a.run(2000);
+        CHECK(a.updater.step() == Step::Failed && a.updater.error() && !strcmp(a.updater.error(), "the modem did not switch its modulation"));
+        if (!comesBack) {
+            a.run(base::Updater::kHoldMs + 5000);
+            CHECK(has(a.api("GET", ""), "\"active\":false") && t.flash.image != newImage);
+            a.modemStuck = false;
+            a.run(120000);
+            CHECK(a.link.linkUp(a.now) && !a.link.paused());
+            continue;
+        }
+        a.modemStuck = false;
+        a.run(3000);
+        CHECK(has(a.api("POST", "action=start"), "\"ok\":true"));
+        a.runUpdate(400000);
+        CHECK(a.updater.step() == Step::Done && t.flash.image == newImage);
+    }
+}
+
 // The timer's trial is as long as without it, and the base station starts
 // its own image only once the timer's is kept.
 static void testOwnImageBeside() {
@@ -1383,6 +1416,7 @@ int main() {
         testCrowded();
         if (!p) testPairAside();
         testAnotherTimer();
+        testModemStuck();
         testOwnImageBeside();
         testOwnImageDropped();
         testOwnImageRefused();
