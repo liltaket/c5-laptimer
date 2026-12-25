@@ -79,7 +79,7 @@ function renderPanel() {
   renderHeats();
   P.dataset.rx = receiverDown();
   const S = session(), f = fmtNow(), linked = online(), lt = st?.timer?.laprf, ltRace = !!lt?.race, cur = S.rounds.at(-1);
-  const nextN = (cur?.n || 0) + 1, name = roundSay(cur), nextHeat = heatsOn() ? `heat ${heatName(prefs.heatNext)}` : "", busyAct = raceSent && raceSent.act !== "session" ? raceSent : null;
+  const nextN = (cur?.n || 0) + 1, name = roundSay(cur), no = startNot(), nextHeat = heatsOn() ? `heat ${heatName(prefs.heatNext)}` : "", busyAct = raceSent && raceSent.act !== "session" ? raceSent : null;
   const ltLine = (lt?.client ? `<p class="lt"><i></i>${ltRace ? "LiveTime is running a race" : "LiveTime connected"}</p>` : "") + lostLine("race") + lostLine("seat");
   const stat = (k, id, v = "") => `<div class="sb-stat ${id === "p-fast" ? "fastest" : ""}"><span class="sb-k">${k}</span><b class="t" ${id ? `id="${id}"` : ""}>${v}</b></div>`;
   const clock = (dot, k) => `<div class="sb-clock"><span class="sb-k">${dot ? `<i class="dot ${dot}"></i>` : ""}<span id="p-state">${k}</span></span><b class="t" id="p-clock"></b></div>`;
@@ -103,9 +103,9 @@ function renderPanel() {
       <b class="w">${w?.n ? `<span>${esc(w.p.name)}</span> ${over ? "wins" : "led"}` : "No laps timed"}</b></div>
       ${w?.n ? stat("Laps", "", `${w.n}<small>in ${mmss(w.total)}</small>`) + stat("Fastest lap", "p-fast") : `<p class="sb-hint">Check the <a href="#settings" data-sec="channels">channels in Settings</a>.</p>`}`
     : waiting ? clock("wait", `Round ${nextN}${nextHeat ? `, ${nextHeat},` : ""} starts in`)
-    : clock("", flying() ? "Waiting" : tieStep() === "forgetting" ? "Forgetting a timer" : !linked ? noLink() : safeMode() ? "The timer is in safe mode" : receiverDown() ? "The 5.8 GHz receiver has stopped" : ltRace ? "LiveTime is running a race" : !raceSeats().length ? "No channels on" : "Ready")
+    : clock("", flying() ? "Waiting" : tieStep() === "forgetting" ? "Forgetting a timer" : !linked ? noLink() : safeMode() ? "The timer is in safe mode" : receiverDown() ? "The 5.8 GHz receiver has stopped" : ltRace ? "LiveTime is running a race" : no ? esc(no) : !raceSeats().length ? "No channels on" : "Ready")
       + stat("Pilots", "", heatsOn() ? `${placed().length}<small>in ${prefs.heats.length} heats</small>` : Object.keys(heatWho(0)).length) + stat("Start tone", "", `${f.delay_min === f.delay_max ? f.delay_min : `${f.delay_min}–${f.delay_max}`} s<small>after Start</small>`);
-  const canStart = linked && !receiverDown() && raceNeeds().length && !ltRace && !busyAct && !startWait, starting = busyAct?.act === "start";
+  const canStart = linked && !no && !receiverDown() && raceNeeds().length && !ltRace && !busyAct && !startWait, starting = busyAct?.act === "start";
   const qualified = !waiting && S.rounds.some(r => !r.final && r.end_ms != null && !discarded(r));
   if (!finalLaps) finalLaps = f.laps;
   if (racePop === "final" && !qualified) racePop = null;

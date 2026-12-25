@@ -179,7 +179,7 @@ function tickCards(of) {
       g.beginPath(); g.arc(x(at), y(p.peak), 4.5, 0, 7); g.fillStyle = c; g.fill(); g.lineWidth = 2; g.strokeStyle = color("--bg"); g.stroke();
     }
   }
-  if ($("sigp")) morph($("sigp"), resting() ? `The timer rests to save power, so the levels stand still. A video transmitter turned on at the gate wakes it. <a href="#settings" data-sec="saving">Power saving</a>` : `Each pilot's video signal at the gate, in dB over its quiet level. A pass counts when it rises above the line. ${auto ? `The timer sets the line.${of ? "" : ` Change that in ${toSettings("detect", "Detection")}.`}` : "Drag the line to set the trigger."}`);
+  if ($("sigp")) morph($("sigp"), resting() ? `The timer rests to save power, so the levels stand still. A video transmitter turned on at the gate wakes it.${theirs() ? "" : ` <a href="#settings" data-sec="saving">Power saving</a>`}` : `Each pilot's video signal at the gate, in dB over its quiet level. A pass counts when it rises above the line. ${auto ? `The timer sets the line.${of || theirs() ? "" : ` Change that in ${toSettings("detect", "Detection")}.`}` : "Drag the line to set the trigger."}`);
 }
 // Drag the trigger line: anywhere on the scope with a mouse, by its handle with a finger (so the page still scrolls).
 document.addEventListener("pointerdown", e => {

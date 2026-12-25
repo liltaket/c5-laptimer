@@ -6,7 +6,7 @@ const dayPages = () => [["pilots", "Pilots"], ["callouts", "Callouts"],
   ...(direct() ? [["timer", "Timer"], ["dongle", "Dongle"]] : [timerPage(), ...(simPage() ? [["sim", "Simulator"]] : []), ["update", "Update"]])];
 // What nobody needs on an ordinary day is shown with Expert on (prefs.expert), and is .xp in the pages above. Hidden never
 // means changed: what is set stays, and hiddenSays() tells of it. A link to something hidden shows all until Settings is left.
-const expertPages = () => [["channels", "Channels"], ["detect", "Detection"], ["race", "Race"], ...(direct() && noBatt(power()) ? [] : [["power", "Power"]]), ...(direct() ? [["system", "System"]] : [])];
+const expertPages = () => [["channels", "Channels"], ...(theirs() ? [] : [["detect", "Detection"]]), ["race", "Race"], ...(direct() && noBatt(power()) || theirs() ? [] : [["power", "Power"]]), ...(direct() ? [["system", "System"]] : [])];
 let lentExpert = false;
 const expert = () => prefs.expert || lentExpert, allPages = () => [...dayPages(), ...expertPages()], setPages = () => expert() ? allPages() : dayPages();
 const pageOf = id => ({start: "race", saving: "power", leds: "timer", restart: direct() ? "system" : "power", battery: direct() ? "timer" : "link", course: "link", share: direct() ? "system" : "link", pair: direct() ? "dongle" : "link"})[id] || id;
@@ -14,9 +14,9 @@ const isHidden = id => !expert() && (id === "leds" || id === "share" || !dayPage
 // What is set to something of its own where it is not seen now, and matters for the laps or the battery.
 function hiddenSays() {
   const D = st?.detect, pw = setNow("power"), sv = setNow("saving"), says = (sec, text) => `<a href="#settings" data-sec="${sec}">${text}</a>`;
-  return expert() ? "" : [unsent() && says("channels", "Channel changes not sent"), D && D.mode !== "manual" && says("detect", `Detection: ${MODES[D.mode]?.[0] ?? D.mode}`),
-    !noBatt(power()) && pw && !pw.charge && says("power", "Charging is off"),
-    !noBatt(power()) && sv && !sv.rest && says("saving", "Never rests when idle")].filter(Boolean).join("");
+  return expert() ? "" : [unsent() && says("channels", "Channel changes not sent"), !theirs() && D && D.mode !== "manual" && says("detect", `Detection: ${MODES[D.mode]?.[0] ?? D.mode}`),
+    !theirs() && !noBatt(power()) && pw && !pw.charge && says("power", "Charging is off"),
+    !theirs() && !noBatt(power()) && sv && !sv.rest && says("saving", "Never rests when idle")].filter(Boolean).join("");
 }
 function flipExpert() {
   prefs.expert = !expert(); lentExpert = false; savePrefs();
@@ -56,9 +56,9 @@ function pageSum(id) {
     case "race": return reading ? "" : `Start tone after ${f.delay_min}–${f.delay_max} s`;
     case "callouts": return c.on ? LAP_SAYS.filter(([k]) => c[k]).map(([, t], i) => i ? t.toLowerCase() : t).join(", ") || "Only the chime" : "Off";
     case "power": { if (noBatt(p)) return ""; const c = setNow("power"), s = setNow("saving"); return [c && (c.charge ? `${c.max_ma} mA` : "Charging off"), s && (s.rest ? `rest ${s.rest_min} min` : "never rests")].filter(Boolean).join(", "); }
-    case "link": { const t = inUse(), n = crewSum(); return n ? n.n === n.of ? `${n.n} connected` : `${n.n} of ${n.of} connected` : t ? esc(t.lent ? `Lent to ${lentTo(t)}` : tieName(t)) : ties?.state === "damaged" ? "Cannot be read" : st?.link || flying() ? linkQuality(st?.link).word : ""; }
+    case "link": { const t = inUse(), n = crewSum(); return n ? n.n === n.of ? `${n.n} connected` : `${n.n} of ${n.of} connected` : t ? esc(t.guest ? guestSay(t.guest) : tieName(t)) : ties?.state === "damaged" ? "Cannot be read" : st?.link || flying() ? linkQuality(st?.link).word : ""; }
     case "sim": return flying() ? simWord() : sim == null ? "" : simOld() ? "Needs newer firmware" : "Off";
-    case "dongle": return !ties ? "" : ties.lent ? `Lent to ${esc(lentTo(ties))}` : ties.state === "damaged" ? "Cannot be read" : ties.state === "paired" ? esc(ties.owner || "Paired") : "Not paired";
+    case "dongle": return !ties ? "" : ties.state === "damaged" ? "Cannot be read" : ties.state === "paired" ? esc(ties.owner || "Paired") : "Not paired";
     case "update": return upEarly() ? "Updated" : !direct() && upRuns() ? "Updating…" : fwHasUpdate() ? "Update available" : stUpToDate() && tmUpToDate() ? "Up to date" : listOld() ? "Newer than listed" : stTest() || tmTest() ? "Test build" : "";
     case "timer": return !p ? "" : noBatt(p) ? SOURCE[p.source] || "" : battWords(p).word;
     case "system": return !st ? "" : safeMode() ? "Safe mode" : receiverDown() ? "Receiver stopped" : st.scanning ? "Receiver scanning" : "No channel on";

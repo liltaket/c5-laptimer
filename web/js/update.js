@@ -93,7 +93,7 @@ const stUpToDate = () => !!(stn?.firmware && pub?.station && stn.firmware.id ===
 const stEstS = () => pub?.station ? 5 + pub.station.bytes / ST_RATE : 20;
 // After the timer: what is left when it writes its image beside the timer's last steps.
 const stAfterS = () => stn?.firmware?.beside && !stationFirst() ? Math.max(5, stEstS() - UP_PHASES[3][2] - UP_PHASES[4][2]) : stEstS();
-const tmDiff = () => !!(pub && ota?.timer && !inUse()?.borrowed && !ota.timer.update_mode && ota.timer.id !== pub.id);
+const tmDiff = () => !!(pub && ota?.timer && !theirs() && !ota.timer.update_mode && ota.timer.id !== pub.id);
 function upNewer() { return !!(tmDiff() && upKnown(ota.timer.id)); }
 const tmTest = () => !!(tmDiff() && !upKnown(ota.timer.id));
 const tmUpToDate = () => !!(pub && ota?.timer && !ota.timer.update_mode && !ota.timer.on_trial && ota.timer.id === pub.id);
@@ -309,7 +309,7 @@ function upHero() {
   if (!t) return hero("Firmware", "Asking…", "wait", "Waiting for the timer.");
   if (!pub) return hero("Firmware", pubWhy === "Could not reach GitHub" ? "Offline" : "Nothing new", "wait",
     pubWhy === "Could not reach GitHub" ? "No internet here. A file works too." : `${esc(pubWhy)}.`);
-  if (inUse()?.borrowed && t.id !== pub.id) return hero("Dongle", "Up to date", "good", "The timer is borrowed: only its owner updates it.");
+  if (theirs() && t.id !== pub.id) return hero("Dongle", "Up to date", "good", `Only its owner updates ${esc(tieName(inUse()))}.`);
   return hero("Firmware", "Up to date", "good", `Running ${vShort(pub.version)}.`);
 }
 function upFacts() {

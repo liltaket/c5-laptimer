@@ -4,8 +4,9 @@
 const PAST_STEP = 6, PAST_APART = 3 * 3600000;   // so many are shown at a time; so long a silence ends a session
 let past = {}, pastFor = null, pastBusy = false, pastAt = -Infinity, pastOpen = false, pastShow = PAST_STEP, pastSel = "", pastAsk = false, pastCut = null;   // past: {state: "ok", "none" or "broken", saved, recs, more}; pastCut: {area, at, sent}, cleared here up to that place, sent: the dongle has it
 async function getSaved(before) {
+  if (theirs()) return null;
   const of = timerId(), r = await fetch(`/api/laps${before == null ? "" : `?before=${before}`}`, {cache: "no-store", signal: AbortSignal.timeout(READ_MS)});
-  if (r.status === 404 || r.status === 400) return null;   // older firmware, or a timer that is lent
+  if (r.status === 404 || r.status === 400) return null;   // older firmware
   if (!r.ok) throw Error(r.statusText);
   const got = await r.json(); if ((got.timer_id ?? null) !== of) throw Error("of another timer"); for (const x of got.laps || []) if (x.boot != null) x.boot = startOf(of, x.boot);
   const cut = got.saved?.clearing && pastCut?.area === got.saved.area ? pastCut.at : 0;
@@ -94,7 +95,7 @@ const pastRows = d => d.rounds.length ? sessionView({rounds: d.rounds, format: {
   : practiceOf(d).rows.filter(r => r.lapAt.length).map(r => ({p: r.p, n: r.lapAt.length, best: bestOf(r.lapAt.map(l => l.unsure ? 0 : l.ms))})).sort((a, b) => (a.best || 1e12) - (b.best || 1e12));
 function pastItem(d) {
   const laps = n => `${n} lap${n === 1 ? "" : "s"}`, t = pastWhen(d), open = pastSel === d.key, rs = d.rounds.filter(r => !r.off).length, loose = d.rounds.length ? practiceOf(d.loose)?.laps : 0, first = rs && sessionView({rounds: d.rounds, format: {rank: d.rank}}, archCtx(d)).rows[0];
-  const what = [d.rounds.length ? `${rs} round${rs === 1 ? "" : "s"}` : `${d.lent ? "Lent out" : "Practice"}, ${laps(practiceOf(d).laps)}`, loose ? `${loose} other lap${loose === 1 ? "" : "s"}` : "", first?.pos ? `${esc(pastWho(first.p))} first` : ""].filter(Boolean).join(", ");
+  const what = [d.rounds.length ? `${rs} round${rs === 1 ? "" : "s"}` : `${d.lent ? "A friend" : "Practice"}, ${laps(practiceOf(d).laps)}`, loose ? `${loose} other lap${loose === 1 ? "" : "s"}` : "", first?.pos ? `${esc(pastWho(first.p))} first` : ""].filter(Boolean).join(", ");
   const rows = open ? pastRows(d) : [], fast = bestOf(rows.map(r => r.best));
   return `<li><button class="pt-open" data-past="${esc(d.key)}" aria-expanded="${open}"><span>${t == null ? "Date unknown" : new Date(t).toLocaleString("en-GB", {dateStyle: "medium", timeStyle: "short"})}</span><span>${what}${d.cut ? `<em>some missing</em>` : ""}</span></button><button class="btn" data-arch="${esc(d.key)}" aria-label="Save as CSV">CSV</button>
     ${open ? `<ol>${rows.map(r => `<li>${chip(r.p.seat, r.p.mhz)}<b>${given(r.p) || UNKNOWN_CUT}</b><span class="t">${laps(r.n)}</span><span class="t ${r.best && r.best === fast ? "fast" : ""}">${sec(r.best)}</span></li>`).join("") || `<li><span>No laps timed</span></li>`}</ol>` : ""}</li>`;

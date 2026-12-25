@@ -148,7 +148,7 @@ Pairing (/api/pair) is in mock_pair.py, which lists the scenes. A new one of the
 fails, and how long the row stands:
 
     curl -X POST 'http://localhost:8081/mock/pair?scene=many'
-    curl -X POST 'http://localhost:8081/mock/pair?fail=exchanging&why=the+timer+does+not+answer'   # or adding, taking, forgetting
+    curl -X POST 'http://localhost:8081/mock/pair?fail=exchanging&why=the+timer+does+not+answer'   # or adding, joining, stopping, forgetting
     curl -X POST 'http://localhost:8081/mock/pair?row_s=5'
     curl -X POST 'http://localhost:8081/mock/pair?old_row=1'   # firmware that does not say how long the row has been shown
     curl -X POST 'http://localhost:8081/mock/pair?restart=1'
@@ -160,12 +160,15 @@ fails, and how long the row stands:
     curl -X POST 'http://localhost:8081/mock/pair?empty=1'     # nobody flies at the next timer, from its first moment
     curl -X POST 'http://localhost:8081/mock/pair?aside_s=20'  # how long the timer in use waits for it (do=aside)
     curl -X POST 'http://localhost:8081/mock/pair?picture=0'   # the timer's picture cannot be loaded
+    curl -X POST 'http://localhost:8081/mock/pair?friend=alone'   # Kalle has left his timer; or owner, flew (&wait_s=240), guest, round, link, old. owner while it is used: Kalle is back
+    curl -X POST 'http://localhost:8081/mock/pair?guest=Alex&round=1'   # Alex uses the timer in use, and has a round; guest= : no more
+    curl -X POST 'http://localhost:8081/mock/pair?start=flew&wait_s=60'   # why Start cannot be pressed; 1: it can
 
-and the timer's own: somebody's dongle that asks it for a row, then adds it or not; whose it is, and who has borrowed it:
+and the timer's own: somebody's dongle that asks it for a row, then adds it or not; whose it is, and the friend who uses it:
 
     curl -X POST 'http://localhost:8080/mock/pair?by=Kalle'
     curl -X POST 'http://localhost:8080/mock/pair?add=1'
-    curl -X POST 'http://localhost:8080/mock/pair?owner=Kalle&kept=1&lent=Alex'
+    curl -X POST 'http://localhost:8080/mock/pair?owner=Kalle&guest=Alex'
 
 The simulator (/api/sim) is in mock_sim.py. What the handset does (following, nothing, unmatched, lost, other_rate,
 no_receiver, no_radio), the controller taken away so that the next start takes the dongle's restart, why it is refused
@@ -248,8 +251,11 @@ LIVE_RELOAD = b"""<script>{let v=null;setInterval(async()=>{try{const t=await (a
 if(v!==null&&t!==v)location.reload();v=t}catch(e){}},700)}</script>
 """
 # What a Board has of the base station: the rest is the timer's, and each timer has its own.
-STATIONS = ("lock", "clips", "pack", "hw", "gate", "held_asks", "held_most", "asked", "pair", "others", "runs", "offline_until", "quiet_until", "goggles", "old_goggles", "kept", "course", "sim", "idle", "old_detect", "dropped")
+STATIONS = ("lock", "no_start", "clips", "pack", "hw", "gate", "held_asks", "held_most", "asked", "pair", "others", "runs", "offline_until", "quiet_until", "goggles", "old_goggles", "kept", "course", "sim", "idle", "old_detect", "dropped")
 BOOT_S = 227          # the board has been up this long when the mock starts
+
+
+OWNERS, ONLY_OWNER = ("power", "saving", "detect", "calibrate", "restart", "poweroff"), "only its owner may"   # what a friend cannot do with a timer
 
 
 def lost_text(what, why, seat=""):
@@ -316,6 +322,7 @@ class Board:
         self.gps_state = None   # /mock/gps: fix, search, setup or silent; None: a fix after a minute
         self.gps_t0 = time.monotonic()
         self.stuck = False      # /mock/safe?on=stuck: the next cmd=restart never comes back
+        self.no_start = None    # /mock/pair?start=flew: why Start cannot be pressed
         self.others = {}        # the timers that it has followed, by id: what is their own (own)
         self.boot()
 
@@ -382,7 +389,7 @@ class Board:
         use = self.pair.use
         if id == use:
             return True
-        if not self.course.follow or not any(t["id"] == id and not t.get("lent") for t in self.pair.timers):
+        if not self.course.follow or not any(t["id"] == id and not t["guest"] for t in self.pair.timers):
             return False
         if id not in self.others:
             self.others[use] = self.own()
@@ -390,6 +397,15 @@ class Board:
             self.others[id] = self.own()
             vars(self).update(self.others.pop(use))
         return True
+
+    def start_now(self):
+        """/api/timers: (start, start_why, start_wait_s) of the one in use."""
+        return self.no_start or ((False, "round", None) if self.session.state != "idle" else (True, None, None))
+
+    def theirs(self, id=None):
+        """That timer, or the one in use, is a friend's."""
+        t = self.pair.held(id or self.pair.use) if self.gate else None
+        return bool(t) and not t["mine"]
 
     def heard(self, id):
         """Whether one beside the one in use is heard (/mock/timers?id=&up=0)."""
@@ -1087,7 +1103,8 @@ class Handler(BaseHTTPRequestHandler):
             if b.sim.on:
                 return self.sim_busy()
             with b.lock:
-                self.send(200, json.dumps(b.course.followed(b.pair.timers, b.pair.use, {b.pair.use: (b.run, b.base_run), **{id: (o["run"], o["base_run"]) for id, o in b.others.items()}})))
+                b.pair.follow()
+                self.send(200, json.dumps(b.course.followed(b.pair.timers, b.pair.use, {b.pair.use: (b.run, b.base_run), **{id: (o["run"], o["base_run"]) for id, o in b.others.items()}}, b.pair.others(), b.pair.back_now(), b.start_now())))
         elif path == "/api/kept" and b.gate and not b.kept.old:
             with b.lock:
                 if b.kept.fail == "damaged":
@@ -1098,6 +1115,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/pair":
             with b.lock:
                 self.send(200, json.dumps(b.pair.json()))
+        elif path in ("/api/modes", "/api/laps") and b.theirs():
+            self.ok(False, ONLY_OWNER)
         elif path == "/api/modes" and b.modes.kind != "old":
             code, text = b.modes.answer(int(parse_qs(url.query).get("before", ["-1"])[0]))
             self.send(code, text.replace("{", f'{{"timer_id":{json.dumps(b.pair.use)},', 1) if b.gate and code == 200 else text)
@@ -1273,7 +1292,7 @@ class Handler(BaseHTTPRequestHandler):
                 said = b.sim.mock({k: v[0] for k, v in parse_qs(url.query).items()})
             return self.send(200, said + "\n", "text/plain")
         if path == "/mock/pair":
-            q = {k: v[0] for k, v in parse_qs(url.query).items()}
+            q = {k: v[0] for k, v in parse_qs(url.query, keep_blank_values=True).items()}
             with b.lock:
                 p = b.pair
                 if b.gate:
@@ -1288,16 +1307,22 @@ class Handler(BaseHTTPRequestHandler):
                         p.step, p.why, p.found = "idle", None, []
                     if "fail" in q:
                         p.fail = {q["fail"]: q.get("why", mock_pair.NOT_ANSWERED)}
-                    for k in ("find_s", "key_s", "row_s", "add_s", "take_s", "aside_s", "hear_s"):
+                    for k in ("find_s", "key_s", "row_s", "add_s", "join_s", "stop_s", "aside_s", "hear_s"):
                         setattr(p, k, float(q.get(k, getattr(p, k))))
                     p.same_boot = q.get("same_boot", str(int(p.same_boot))) == "1"
                     p.empty = q.get("empty", str(int(p.empty))) == "1"
                     p.no_id = q.get("no_id", str(int(p.no_id))) == "1"
+                    if "friend" in q:
+                        p.friend(None if q["friend"] == "alone" else q["friend"], int(q["wait_s"]) if "wait_s" in q else None)
+                    if "guest" in q and p.use:   # nobody: the friend is done
+                        p.held(p.use)["guest"] = {"by": q["guest"], "round": q.get("round") == "1"} if q["guest"] else p.leaves(p.use)
+                    if "start" in q:
+                        b.no_start = None if q["start"] == "1" else (False, q["start"], int(q["wait_s"]) if "wait_s" in q else None)
                 else:
                     if "owner" in q:
-                        p.state, p.owner, p.kept, p.lent = "paired", q["owner"], q.get("kept") == "1", {"to": q["lent"]} if "lent" in q else None
+                        p.state, p.owner, p.guest = "paired", q["owner"], {"by": q["guest"]} if "guest" in q else None
                     if "state" in q:   # unpaired or damaged
-                        p.state, p.owner, p.lent, p.erased = q["state"], "", None, q.get("erased") == "1"
+                        p.state, p.owner, p.guest, p.erased = q["state"], "", None, q.get("erased") == "1"
                     if "by" in q:
                         p.exchange(q["by"])
                     if "add" in q:
@@ -1418,6 +1443,8 @@ class Handler(BaseHTTPRequestHandler):
             of = self.form().get("timer") if b.gate and path in ("/api/laps", "/api/splits", "/api/ota", "/api/goggles", "/api/time") else None
             if of is not None and of != b.pair.use:
                 return self.other_timer("another timer is in use now")
+            if path in ("/api/laps", "/api/ota") and b.theirs():
+                return self.ok(False, ONLY_OWNER)
             if path == "/api/laps" and b.laps.kind != "old":
                 f = self.form()
                 if b.gate and b.pair.use and not of:
@@ -1443,6 +1470,8 @@ class Handler(BaseHTTPRequestHandler):
                 id = f.pop("timer", use)
                 if not b.follows(id):
                     return self.other_timer("no such timer is followed now")
+                if f.get("cmd") in OWNERS and b.theirs(id):
+                    return self.ok(False, ONLY_OWNER)
                 if id == use:
                     return self.cmd(f)
                 b.swap(id, use)
