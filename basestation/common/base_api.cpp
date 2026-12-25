@@ -540,8 +540,8 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
     uint32_t n = first;
     for (; n < nextN_ && shown < kPassesPerAnswer; ++n, ++shown) {
         const StoredPass& s = *pass(n);
-        j.add("%s{\"n\":%lu,\"boot\":%u,\"id\":%u,\"seat\":%u,\"ms\":%lu,\"peak\":%u}", shown ? "," : "",
-              (unsigned long)n, s.boot, s.id, s.seat, (unsigned long)s.ms, s.peak);
+        j.add("%s{\"n\":%lu,\"boot\":%u,\"id\":%u,\"seat\":%u,\"ms\":%lu,\"peak\":%u%s}", shown ? "," : "",
+              (unsigned long)n, s.boot, s.id, s.seat, (unsigned long)s.ms, laprf::levelOf(s.peak), s.peak & laprf::kDoubt ? ",\"doubt\":1" : "");
     }
     j.add("],\"next\":%lu}", (unsigned long)(n - 1));
     if (j.full) return reply(500, "{\"ok\":false,\"error\":\"answer too long\"}", out, cap, len);

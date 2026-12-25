@@ -3,6 +3,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 
+#include "laprf_usb.h"
 #include "wall_time.h"
 
 namespace lapjson {
@@ -34,8 +35,9 @@ size_t record(laps::Place at, const laps::Record& r, char* out, size_t cap) {
     const unsigned long place = at, ms = r.ms;
     switch (r.kind) {
         case laps::Kind::Pass:
-            return print(out, cap, "{\"at\":%lu,\"boot\":%u,\"n\":%u,\"seat\":%u,\"ms\":%lu,\"peak\":%u,\"mhz\":%u}", place, r.start, r.number,
-                         r.low, ms, laps::peakOf(r), laps::mhzOf(r));
+            return print(out, cap, "{\"at\":%lu,\"boot\":%u,\"n\":%u,\"seat\":%u,\"ms\":%lu,\"peak\":%u,\"mhz\":%u%s}", place, r.start, r.number,
+                         r.low, ms, laprf::levelOf(laps::peakOf(r)), laps::mhzOf(r),
+                         laps::peakOf(r) & laprf::kDoubt ? ",\"doubt\":1" : "");
         case laps::Kind::RoundStart: {
             const racelogic::Round round = laps::roundOf(r);
             return print(out, cap,

@@ -9,6 +9,7 @@
 
 #include "fake_lap_flash.h"
 #include "lap_json.h"
+#include "laprf_usb.h"
 
 using namespace laps;
 using May = Quiet::May;
@@ -406,6 +407,8 @@ static void json() {
     char out[lapjson::kPartCap];
     auto is = [&](size_t n, const char* want) { return n == strlen(want) && !strcmp(out, want); };
     CHECK(is(lapjson::record(300, passRecord(77, 5, 6, 12345, 900, 5917), out, sizeof out), "{\"at\":300,\"boot\":77,\"n\":5,\"seat\":6,\"ms\":12345,\"peak\":900,\"mhz\":5917}"));
+    CHECK(is(lapjson::record(300, passRecord(77, 5, 6, 12345, 4092 | laprf::kDoubt, 5917), out, sizeof out),
+             "{\"at\":300,\"boot\":77,\"n\":5,\"seat\":6,\"ms\":12345,\"peak\":4092,\"mhz\":5917,\"doubt\":1}"));
     racelogic::Round round;
     round.n = 3, round.final = true, round.endBy = racelogic::EndBy::Time, round.laps = 50, round.mins = 30, round.holeshot = true;
     round.minLapDs = 600, round.startMs = 1000, round.endMs = 2000;

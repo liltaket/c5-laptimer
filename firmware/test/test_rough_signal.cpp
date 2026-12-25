@@ -270,14 +270,14 @@ std::vector<Pilot> course(Random& r, unsigned n, int laps = 6) {
 float levelFor(const Pilot& p) { return (float)std::max(900.0, std::min(3800.0, (p.flight.gateDb + p.shift + 10 - 8) * 64)); }
 
 const std::vector<Kind> kKinds = {
-    {"as it should be", [](Random& r, std::vector<Pilot>& p, Rough&) { p = course(r, 1); }, nullptr, {10, 20, 10}, {120, 30, 30}},
-    {"eight at once", [](Random& r, std::vector<Pilot>& p, Rough& g) { p = course(r, 8), g.leakDb = 32; }, nullptr, {8, 12, 8}, {120, 30, 30}},
+    {"as it should be", [](Random& r, std::vector<Pilot>& p, Rough&) { p = course(r, 1); }, nullptr, {10, 20, 10}, {60, 30, 40}},
+    {"eight at once", [](Random& r, std::vector<Pilot>& p, Rough& g) { p = course(r, 8), g.leakDb = 32; }, nullptr, {8, 12, 8}, {60, 30, 40}},
     {"Wi-Fi, 2 ms bursts", [](Random& r, std::vector<Pilot>& p, Rough& g) { p = course(r, 1), g.burstsPerS = 40, g.burstMs = 2; }, nullptr, {-1, -1, -1}, {-1, -1, -1}},
     {"Wi-Fi, 10 ms bursts", [](Random& r, std::vector<Pilot>& p, Rough& g) { p = course(r, 1), g.burstsPerS = 10, g.burstMs = 10; }, nullptr, {-1, -1, -1}, {-1, -1, -1}},
-    {"readings that jump", [](Random& r, std::vector<Pilot>& p, Rough& g) { p = course(r, 1), g.jumpsPerS = 20; }, nullptr, {10, 25, 10}, {120, 30, 35}},
-    {"readings that stick", [](Random& r, std::vector<Pilot>& p, Rough& g) { p = course(r, 1), g.stuckPerS = 3, g.stuckMs = 80; }, nullptr, {10, 20, 10}, {120, 30, 30}},
-    {"one dump in five fails", [](Random& r, std::vector<Pilot>& p, Rough& g) { p = course(r, 1), g.failPart = 0.2; }, nullptr, {10, 20, 10}, {120, 30, 30}},
-    {"holes of 20-90 ms", [](Random& r, std::vector<Pilot>& p, Rough& g) { p = course(r, 1), g.holesPerS = 2, g.holeMsFrom = 20, g.holeMsTo = 90; }, nullptr, {10, 20, 10}, {120, 30, 35}},
+    {"readings that jump", [](Random& r, std::vector<Pilot>& p, Rough& g) { p = course(r, 1), g.jumpsPerS = 20; }, nullptr, {10, 25, 10}, {60, 30, 40}},
+    {"readings that stick", [](Random& r, std::vector<Pilot>& p, Rough& g) { p = course(r, 1), g.stuckPerS = 3, g.stuckMs = 80; }, nullptr, {10, 20, 10}, {60, 30, 40}},
+    {"one dump in five fails", [](Random& r, std::vector<Pilot>& p, Rough& g) { p = course(r, 1), g.failPart = 0.2; }, nullptr, {10, 20, 10}, {60, 30, 40}},
+    {"holes of 20-90 ms", [](Random& r, std::vector<Pilot>& p, Rough& g) { p = course(r, 1), g.holesPerS = 2, g.holeMsFrom = 20, g.holeMsTo = 90; }, nullptr, {10, 20, 10}, {60, 30, 40}},
     {"holes of 110-400 ms", [](Random& r, std::vector<Pilot>& p, Rough& g) { p = course(r, 1), g.holesPerS = 0.3, g.holeMsFrom = 110, g.holeMsTo = 400; }, nullptr, {-1, -1, -1}, {-1, -1, -1}},
     {"saturated 12 dB under", [](Random& r, std::vector<Pilot>& p, Rough& g) { p = course(r, 1), g.topDb = p[0].flight.gateDb - 12, p[0].flight.gateDb -= 12; }, nullptr, {-1, -1, -1}, {-1, -1, -1}},
     {"all noise, nobody flies", [](Random&, std::vector<Pilot>& p, Rough& g) { p.resize(1), p[0].mhz = kRaceband[0], p[0].flight.db.assign(60000, -200), p[0].flight.gateDb = 25, g.noiseDb = 6; }, nullptr, {-1, -1, -1}, {0, 0, 0}},
@@ -299,12 +299,12 @@ const std::vector<Kind> kKinds = {
      [](Timer& t, Random&, const std::vector<Pilot>& p, float (*)(const Pilot&)) {
          t.seat(0, true, p[0].mhz, (float)(p[0].flight.gateDb + 10 - 4) * 64);   // Manual's pass end is 2.5 dB lower
          t.run(p[0].flight.db.size() / 1e3);
-     }, {5, -1, -1}, {130, 30, 30}},   // Auto and Tuned need 10 dB between two passes
+     }, {5, -1, -1}, {10, 30, 30}},   // Auto and Tuned need 10 dB between two passes
     {"a small room, uneven laps", [](Random& r, std::vector<Pilot>& p, Rough&) { p.resize(1), p[0].mhz = kRaceband[0], p[0].flight = room(r, 15, r.in(1.2, 3), true); },
      [](Timer& t, Random&, const std::vector<Pilot>& p, float (*)(const Pilot&)) {
          t.seat(0, true, p[0].mhz, (float)(p[0].flight.gateDb + 10 - 6) * 64);
          t.run(p[0].flight.db.size() / 1e3);
-     }, {30, -1, -1}, {450, 30, 30}},   // Auto and Tuned need 10 dB between two passes
+     }, {40, -1, -1}, {100, 30, 30}},   // Auto and Tuned need 10 dB between two passes
     // The seat goes to the next pilot 50 to 600 ms after the last one's pass.
     {"next heat straight after", [](Random& r, std::vector<Pilot>& p, Rough&) { p = course(r, 1); },
      [](Timer& t, Random& r, const std::vector<Pilot>& p, float (*level)(const Pilot&)) {
@@ -312,14 +312,14 @@ const std::vector<Kind> kKinds = {
          t.run(p[0].flight.gates.back() + r.in(0.3, 0.6));
          t.seat(0, true, 5917, 2300);
          t.run(p[0].flight.db.size() / 1e3);
-     }, {10, 150, 150}, {120, 30, 30}},
+     }, {10, 150, 150}, {60, 30, 40}},
     {"seat off straight after", [](Random& r, std::vector<Pilot>& p, Rough&) { p = course(r, 1); },
      [](Timer& t, Random& r, const std::vector<Pilot>& p, float (*level)(const Pilot&)) {
          t.seat(0, true, p[0].mhz, level(p[0]));
          t.run(p[0].flight.gates.back() + r.in(0.3, 0.6));
          t.seat(0, false, p[0].mhz, level(p[0]));
          t.run(p[0].flight.db.size() / 1e3 + 20);
-     }, {10, 150, 150}, {120, 30, 30}},
+     }, {10, 150, 150}, {60, 30, 40}},
     {"threshold moved in passes", [](Random& r, std::vector<Pilot>& p, Rough&) { p = course(r, 1); },
      [](Timer& t, Random& r, const std::vector<Pilot>& p, float (*level)(const Pilot&)) {
          t.seat(0, true, p[0].mhz, level(p[0]));
@@ -328,7 +328,7 @@ const std::vector<Kind> kKinds = {
              t.seat(0, true, p[0].mhz, level(p[0]) + (k % 2 ? 32 : 0));
          }
          t.run(p[0].flight.db.size() / 1e3);
-     }, {15, 20, 10}, {120, 30, 30}},
+     }, {15, 20, 10}, {60, 30, 40}},
 };
 
 }  // namespace

@@ -28,6 +28,9 @@ namespace racelogic {
 constexpr unsigned kSeats = 8;
 constexpr unsigned kRounds = 32;
 constexpr uint32_t kGraceMs = 30000;   // a timed round's last lap
+// A round at its limit waits so long for passes that are held back: longer than
+// Manual holds one (pass_judge.h).
+constexpr uint32_t kHeldMs = 7000;
 constexpr uint32_t kMaxDelayMs = 60000;   // what a base station sends at most
 
 enum class EndBy : uint8_t { Laps = 0, Time = 1 };
@@ -146,7 +149,7 @@ public:
     uint8_t pass(unsigned seat, uint32_t ms) {
         if (seat >= kSeats || (state_ != State::Running && state_ != State::Finishing)) return kNone;
         const Round& r = rounds_[count_ - 1];
-        if ((int32_t)(ms - r.startMs) < 0) return kNone;
+        if ((int32_t)(ms - r.startMs) < 0 || (int32_t)(ms - limitOf(r)) >= 0) return kNone;
         SeatRun& s = seats_[seat];
         if (s.done) return kNone;
         uint32_t from = s.in ? s.lastMs : r.startMs;
@@ -192,8 +195,8 @@ public:
                 ++changes_;
                 return kNone;
             }
-            uint32_t endMs = r.endBy == EndBy::Time ? timeUp + kGraceMs : timeUp;
-            if ((int32_t)(nowMs - endMs) < 0) return kNone;
+            const uint32_t endMs = limitOf(r);
+            if ((int32_t)(nowMs - endMs) < (held_ ? (int32_t)kHeldMs : 0)) return kNone;
             end(endMs);   // at its time, however late this step
             return kEnded;
         }
@@ -229,6 +232,10 @@ private:
         uint16_t laps = 0;
         uint32_t lastMs = 0;
     };
+    // When it ends, whoever still flies.
+    static uint32_t limitOf(const Round& r) {
+        return r.startMs + r.mins * 60000u + (r.endBy == EndBy::Time ? kGraceMs : 0);
+    }
     uint8_t endIfDone() {
         // The latest finish, not the last one reported: a slow pass is
         // reported after a quicker one that finished later.

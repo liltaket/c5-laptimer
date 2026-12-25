@@ -67,7 +67,7 @@ void run(unsigned n) {
         std::vector<Bridge::Got> got = end->passes();
         for (; read < got.size(); ++read) {
             const Bridge::Got& g = got[read];
-            const long at = (long)g.peak - 1;
+            const long at = (long)g.peak / 4 - 1;
             if (at < 0 || at >= (long)made.size()) return check(false, "a pass nobody made", at);
             check(!made[at].got, "a pass twice", at);
             check(at > last, "a pass out of order", at, last);
@@ -93,7 +93,7 @@ void run(unsigned n) {
                     seatMs[seat] = air->now;
                     made.push_back({air->now, boot, (uint16_t)++passes});
                     if (made.size() > 256) made[made.size() - 257].dropped = !made[made.size() - 257].got;
-                    timer->station.addPass((uint8_t)seat, air->now + air->clockMs, (uint16_t)made.size());
+                    timer->station.addPass((uint8_t)seat, air->now + air->clockMs, (uint16_t)(made.size() * 4));   // readings are multiples of 4
                 }
             }
             end->run(*air, 1);

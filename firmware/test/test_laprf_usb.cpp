@@ -1820,6 +1820,12 @@ void remotePassAndFrameTests() {
     CHECK(core.reportPass(3, 6000000, 1300));    // seats are independent
     CHECK(!core.reportPass(8, 9000000, 1300));
     CHECK(countFrames(port, kPassing) == 3 && local == 3 && core.seatInfo(2).passCount == 2);
+    // A doubtful one goes to LiveTime as any other.
+    static uint16_t peak;
+    core.onPass = [](uint8_t, uint64_t, uint16_t p) { peak = p; };
+    CHECK(core.reportPass(4, 7000000, 1300 | laprf::kDoubt) && peak == (1300 | laprf::kDoubt));
+    passing = lastFrame(port);
+    CHECK(passing.ok && passing.type == kPassing && records(passing.payload, &recs) && value16(recs[4].value) == 1300);
 
     uint8_t buf[128];
     size_t n = laprf::rfSetupFrame(4, true, 5843, 2600.0f, -1, buf, sizeof buf);
