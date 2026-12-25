@@ -7699,6 +7699,144 @@ addEventListener("popstate", () => {
   if (history.state?.page) openPage(history.state.page); else if (!setList) closePage();
 });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) pollHw(); });
+// A new one in Practice; the one before can be taken back.
+function startSession() {
+  if (prefs.raced) toPractice();
+  const wasActive = practiceView().active, b = boot(), {from, stops: were} = practiceIs();
+  const lastBootMs = passes.reduce((m, p) => p.boot === boot() && p.ms > m ? p.ms : m, 0);
+  setPractice({from: Math.max(1, Math.round(timerNow()), lastBootMs + 1), stops: []}); gogDo.add("fresh"); renderTiming();
+  const sb = $("psbar"); if (sb) replay(sb, "fresh");
+  if (wasActive) toast("New practice session", {act: "Undo", ms: 10000, run: () => { if (b !== boot()) return; setPractice({from, stops: were || []}); gogDo.add("best"); if (view === "timing") renderTiming(); }});
+  else toast("Practice session started");
+  playPracticeTone();
+  if (prefs.callouts.on) say(wasActive ? "New session" : "Practice started", [wasActive ? "new_session" : "practice_started"]);
+}
+// What a press does: data-act="…" by its word, the others by the attribute, which holds a value. In pairing data-tie (TIE).
+const showBox = (id, on = true) => { $(id).hidden = !on; };
+const ACT = {
+  expert: () => flipExpert(),
+  mph() { prefs.mph = !prefs.mph; savePrefs(); drawCourse(); drawSplits(); },
+  start: () => startRace(false),
+  final: () => startRace(true),
+  abort: () => stopRace("abort"),
+  setlevels: () => setLevels(),
+  earlier() {
+    restartAt = -Infinity; pastOpen = true; roundSel = "session";
+    if (view === "timing" && mode === "race") renderTiming(); else document.querySelector("[data-nav=race]").click();
+    $("archbox")?.scrollIntoView({block: "center"}); renderLink();
+  },
+  pastmore() { pastShow += PAST_STEP; drawPast(); tendPast(); },
+  pastask() { pastAsk = true; drawPast(); },
+  pastkeep() { pastAsk = false; drawPast(); },
+  pastclear: () => clearPast(),
+  csv: () => download(csvName(sessionData()), sessionCsv(sessionData())),
+  clock: () => giveTime(true),
+  wake(el) {   // any command does, and it listens already
+    const back = () => { el.disabled = false; el.textContent = "Wake it now"; }; el.disabled = true; el.textContent = "Waking";
+    command("cmd=listen&on=1").then(() => setTimeout(() => { if (el.isConnected && resting()) { back(); toast("The timer did not wake. Try again."); } }, WAKE_MS), back);
+  },
+  pstop() { unlockAudio(); stopSession(); },
+  clear() { unlockAudio(); startSession(); },
+  holeshot: () => setFormat({holeshot: !fmtNow().holeshot}),
+  discard() { draft = st.slots.map(s => ({...s})); renderPilots(); },
+  shuffle() { moving = null; setHeats(prefs.heats.length, true); renderTiming(); },
+  putback: () => putBack(true),
+  putbackno: () => putBack(false),
+  addheat() { addHeat(); renderTiming(); },
+  leaveheat() { leaveHeat(moving); moving = null; renderTiming(); },
+  stay() { moving = null; renderTiming(); },
+  setback: () => tieSub ? endSeek() : toList(),
+  calall: () => calibrate("all", "fly"),
+  calfly: () => calibrate(pilots().map(p => p.seat).filter(i => st.detect.seats[i].cal === "failed"), "fly"),
+  calcancel: () => calibrate("all", "cancel"),
+  shareall: () => sendDet("cmd=detect&linked=1", "linked", detEdit.linked = true),
+  savech: () => saveChannels(),
+  seatson: () => toPractice(),
+  saytest: () => testCallout(),
+  testbackup: () => testCallout(true),
+  poweroff: () => showBox("offconfirm"),
+  poweroffno: () => showBox("offconfirm", false),
+  poweroffyes() {
+    showBox("offconfirm", false);
+    command("cmd=poweroff").then(() => { watch("power", () => !!power()?.turning_off, good => { if (good) toast("The timer turns off in 10–15 s"); renderBattery(); }); renderBattery(); }).catch(() => {});
+  },
+  restart() { restartSay = {text: "", cls: ""}; renderRestart(); showBox("rsconfirm"); },
+  restartno: () => showBox("rsconfirm", false),
+  restartyes() { showBox("rsconfirm", false); restartTimer(); },
+  savename: () => saveName(),
+  lamps: () => saveLeds({pilot: LAMPS}),
+  beep: () => saveLeds({beep: !tmr.leds.beep}),
+  testleds: () => post("/api/leds/test", {}).catch(e => toast(e.message)),
+  loraask: () => showBox("loraconfirm"),
+  lorano: () => showBox("loraconfirm", false),
+  upload: () => upload(),
+  upstart: () => upStart(),
+  upget: () => upGet(),
+  upcancel: () => upCancel(),
+  fwcancel: () => chainStop("Timer update cancelled."),
+  fwgo: () => chainGo(),
+  upnotes: () => openUpNotes($("upnotes").hidden),
+  fwcheck: () => lookPublished(true),
+  stget: () => stGet(false),
+  fwboth: () => fwBoth(),
+};
+const turned = el => el.getAttribute("aria-checked") !== "true";   // what a press on a switch asks for
+const PRESS = {   // the first of them that is there: (its value, the element, the event)
+  sec(v, el, e) {   // a link to a Settings section; the href goes to Settings
+    leavePop();
+    if (view === "settings") { e.preventDefault(); fromList(() => showSec(v, true)); } else gotoSec = v;
+  },
+  pwr: (v, el) => sendSet("power", {charge: turned(el)}),
+  ma: v => sendSet("power", {max_ma: +v}),
+  full: v => sendSet("power", {full_mv: +v}),
+  sav: (v, el) => sendSet("saving", {[v]: turned(el)}),
+  restmin: v => sendSet("saving", {rest_min: +v}),
+  looks: v => sendSet("saving", {looks_per_s: +v}),
+  goto: v => fromList(() => openPage(v)),
+  det: (v, el) => detFlip(v, null, turned(el)),
+  detmode(v) { if (v !== detVal("mode")) { detEdit.mode = v; renderDetect(); sendDet(`cmd=detect&mode=${v}`, "mode", v); } },
+  dstep: (v, el) => detStep(v, el.dataset.dseat != null ? +el.dataset.dseat : null, +el.dataset.d),
+  own: (v, el) => detFlip("own", +v, turned(el)),
+  calseat: v => calibrate(v, "fly"),
+  test: v => hwTest(v),
+  call(v, el) { if (v === "on") return flipCallouts(); prefs.callouts[v] = !prefs.callouts[v]; savePrefs(); el.setAttribute("aria-checked", prefs.callouts[v]); $("lapnote").textContent = sampleNote(); },
+  tstep: (v, el) => setTrigger(+v, (sigEdit[v] ?? st.slots[v].t) + DB * +el.dataset.d, 700),
+  fix(v, el) { setTrigger(+v, +el.dataset.val, 0); renderDetect(); },
+  rank(v) { rankBy = v; renderTiming(); },
+  fmt: v => setEnd(v),
+  rstep(v, el) {
+    const f = fmtNow(); if (f.end_by === "laps") return setFormat({laps: Math.min(50, Math.max(1, f.laps + +el.dataset.d))});
+    prefs.race.mins = steppedMins(f.mins, el); prefs.lentMins = null; savePrefs(); setFormat({mins: prefs.race.mins});
+  },
+  lstep(v, el) {   // the limit of a round by laps, and of the final
+    const f = fmtNow(), laps = f.end_by === "laps"; prefs.race.limit = steppedMins(laps ? f.mins : limitMins(), el); savePrefs();
+    laps ? setFormat({mins: prefs.race.limit}) : renderPanel();
+  },
+  fstep(v, el) { finalLaps = Math.min(50, Math.max(1, finalLaps + +el.dataset.d)); renderPanel(); },
+  auto: v => setFormat({auto: +v}),
+  srank: v => setFormat({rank: v}),
+  round(v) { roundSel = v === "session" ? "session" : +v; renderTiming(); },
+  off(v) { const n = +v; discardRound(n, !discarded(session().rounds.find(r => r.n === n))); },
+  past(v) { pastSel = pastSel === v ? "" : v; drawPast(); },
+  arch(v) { const d = pastSessions().find(x => x.key === v); if (d) download(csvName(d), sessionCsv(d)); },
+  cstep(k, el) {
+    const [lo, hi, step] = k === "minLap" ? [1000, Math.min(60000, prefs.maxLap), 500] : [shortestMax(), 600000, 10000];
+    prefs[k] = Math.min(hi, Math.max(lo, prefs[k] + step * +el.dataset.d)); savePrefs(); gogDo.add("best"); renderTiming();
+  },
+  chon(v) { draft[v].on = !draft[v].on; renderPilots(); },
+  pmore(v) { pilotOpen = pilotOpen === v ? null : v; gogOpen = false; renderPilots(); },
+  gog(how) {
+    if (how !== "add") return setGog({pilot: pilotOpen, [how]: 1}, how === "test" ? "Sent. The goggles should show LAP TIMES HERE." : "Goggles removed");
+    gogOpen = !gogOpen; phraseSeen = false; gogSaid = ""; renderPilots(); $("gogform")?.querySelector("input").focus();
+  },
+  hunt: v => v === "start" ? startHunt() : v === "end" ? endHunt() : takeFound(+v),
+  eye(v, el) { phraseSeen = !phraseSeen; el.setAttribute("aria-pressed", phraseSeen); el.parentElement.classList.toggle("hid", !phraseSeen); },
+  gogrow(v, el) { gog.row += +el.dataset.d; renderPilots(); setGog({row: gog.row}); },
+  spot: v => tapSpot(v),
+  nheat(v, el) { moving = null; setHeats(prefs.heats.length + +el.dataset.d); renderTiming(); },
+  use(v) { moving = null; flipUse(+v); renderTiming(); },
+  heatgo(v) { prefs.heatNext = +v; savePrefs(); renderTiming(); },
+};
 // The second tap of a double tap is not for the choice that opened under it, nor for what is under one that closed.
 document.addEventListener("click", e => { if (e.isTrusted && (pressAt ?? performance.now()) - lapTurnAt < TURN_MS) { e.stopPropagation(); e.preventDefault(); } }, true);
 document.addEventListener("click", e => {
@@ -7743,135 +7881,8 @@ document.addEventListener("click", e => {
     scrollTo(0, 0); render(); return;
   }
   if ((el = d("[data-clip]"))) { clipAction(el).catch(voiceError); return; }
-  if ((el = d("[data-act]"))) {
-    if (el.disabled || e.isTrusted && misTap(el)) return;
-    const a = el.dataset.act;
-    if (a === "expert") return flipExpert();
-    if (a === "mph") { prefs.mph = !prefs.mph; savePrefs(); drawCourse(); return drawSplits(); }
-    if (a === "start") startRace(false);
-    else if (a === "final") startRace(true);
-    else if (a === "abort") stopRace("abort");
-    else if (a === "setlevels") setLevels();
-    else if (a === "earlier") {
-      restartAt = -Infinity; pastOpen = true; roundSel = "session";
-      if (view === "timing" && mode === "race") renderTiming(); else document.querySelector("[data-nav=race]").click();
-      $("archbox")?.scrollIntoView({block: "center"}); renderLink();
-    }
-    else if (a === "pastmore") { pastShow += PAST_STEP; drawPast(); tendPast(); } else if (a === "pastask" || a === "pastkeep") { pastAsk = a === "pastask"; drawPast(); } else if (a === "pastclear") clearPast();
-    else if (a === "csv") download(csvName(sessionData()), sessionCsv(sessionData()));
-    else if (a === "clock") giveTime(true);
-    else if (a === "wake") { const back = () => { el.disabled = false; el.textContent = "Wake it now"; };
-      el.disabled = true; el.textContent = "Waking"; command("cmd=listen&on=1").then(() => setTimeout(() => { if (el.isConnected && resting()) { back(); toast("The timer did not wake. Try again."); } }, WAKE_MS), back); }   // any command does, and it listens already
-    else if (a === "pstop") { unlockAudio(); stopSession(); }
-    else if (a === "clear") {
-      unlockAudio(); if (prefs.raced) toPractice();
-      const wasActive = practiceView().active, b = boot(), {from, stops: were} = practiceIs();
-      const lastBootMs = passes.reduce((m, p) => p.boot === boot() && p.ms > m ? p.ms : m, 0);
-      setPractice({from: Math.max(1, Math.round(timerNow()), lastBootMs + 1), stops: []}); gogDo.add("fresh"); renderTiming();
-      const sb = $("psbar"); if (sb) replay(sb, "fresh");
-      if (wasActive) toast("New practice session", {act: "Undo", ms: 10000, run: () => { if (b !== boot()) return; setPractice({from, stops: were || []}); gogDo.add("best"); if (view === "timing") renderTiming(); }});
-      else toast("Practice session started");
-      playPracticeTone();
-      if (prefs.callouts.on) say(wasActive ? "New session" : "Practice started", [wasActive ? "new_session" : "practice_started"]);
-    }
-    else if (a === "holeshot") setFormat({holeshot: !fmtNow().holeshot});
-    else if (a === "discard") { draft = st.slots.map(s => ({...s})); renderPilots(); }
-    else if (a === "shuffle") { moving = null; setHeats(prefs.heats.length, true); renderTiming(); }
-    else if (a === "putback" || a === "putbackno") putBack(a === "putback");
-    else if (a === "addheat") { addHeat(); renderTiming(); }
-    else if (a === "leaveheat") { leaveHeat(moving); moving = null; renderTiming(); }
-    else if (a === "stay") { moving = null; renderTiming(); }
-    else if (a === "setback") tieSub ? endSeek() : toList();
-    else if (a === "calall") calibrate("all", "fly");
-    else if (a === "calfly") calibrate(pilots().map(p => p.seat).filter(i => st.detect.seats[i].cal === "failed"), "fly");
-    else if (a === "calcancel") calibrate("all", "cancel");
-    else if (a === "shareall") sendDet("cmd=detect&linked=1", "linked", detEdit.linked = true);
-    else if (a === "savech") saveChannels();
-    else if (a === "seatson") toPractice();
-    else if (a === "saytest") testCallout();
-    else if (a === "testbackup") testCallout(true);
-    else if (a === "poweroff") { $("offconfirm").hidden = false; }
-    else if (a === "poweroffno") { $("offconfirm").hidden = true; }
-    else if (a === "poweroffyes") { $("offconfirm").hidden = true; command("cmd=poweroff").then(() => { watch("power", () => !!power()?.turning_off, good => { if (good) toast("The timer turns off in 10–15 s"); renderBattery(); }); renderBattery(); }).catch(() => {}); }
-    else if (a === "restart") { restartSay = {text: "", cls: ""}; renderRestart(); $("rsconfirm").hidden = false; }
-    else if (a === "restartno") $("rsconfirm").hidden = true;
-    else if (a === "restartyes") { $("rsconfirm").hidden = true; restartTimer(); }
-    else if (a === "savename") saveName();
-    else if (a === "lamps") saveLeds({pilot: LAMPS});
-    else if (a === "beep") saveLeds({beep: !tmr.leds.beep});
-    else if (a === "testleds") post("/api/leds/test", {}).catch(e => toast(e.message));
-    else if (a === "loraask") { $("loraconfirm").hidden = false; }
-    else if (a === "lorano") { $("loraconfirm").hidden = true; }
-    else if (a === "upload") upload();
-    else if (a === "upstart") upStart();
-    else if (a === "upget") upGet();
-    else if (a === "upcancel") upCancel();
-    else if (a === "fwcancel") chainStop("Timer update cancelled.");
-    else if (a === "fwgo") chainGo();
-    else if (a === "upnotes") openUpNotes($("upnotes").hidden);
-    else if (a === "fwcheck") lookPublished(true);
-    else if (a === "stget") stGet(false);
-    else if (a === "fwboth") fwBoth();
-    return;
-  }
-  if ((el = d("[data-sec]"))) {   // a link to a Settings section; the href goes to Settings
-    leavePop();
-    if (view === "settings") { e.preventDefault(); fromList(() => showSec(el.dataset.sec, true)); } else gotoSec = el.dataset.sec;
-    return;
-  }
-  if ((el = d("[data-pwr]"))) { if (!el.disabled) sendSet("power", {charge: el.getAttribute("aria-checked") !== "true"}); return; }
-  if ((el = d("[data-ma]"))) { if (!el.disabled) sendSet("power", {max_ma: +el.dataset.ma}); return; }
-  if ((el = d("[data-full]"))) { if (!el.disabled) sendSet("power", {full_mv: +el.dataset.full}); return; }
-  if ((el = d("[data-sav]"))) { if (!el.disabled) sendSet("saving", {[el.dataset.sav]: el.getAttribute("aria-checked") !== "true"}); return; }
-  if ((el = d("[data-restmin]"))) { if (!el.disabled) sendSet("saving", {rest_min: +el.dataset.restmin}); return; }
-  if ((el = d("[data-looks]"))) { if (!el.disabled) sendSet("saving", {looks_per_s: +el.dataset.looks}); return; }
-  if ((el = d("[data-goto]"))) { fromList(() => openPage(el.dataset.goto)); return; }
-  if ((el = d("[data-det]"))) { detFlip(el.dataset.det, null, el.getAttribute("aria-checked") !== "true"); return; }
-  if ((el = d("[data-detmode]"))) { const v = el.dataset.detmode; if (!el.disabled && v !== detVal("mode")) { detEdit.mode = v; renderDetect(); sendDet(`cmd=detect&mode=${v}`, "mode", v); } return; }
-  if ((el = d("[data-dstep]"))) { detStep(el.dataset.dstep, el.dataset.dseat != null ? +el.dataset.dseat : null, +el.dataset.d); return; }
-  if ((el = d("[data-own]"))) { detFlip("own", +el.dataset.own, el.getAttribute("aria-checked") !== "true"); return; }
-  if ((el = d("[data-calseat]"))) { if (!el.disabled) calibrate(el.dataset.calseat, "fly"); return; }
-  if ((el = d("[data-test]"))) { hwTest(el.dataset.test); return; }
-  if ((el = d("[data-call]"))) { const k = el.dataset.call; if (k === "on") return flipCallouts(); prefs.callouts[k] = !prefs.callouts[k]; savePrefs(); el.setAttribute("aria-checked", prefs.callouts[k]); $("lapnote").textContent = sampleNote(); return; }
-  if ((el = d("[data-tstep]"))) { const i = +el.dataset.tstep; setTrigger(i, (sigEdit[i] ?? st.slots[i].t) + DB * +el.dataset.d, 700); return; }
-  if ((el = d("[data-fix]"))) { setTrigger(+el.dataset.fix, +el.dataset.val, 0); renderDetect(); return; }
-  if ((el = d("[data-rank]"))) { rankBy = el.dataset.rank; renderTiming(); return; }
-  if ((el = d("[data-fmt]"))) { if (!el.disabled) setEnd(el.dataset.fmt); return; }
-  if ((el = d("[data-rstep]"))) {
-    const f = fmtNow(); if (f.end_by === "laps") return setFormat({laps: Math.min(50, Math.max(1, f.laps + +el.dataset.d))});
-    prefs.race.mins = steppedMins(f.mins, el); prefs.lentMins = null; savePrefs(); return setFormat({mins: prefs.race.mins});
-  }
-  if ((el = d("[data-lstep]"))) {   // the limit of a round by laps, and of the final
-    const f = fmtNow(), laps = f.end_by === "laps"; prefs.race.limit = steppedMins(laps ? f.mins : limitMins(), el); savePrefs();
-    return laps ? setFormat({mins: prefs.race.limit}) : renderPanel();
-  }
-  if ((el = d("[data-fstep]"))) { finalLaps = Math.min(50, Math.max(1, finalLaps + +el.dataset.d)); renderPanel(); return; }
-  if ((el = d("[data-auto]"))) { if (!el.disabled) setFormat({auto: +el.dataset.auto}); return; }
-  if ((el = d("[data-srank]"))) { if (!el.disabled) setFormat({rank: el.dataset.srank}); return; }
-  if ((el = d("[data-round]"))) { roundSel = el.dataset.round === "session" ? "session" : +el.dataset.round; renderTiming(); return; }
-  if ((el = d("[data-off]"))) { const n = +el.dataset.off; discardRound(n, !discarded(session().rounds.find(r => r.n === n))); return; }
-  if ((el = d("[data-past]"))) { pastSel = pastSel === el.dataset.past ? "" : el.dataset.past; return drawPast(); }
-  if ((el = d("[data-arch]"))) { const dd = pastSessions().find(x => x.key === el.dataset.arch); if (dd) download(csvName(dd), sessionCsv(dd)); return; }
-  if ((el = d("[data-cstep]"))) {
-    const k = el.dataset.cstep, [lo, hi, step] = k === "minLap" ? [1000, Math.min(60000, prefs.maxLap), 500] : [shortestMax(), 600000, 10000];
-    prefs[k] = Math.min(hi, Math.max(lo, prefs[k] + step * +el.dataset.d)); savePrefs(); gogDo.add("best"); renderTiming(); return;
-  }
-  if ((el = d("[data-chon]"))) { const x = draft[+el.dataset.chon]; x.on = !x.on; renderPilots(); return; }
-
-  if ((el = d("[data-pmore]"))) { pilotOpen = pilotOpen === el.dataset.pmore ? null : el.dataset.pmore; gogOpen = false; renderPilots(); return; }
-  if ((el = d("[data-gog]"))) {
-    const pilot = pilotOpen, how = el.dataset.gog;
-    if (how === "add") { gogOpen = !gogOpen; phraseSeen = false; gogSaid = ""; renderPilots(); $("gogform")?.querySelector("input").focus(); }
-    else setGog({pilot, [how]: 1}, how === "test" ? "Sent. The goggles should show LAP TIMES HERE." : "Goggles removed");
-    return;
-  }
-  if ((el = d("[data-hunt]"))) { const how = el.dataset.hunt; if (how === "start") startHunt(); else if (how === "end") endHunt(); else takeFound(+how); return; }
-  if ((el = d("[data-eye]"))) { phraseSeen = !phraseSeen; el.setAttribute("aria-pressed", phraseSeen); el.parentElement.classList.toggle("hid", !phraseSeen); return; }
-  if ((el = d("[data-gogrow]"))) { gog.row += +el.dataset.d; renderPilots(); setGog({row: gog.row}); return; }
-  if ((el = d("[data-spot]"))) { tapSpot(el.dataset.spot); return; }
-  if ((el = d("[data-nheat]"))) { moving = null; setHeats(prefs.heats.length + +el.dataset.d); renderTiming(); return; }
-  if ((el = d("[data-use]"))) { moving = null; flipUse(+el.dataset.use); renderTiming(); return; }
-  if ((el = d("[data-heatgo]"))) { prefs.heatNext = +el.dataset.heatgo; savePrefs(); renderTiming(); return; }
+  if ((el = d("[data-act]"))) return el.disabled || e.isTrusted && misTap(el) || ACT[el.dataset.act]?.(el);
+  for (const k in PRESS) if ((el = d(`[data-${k}]`))) return el.disabled || PRESS[k](el.dataset[k], el, e);
   if (d("#live")) { openPop(!popOpen()); return; }
   if (d("[data-alerts]")) { openPop(true); return; }
 });

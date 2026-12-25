@@ -1222,6 +1222,13 @@ const TESTS = {
     const t = await open("fault", {mock: serve()}); await t.js("console.error = () => {}; tickSignal = () => { throw Error('a fault') }; window.at = gotAt"); await sleep(1500);
     same("answers since", await t.js("gotAt - at > 500"), true);
   },
+  async "every button has something to do, and nothing is kept for a button that is gone"() {
+    // A word can be put together in the page ("${offer[0]}"): then it stands there on its own as a text.
+    const t = await open("buttons", {mock: serve()}), text = readFileSync(resolve(process.argv[2] || join(DIR, "../../web/index.html")), "utf8"), all = re => [...new Set([...text.matchAll(re)].map(m => m[1]))];
+    const {act, press} = await t.js("({act: Object.keys(ACT), press: Object.keys(PRESS)})"), used = all(/data-act="(\w+)"/g), quoted = new Set(all(/"(\w+)"/g));
+    same("a button without a deed", used.filter(a => !act.includes(a)), []); same("a deed without a button", act.filter(a => !used.includes(a) && !quoted.has(a)), []);
+    same("an attribute that nothing has", press.filter(k => !new RegExp(`[ '\"\`]data-${k}[= "]|"${k}"`).test(text)), []);
+  },
   async "live link: with no address there is none of it"() {
     const t = await open("nolink", {mock: serve()}); await sleep(1200); same("no button, no server", await t.js(`[CLOUD, share, $("shr").hidden, $("shcard").hidden]`), ["", null, true, true]); same("no fault", t.errors, []);
   },
