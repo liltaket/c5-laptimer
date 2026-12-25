@@ -100,8 +100,8 @@ done
 "$CXX" "${flags[@]}" -I "$out/nvs" -I test -I ../basestation/common src/pair_esp.cpp ../basestation/station/src/pair_store.cpp src/rng.cpp \
     src/third_party/monocypher/monocypher.c src/third_party/monocypher/monocypher-ed25519.c test/test_pair_store.cpp -o "$out/test_pair_store"
 # The timer's page about its pair (test/http_stub.h).
-for h in esp_http_server.h esp_log.h; do
-    mkdir -p "$out/http"
+for h in esp_http_server.h esp_log.h lwip/sockets.h; do
+    mkdir -p "$out/http/lwip"
     echo '#include "http_stub.h"' > "$out/http/$h"
 done
 "$CXX" "${flags[@]}" -I "$out/http" -I test src/pair_api.cpp src/web_handler.cpp src/form.cpp src/pairing.cpp src/seal.cpp src/gate_link.cpp src/ota_proto.cpp src/power_logic.cpp src/lora_packet.cpp src/lora_air.cpp \

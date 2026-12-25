@@ -1304,6 +1304,18 @@ const TESTS = {
     await mock("held=0"); await sleep(400); const old = await asks(); calm("an older dongle", old, false); same("and it rests", old.waits, false);
     await mock("held=4"); await sleep(600); calm("kept again", await asks(), true); same("no fault", t.errors, []);
   },
+  async "reading: what waits at the server is asked for at once, and only while it comes"() {
+    const t = await open("behind"); await sleep(400);
+    // PLAN: what the next answers bring: 32 new passes of another start of the timer, the same ones again, or no answer at all; after that none.
+    await t.js(`{ window.READS = []; window.PLAN = []; const real = fetch; window.fetch = async (u, o) => {
+      if (!/api.state/.test(u)) return real(u, o); const what = PLAN.shift(), since = +/since=(\\d+)/.exec(u)[1]; READS.push(performance.now()); if (what === "gone") throw Error("gone");
+      const r = await real(u, o), s = await r.json(), from = what === "same" ? since - 32 : since; s.passes = Array.from({length: what ? 32 : 0}, (_, i) => ({n: from + i + 1, boot: 1, id: from + i + 1, seat: 0, ms: 1000 * (from + i), peak: 1})); s.next = from + s.passes.length;
+      return new Response(JSON.stringify(s), {status: r.status, headers: r.headers}); }; }`);
+    const rests = async plan => { await t.js(`READS.length = 0; PLAN = ${JSON.stringify(plan)}; 0`); await until("all of it asked", () => t.js(`READS.length > ${plan.length + 2}`)); const at = await t.js("READS"); return at.slice(1).map((x, i) => x - at[i]); };
+    const all = await rests(Array(10).fill("new")), quick = all.slice(0, 10).sort((a, b) => a - b); if (quick[5] > 200 || Math.min(...all.slice(10)) < 240) throw Error(`ten answers, then the usual pace: ${all.map(Math.round)}`);
+    for (const what of ["same", "gone"]) { const slow = (await rests(["new", what, what, what])).slice(1); if (Math.min(...slow) < 240) throw Error(`new ones, then ${what}: ${slow.map(Math.round)}`); }
+    same("no fault in the page", t.errors, []);
+  },
   async "the mock: half a request holds up nobody else"() {
     const port = MOCK + serve("--gate"), get = path => fetch(`http://127.0.0.1:${port}${path}`, {signal: AbortSignal.timeout(3000)}).then(r => r.status); await until("it answers", () => get("/api/state").catch(() => 0));
     const half = net.connect(port, "127.0.0.1"); half.write("POST /api/cmd HTTP/1.1\r\nHost: x\r\nContent-Length: 20\r\n\r\ncmd"); await sleep(300);

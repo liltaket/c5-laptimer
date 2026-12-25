@@ -1,8 +1,10 @@
-// /api/pair on the timer's own page (src/pair_api.cpp), and what every page's
-// POST goes through first (src/web_handler.cpp), with ESP-IDF's web server
-// replaced (http_stub.h) and stand-ins for the LoRa task.
+// /api/pair on the timer's own page (src/pair_api.cpp), what every page's POST
+// goes through first and how an answer in chunks ends (src/web_handler.cpp),
+// with ESP-IDF's web server replaced (http_stub.h) and stand-ins for the LoRa
+// task.
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <string>
 #include <vector>
@@ -88,11 +90,32 @@ static void guarded() {
     CHECK(asked.size() == 4);
 }
 
+// Only the end of an answer is sent at once, and the caller hears if it failed.
+static std::vector<std::pair<bool, int>> chunks;   // the last one?, TCP_NODELAY as it is sent
+static int noDelay(int fd) {
+    int on = -1;
+    socklen_t n = sizeof on;
+    return getsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, &n) ? -1 : on != 0;
+}
+static void ends() {
+    httpd_req_t r;
+    r.fd = socket(AF_INET, SOCK_STREAM, 0);
+    onChunk = [](httpd_req_t* q, const char* s) { return chunks.push_back({!s, noDelay(q->fd)}), ESP_OK; };
+    for (int answers = 0; answers < 2; ++answers)
+        CHECK(httpd_resp_send_chunk(&r, "part", 4) == ESP_OK && webhandler::end(&r) == ESP_OK && noDelay(r.fd) == 0);
+    CHECK((chunks == decltype(chunks){{false, 0}, {true, 1}, {false, 0}, {true, 1}}) && r.answer == "partpart");
+    onChunk = [](httpd_req_t*, const char*) { return ESP_FAIL; };
+    CHECK(webhandler::end(&r) == ESP_FAIL);
+    onChunk = nullptr;
+    close(r.fd);
+}
+
 int main() {
     pairapi::registerHandlers(nullptr);
     looks();
     acts();
     guarded();
+    ends();
     printf("test_pair_page: %d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

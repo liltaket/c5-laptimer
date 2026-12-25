@@ -218,7 +218,7 @@ public:
     esp_err_t finish() {
         flush();
         if (!ok_) return ESP_FAIL;   // the server closes the connection: the page sees an error
-        return httpd_resp_send_chunk(req_, nullptr, 0);
+        return webhandler::end(req_);
     }
 
 private:

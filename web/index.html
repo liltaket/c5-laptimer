@@ -8156,7 +8156,7 @@ async function loop() {
   clearTimeout(loopT);
   if (refreshing) return;
   refreshing = true; askNow = false;
-  const asked = performance.now();
+  const asked = performance.now(), from = next;
   try {
     if (!uploading) await refresh();
     tendShare();
@@ -8182,7 +8182,8 @@ async function loop() {
     if (loopSaid !== `${e}`) console.error(e);
     loopSaid = `${e}`;
   } finally { refreshing = false; }
-  const rest = askNow && !fault ? asked + 40 - performance.now() : raceSent ? 100 : 250;
+  // More passes wait there than one answer holds: the rest at once, while each answer brings some.
+  const rest = behind && next !== from ? 0 : askNow && !fault ? asked + 40 - performance.now() : raceSent ? 100 : 250;
   if (rest > 0) loopT = setTimeout(loop, rest); else loop();   // no timer: in a hidden tab the shortest is a second
 }
 const pokeRefresh = () => { clearTimeout(loopT); loopT = setTimeout(loop, 40); };
