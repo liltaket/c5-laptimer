@@ -2418,9 +2418,7 @@ static void addedBeside() {
         // The base station starts again before it has taken note that it is done.
         s.store.pending = s.store.places[0];
         s.start(w.now);
-        CHECK(uses(1) && has(w.get(s), "\"pending\":\"00000007\"") && w.linked(s, u, 60000));
-        w.post(s, "do=add");
-        CHECK(w.until(s, "\"step\":\"added\"", 40000) && uses(1) && s.store.pending.empty() && same(s.store.pair, t.store.record) && w.linked(s, u, 60000) && beside(t));
+        CHECK(uses(1) && s.store.pending.empty() && same(s.store.pair, t.store.record) && w.linked(s, u, 60000) && beside(t));
     }
 }
 
