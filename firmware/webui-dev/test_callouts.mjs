@@ -813,7 +813,7 @@ const TESTS = {
     // The call has 0.3 s to spare: a page that stood still for longer just then leaves it out, as it should, and that try does not count.
     for (let k = 1; ; k++) {
       const t = await racer(`zero${k}`, {min: 0, max: 5, random: 0.9999}); await t.js("{ const call = callStart; callStart = (calls, end, key) => { window.LEFT = end - timerNow() - bestCallMs(calls); call(calls, end, key); }; } startRace(false)");
-      const times = await tone(t); if (k < 5 && times[0][0] === "tone" && await t.js("LEFT < 0")) continue;
+      const times = await tone(t); if (k < 5 && times[0][0] === "tone" && await t.js("LEFT < 0")) { await t.close(); continue; }
       same("said", times[0][0], "In less than 5."); return inTime(times, 5);
     }
   },
