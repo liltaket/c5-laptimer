@@ -35,7 +35,7 @@ async function part(nr, name, f) {
     const friend = watch(await (await browser.newContext({viewport: {width: 390, height: 844}, isMobile: kind !== "firefox", hasTouch: true})).newPage(), "friend"); pages.push(friend);
     await friend.goto(url);
     // What each page says of every pilot: last lap, laps, best lap.
-    const mine = () => pilot.evaluate(() => Object.fromEntries([...document.querySelectorAll(".tile")].map(t => [t.querySelector(".t-head > b").textContent, ["last", "n", "best"].map(k => t.querySelector(`[data-f=${k}]`).textContent).join(" ")])));
+    const mine = () => pilot.evaluate(() => Object.fromEntries([...document.querySelectorAll(".tile")].map(t => [t.querySelector(".t-head b").textContent, ["last", "n", "best"].map(k => t.querySelector(`[data-f=${k}]`).textContent).join(" ")])));
     const theirs = () => friend.evaluate(() => Object.fromEntries([...document.querySelectorAll(".row")].map(r => [r.querySelector(".who b").textContent, [r.querySelector(".last").textContent, r.querySelector(".end").textContent.replace("Laps", ""), r.querySelector(".best").textContent.replace("Best", "")].join(" ")])));
     const same = what => until(what, async () => { const [a, b] = [await mine(), await theirs()]; return Object.keys(a).length === 4 && Object.keys(a).every(k => a[k] === b[k]); });
     await same("a friend sees what the pilot sees");
@@ -61,14 +61,15 @@ await Promise.all([
     await pilot.locator(".tile .t-laps li button[data-lap]").nth(1).click();
     await pilot.waitForTimeout(800);   // the page takes no click right after something has turned under the finger
     await pilot.locator("[data-join]").first().click();
-    await until("one pass is out", () => pilot.evaluate(() => Object.keys(JSON.parse(localStorage.c5gate).session.out ?? {}).length === 1), 5000);
+    await until("one pass is out", () => pilot.evaluate(() => Object.values(JSON.parse(localStorage.c5gate).session).flatMap(s => Object.keys(s.out ?? {})).length === 1), 5000);
     await pilot.evaluate(() => document.querySelector(".t-open[aria-expanded=true]").click());   // back to all four
     await same("the friend's laps follow");
   }),
-  part(2, "a pilot's name is only text, and a reload goes on with the same link", async ({pilot, friend, url, flying}) => {
+  part(2, "a pilot's name is only text, and a reload goes on with the same link", async ({home, pilot, friend, url, flying}) => {
     const evil = `<img src=x onerror="document.title='broken'">`;
-    await pilot.evaluate(name => { const p = JSON.parse(localStorage.c5gate); p.names[1] = name; p.profiles[1].name = name; localStorage.c5gate = JSON.stringify(p); }, evil); await pilot.reload();
-    await flying(); const shown = await pilot.evaluate(() => [...document.querySelectorAll(".t-head > b")].map(b => b.textContent).find(t => t.includes("<")));
+    await pilot.evaluate(() => { location.hash = "settings"; }); await pilot.locator('[data-goto="pilots"]').first().evaluate(b => b.click()); const name = pilot.locator("[data-pilot] [data-field=name]").nth(1);
+    await name.evaluate((e, name) => { e.value = name; e.dispatchEvent(new Event("change", {bubbles: true})); }, evil); await until("the dongle has it", async () => (await (await fetch(`${home}/api/kept`)).text()).includes("onerror")); await pilot.goto(`${home}/pilot`);
+    await flying(); const shown = await pilot.evaluate(() => [...document.querySelectorAll(".t-head b")].map(b => b.textContent).find(t => t.includes("<")));
     assert.ok(shown); await until("the name", () => friend.evaluate(name => [...document.querySelectorAll(".who b")].some(b => b.textContent === name), shown.slice(0, 24).trim()), 30000);   // the page takes over from the one before the reload after LEASE_MS, 15 s
     assert.equal(await friend.evaluate(() => document.querySelectorAll("main img").length), 0); assert.notEqual(await friend.title(), "broken");
     assert.equal(await pilot.evaluate(() => JSON.parse(localStorage.c5share).url), url);
