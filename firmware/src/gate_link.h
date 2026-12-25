@@ -73,7 +73,7 @@
 //                changes, count, then count x {MHz - 5000 and dB (to 63) << 10
 //                (2), seconds ago, when it came: the timer's clock / 2 s (2)}
 //   kTypeIdle:   nothing more
-//   kTypeGateLent: the reply to its owner while somebody borrows the timer:
+//   kTypeGateLent: the reply to its owner while the timer has a guest:
 //                their name, up to kLentName bytes. cmdAck is 0: the
 //                commands are theirs
 //   kTypeGateOta: the update state (ota_proto.h), the reply to any kCmdOta*
@@ -169,19 +169,19 @@ enum Cmd : uint8_t {
     kCmdRestart = 15,    // restart normally; refused while a race runs or passes wait
     kCmdFind = 16,       // 1 starts the search for a channel, 0 ends it (channel_finder.h); refused during a race
     kCmdGetFind = 17,    // the reply is kTypeGateFind, after waiting passes
-    kCmdUnpair = 18,     // forget this pair once this is answered (keeper.h): its owner's, or a loan given back; not done, so asked again, during a round
-    kCmdTake = 19,       // its owner takes the timer back from the one who borrows it (keeper.h); nothing to do if nobody does
+    kCmdUnpair = 18,     // forget this pair once this is answered (keeper.h): its owner's, or a guest's who is done; not done, so asked again, during a round
+    kCmdTake = 19,       // its owner stops a guest's round (keeper.h), and has the timer back; nothing to do without a guest
     kCmdOwner = 20,      // the name of whoever has this base station (0 to pairing::kOwnerBytes bytes); saved
     kCmdGetOlder = 21,   // a pass id (2): the reply is kTypeGateOlder, after waiting passes
-    kCmdGetSaved = 22,   // a place (4), 0: the newest: the reply is kTypeGateSaved, once no pass waits. Not a borrower's
-    kCmdClearSaved = 23, // the area's id (2), a place (4): forget the saved laps up to it. Not a borrower's, nor in a race
-    kCmdTime = 24,       // the timer's boot (2) and ms (4), UTC then in seconds (4), walltime::From: only for the date of its saved laps. Not a borrower's
-    kCmdGetModes = 25,   // a place (4), 0: the newest: the reply is kTypeGateModes, else as kCmdGetSaved. Not a borrower's
-    kCmdNear = 26,       // the timer's ms (4), and ms (2): from then on at air::kNear, for as long as its polls are at most so far apart (timer_end.h); 0: back once this is answered. Not a borrower's
+    kCmdGetSaved = 22,   // a place (4), 0: the newest: the reply is kTypeGateSaved, once no pass waits. Its owner's
+    kCmdClearSaved = 23, // the area's id (2), a place (4): forget the saved laps up to it. Its owner's, not in a race
+    kCmdTime = 24,       // the timer's boot (2) and ms (4), UTC then in seconds (4), walltime::From: only for the date of its saved laps. Its owner's
+    kCmdGetModes = 25,   // a place (4), 0: the newest: the reply is kTypeGateModes, else as kCmdGetSaved. Its owner's
+    kCmdNear = 26,       // the timer's ms (4), and ms (2): from then on at air::kNear, for as long as its polls are at most so far apart (timer_end.h); 0: back once this is answered. Its owner's
     kCmdListen = 27,     // 1: listen for who flies (who_flies.h), 0: no more; until a restart, and not while a race runs
     kCmdGetHeard = 28,   // the reply is kTypeGateHeard, after waiting passes
     // 29 is not used yet.
-    kCmdMove = 30,       // a channel of a pair's (pair_record.h): its owner's pair is there from now on, once this is answered; saved. Not a borrower's, nor in a race or while passes wait
+    kCmdMove = 30,       // a channel of a pair's (pair_record.h): its owner's pair is there from now on, once this is answered; saved. Its owner's, not in a race or while passes wait
     kCmdLast = kCmdMove,
     // Firmware updates (ota_proto.h), a block of their own so the commands
     // above can grow: each is answered with kTypeGateOta.
@@ -214,9 +214,13 @@ enum class Refusal : uint8_t {
     Failed,          // it did not work: may do so later
     AnotherRound,    // a stop, and another round is staged or runs than the one it names
     NotTuned,        // a calibration, and pass detection is not in mode tuned
-    Borrowed,        // only its owner may (keeper.h)
+    Borrowed,        // only its owner may (forGuests)
 };
 const char* refusalText(Refusal r);
+
+// Whether a guest (keeper.h) may give this command: rounds, seats, the search
+// for a channel and what it takes to follow the timer. All else is its owner's.
+bool forGuests(uint8_t cmd);
 
 constexpr uint16_t kNewestFirst = 1;   // a poll's ack without a boot; 0 from an older base station
 
@@ -399,7 +403,7 @@ struct Reply {
     Slot slots[kSlotsPerReply];
     // kTypeGateOta
     ota::Info ota;
-    // kTypeGateLent: who borrows it, by the name they gave, "" without one
+    // kTypeGateLent: its guest, or its owner, by the name they gave, "" without one
     char lentTo[kLentName + 1] = "";
     // kTypeGateRace: the session (first kRaceHeader) or rounds from index first
     uint8_t session = 0;
@@ -469,10 +473,10 @@ public:
     uint16_t net() const { return net_; }
     uint16_t boot() const { return boot_; }
 
-    // Another base station from now on. Lent to it: it may have the passes from
+    // Another base station from now on. A guest's: it may have the passes from
     // here on only. Else it is the owner's again: it may have all still kept,
-    // and those of the loan it has not had.
-    void serve(bool lent);
+    // and those of the guest's time it has not had.
+    void serve(bool guest);
     // A pass from the timing chain. When kKept passes wait, the oldest goes.
     void addPass(uint8_t seat, uint32_t ms, uint16_t peak, uint16_t mhz = 0);
     // A poll for this network: takes its ack. True if its command is new
@@ -536,10 +540,10 @@ private:
     } others_[7];               // sets overheard, and when last
     bool full_ = false;         // every place in kept_ holds a pass
     uint16_t confirmed_ = 0;    // the newest id a base station has confirmed
-    bool since_ = false;        // lent, and passes from before that are still kept: from_ is the first since
+    bool since_ = false;        // a guest, and passes from before that are still kept: from_ is the first since
     uint16_t from_ = 0;
-    uint16_t ownerHas_ = 0;     // confirmed_, before the loan
-    bool lent_ = false;
+    uint16_t ownerHas_ = 0;     // confirmed_, before the guest
+    bool guest_ = false;
     Pass kept_[kKept];
     // What the last status said that the base acts on, and when it is due.
     struct Said {

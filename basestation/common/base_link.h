@@ -111,9 +111,9 @@ constexpr uint32_t kIdleGapMs = 2000;
 constexpr uint32_t kBusyAfterPassMs = 5 * 60 * 1000;
 constexpr uint32_t kBusyAfterCmdMs = 60 * 1000;
 constexpr uint32_t kSearchGapMs = 1000;
-constexpr uint32_t kSeekGapMs = 250;     // while an update moves the timer between channels, or it is lent and seldom listens here
-constexpr uint32_t kCallGapMs = 130, kCallSpreadMs = 200;   // while a pair's own timer is silent: it may be lent
-constexpr uint32_t kLentGapMs = 5000;    // from one word about a loan to the next: the borrower may be on the same channel
+constexpr uint32_t kSeekGapMs = 250;     // while an update moves the timer between channels, or it has a guest and seldom listens here
+constexpr uint32_t kCallGapMs = 130, kCallSpreadMs = 200;   // while a pair's own timer is silent: it may have a guest
+constexpr uint32_t kGuestGapMs = 5000;   // from one word about a guest to the next: theirs may be on the same channel
 // One that does not answer takes time from the others of this base station that
 // do: after kBesideTries in vain it is asked every kBesideGapMs or so (crew.h),
 // and the one in use, whose laps the page shows, every kBesideUseMs: on its own channel
@@ -200,19 +200,21 @@ public:
     void change(Link& other);
     // What the pair is to the timer (keeper.h), once it has said so.
     bool roleKnown() const { return paired() && !seal_.needsHello(); }
-    bool borrowed() const { return seal_.said() & seal::kBorrowed; }
-    bool kept() const { return seal_.said() & seal::kKept; }
-    // Somebody borrows it, as it said at atMs: the link is down then.
-    struct Lent {
+    // This one is its guest: only some commands are for it (gate::forGuests).
+    bool visits() const { return seal_.said() & seal::kBorrowed; }
+    // Somebody else has it, as it said at atMs: the link is down then. To its
+    // owner's base station that is a guest, to a guest's its owner.
+    struct Guest {
         bool on = false;
         bool round = false;   // one is staged or runs there
-        char to[gate::kLentName + 1] = "";
+        char by[gate::kLentName + 1] = "";
         uint32_t atMs = 0;
     };
-    const Lent& lent() const { return lent_; }
-    // From now on every poll takes it back, without a pause: it listens here
-    // for a moment now and then (keeper.h: kCallEveryMs). Over once it answers
-    // as one that is not lent.
+    const Guest& guest() const { return guest_; }
+    static constexpr char kGuestThere[] = "a friend uses the timer: it is back once their round is over", kOwners[] = "only its owner may";
+    // From now on every poll ends the guest's round and takes the timer back,
+    // without a pause: it listens here for a moment now and then (keeper.h:
+    // kCallEveryMs). Over once it answers as one without a guest.
     void takeBack(bool on) { taking_ = on; }
     bool taking() const { return taking_; }
     // For the update, whose packets go beside the polls (ota_update.h):
@@ -268,7 +270,7 @@ public:
     bool answers() const { return polls_ && !silent_ && !awaiting_; }
     // Whether a poll sent on that channel, at that time or later, was answered:
     // the timer was there. Not by its word on a session alone, nor late, nor
-    // by one that is lent or just taken back: it is on the borrower's channel too.
+    // by one that has a guest or had one just now: it is on the guest's channel too.
     bool answeredOn(uint32_t khz, uint32_t sinceMs) const {
         return answered_.khz == khz && (int32_t)(answered_.askedMs - sinceMs) >= 0;
     }
@@ -544,7 +546,7 @@ private:
     void forgetStart();
     void savedAnew();
     void forgetSaved();
-    void heardLent(const gate::Reply& r, uint32_t nowMs);
+    void heardGuest(const gate::Reply& r, uint32_t nowMs);
     void lostPoll(uint32_t nowMs);
     uint32_t gap(uint32_t nowMs) const;
     uint32_t latest(uint32_t nowMs) {
@@ -574,7 +576,7 @@ private:
     unsigned silent_ = 0;    // polls lost in a row
     unsigned timerNo_ = 0;
     uint32_t timerId_ = 0;   // 0: not known, or none
-    Lent lent_;
+    Guest guest_;
     bool taking_ = false;
     uint32_t quietMs_ = 0, quietFromMs_ = 0;   // answers to another base station's pairing are due
     uint32_t searchMs_ = kSearchGapMs;  // the gap while it searches: random, and longer beside others

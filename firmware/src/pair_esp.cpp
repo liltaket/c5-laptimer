@@ -13,10 +13,10 @@ namespace pairesp {
 namespace {
 const char* kTag = "pair";
 const char* kSpace = "c5gate";
-// By pairing::Slot.
-const char* const kPair[pairing::kSlots] = {"pair", "lent"};
-const char* const kName[pairing::kSlots] = {"owner", "lentname"};
-const char* kKept = "kept";
+const char* kPair = "pair";
+const char* kName = "owner";
+// Of firmware up to alpha.28.
+const char* const kOld[] = {"lent", "lentname", "kept"};
 const char* kErased = "erased";
 
 // Its change and what else belongs to it, or an error in the log.
@@ -38,12 +38,6 @@ esp_err_t without(nvs_handle_t h, const char* key) {
     return e == ESP_ERR_NVS_NOT_FOUND ? ESP_OK : e;
 }
 
-// The name, and with an owner's that they are kept.
-esp_err_t withoutMore(nvs_handle_t h, pairing::Slot slot) {
-    esp_err_t e = without(h, kName[(unsigned)slot]);
-    if (e == ESP_OK && slot == pairing::Slot::Owner) e = without(h, kKept);
-    return e;
-}
 }  // namespace
 
 void seedRandom() {
@@ -60,52 +54,55 @@ uint32_t timerId() {
 
 Store::Loaded::~Loaded() { crypto_wipe(record, sizeof record); }
 
-void Store::load(pairing::Slot slot, Loaded& out) {
+void Store::load(Loaded& out) {
     nvs_handle_t h;
-    out.n = 0, out.name[0] = 0, out.kept = false;
+    out.n = 0, out.name[0] = 0;
     esp_err_t e = nvs_open(kSpace, NVS_READONLY, &h);
     if (e == ESP_ERR_NVS_NOT_FOUND) return;
     size_t size = sizeof out.record;
+    bool old = false;
     if (e == ESP_OK) {
-        e = nvs_get_blob(h, kPair[(unsigned)slot], out.record, &size);
+        for (const char* key : kOld) old |= nvs_find_key(h, key, nullptr) == ESP_OK;
+        e = nvs_get_blob(h, kPair, out.record, &size);
         if (e != ESP_ERR_NVS_NOT_FOUND) {
             size_t length = sizeof out.name;
-            if (nvs_get_str(h, kName[(unsigned)slot], out.name, &length) != ESP_OK) out.name[0] = 0;
-            uint8_t on;
-            out.kept = slot == pairing::Slot::Owner && nvs_get_u8(h, kKept, &on) != ESP_ERR_NVS_NOT_FOUND;
+            if (nvs_get_str(h, kName, out.name, &length) != ESP_OK) out.name[0] = 0;
         }
         nvs_close(h);
-        if (e == ESP_ERR_NVS_NOT_FOUND) return;
     }
+    if (old)
+        change("what older firmware stored of a loan is not forgotten", [](nvs_handle_t w) {
+            esp_err_t e = ESP_OK;
+            for (const char* key : kOld)
+                if (e == ESP_OK) e = without(w, key);
+            return e;
+        });
+    if (e == ESP_ERR_NVS_NOT_FOUND) return;
     out.n = e == ESP_OK && size ? size : 1;
     if (e != ESP_OK) ESP_LOGE(kTag, "the stored pair: %s", esp_err_to_name(e));
 }
 
-bool Store::save(pairing::Slot slot, const uint8_t* record, size_t n) {
+bool Store::save(const uint8_t* record, size_t n) {
     return change("the pair is not stored", [&](nvs_handle_t h) {
-        esp_err_t e = withoutMore(h, slot);   // of the one before
-        if (e == ESP_OK) e = nvs_set_blob(h, kPair[(unsigned)slot], record, n);
+        esp_err_t e = without(h, kName);   // of the one before
+        if (e == ESP_OK) e = nvs_set_blob(h, kPair, record, n);
         if (e == ESP_OK) nvs_erase_key(h, kErased);   // not there most of the time
         return e;
     });
 }
 
-bool Store::saveName(pairing::Slot slot, const char* name) {
-    return change("the name is not stored", [&](nvs_handle_t h) { return nvs_set_str(h, kName[(unsigned)slot], name); });
+bool Store::saveName(const char* name) {
+    return change("the name is not stored", [&](nvs_handle_t h) { return nvs_set_str(h, kName, name); });
 }
 
 bool Store::move(const uint8_t* record, size_t n) {
-    return change("the channel is not stored", [&](nvs_handle_t h) { return nvs_set_blob(h, kPair[(unsigned)pairing::Slot::Owner], record, n); });
+    return change("the channel is not stored", [&](nvs_handle_t h) { return nvs_set_blob(h, kPair, record, n); });
 }
 
-bool Store::keep() {
-    return change("the owner is not kept", [](nvs_handle_t h) { return nvs_set_u8(h, kKept, 1); });
-}
-
-bool Store::erase(pairing::Slot slot) {
+bool Store::erase() {
     return change("the pair is not forgotten", [&](nvs_handle_t h) {
-        const esp_err_t e = without(h, kPair[(unsigned)slot]);
-        if (e == ESP_OK) withoutMore(h, slot);   // save() sees to it that none is left for the next
+        const esp_err_t e = without(h, kPair);
+        if (e == ESP_OK) without(h, kName);   // save() sees to it that none is left for the next
         return e;
     });
 }

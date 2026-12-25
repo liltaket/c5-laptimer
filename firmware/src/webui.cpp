@@ -608,11 +608,11 @@ esp_err_t setLeds(httpd_req_t* req) {
 // GET /api/laps: how the saving of laps goes; with ?before=<place> (0: the
 // newest) also those saved, from every start, the newest first (lap_json.h).
 // They are history: never a pass of /api/state, which the page calls out.
-// While the timer is lent, neither this nor clearing them: they are its owner's.
-const char* const kLentLaps = "the timer is lent: what it has saved is its owner's";
+// While a friend uses the timer, neither this nor clearing them: they are its owner's.
+const char* const kGuestLaps = "a friend uses it: what it has saved is its owner's";
 
 esp_err_t savedLaps(httpd_req_t* req) {
-    if (lora::lent()) return replyOk(req, false, kLentLaps);
+    if (lora::guest()) return replyOk(req, false, kGuestLaps);
     char query[32], out[lapjson::kPartCap];
     long before = -1;
     if (httpd_req_get_url_query_str(req, query, sizeof query) == ESP_OK) intField(query, "before", &before);
@@ -645,7 +645,7 @@ esp_err_t clearLaps(httpd_req_t* req) {
     char form[24];
     long clear = 0;
     if (!body(req, form, sizeof form) || !intField(form, "clear", &clear) || clear < 1) return replyOk(req, false, "need clear=<newest>");
-    const char* why = lora::lent() ? kLentLaps : race::underWay();
+    const char* why = lora::guest() ? kGuestLaps : race::underWay();
     if (!why && !laplog::saved().works) why = "laps are not saved on this timer now";
     if (!why) laplog::clear((laps::Place)clear);
     return replyOk(req, !why, why);
@@ -653,7 +653,7 @@ esp_err_t clearLaps(httpd_req_t* req) {
 
 // GET /api/modes: how the timer spent its time (mode_json.h).
 esp_err_t savedModes(httpd_req_t* req) {
-    if (lora::lent()) return replyOk(req, false, kLentLaps);
+    if (lora::guest()) return replyOk(req, false, kGuestLaps);
     char query[32];
     long before = -1;
     if (httpd_req_get_url_query_str(req, query, sizeof query) == ESP_OK) intField(query, "before", &before);

@@ -16,6 +16,7 @@ using namespace bytes;
 
 constexpr size_t kId = 4, kKey = 32, kTag = 8;
 constexpr uint8_t kOwned = 0x80;   // beside the No in kTypePairHere
+constexpr size_t kMore = 4;        // after the name in it
 constexpr uint32_t kReplyMs = 8;   // the base station's modem listens again
 // A timer shows its row as it answers; the base station has the answer so much later.
 uint32_t rowHeardMs() {
@@ -127,13 +128,8 @@ bool Timer::confirm(const lorapkt::Packet& p, const seal::Pair& kept, uint8_t ch
     return true;
 }
 
-void Timer::anew(uint32_t nowMs) {
-    if (step_ == Step::Keyed) forget();
-    if (step_ == Step::Idle) startMs_ = nowMs, nextMs_ = 0;
-}
-
-Timer::Event Timer::hear(const lorapkt::Packet& p, const seal::Pair* kept, uint8_t keptChannel, bool owned,
-                         const char* owner, No no, uint32_t rowMs, uint32_t nowMs) {
+Timer::Event Timer::hear(const lorapkt::Packet& p, const Asked& asked, uint32_t nowMs) {
+    No no = asked.no;
     uint8_t body[kId + kKey];
     put32(body, id_);
     if (p.type == lorapkt::kTypePairFind) {
@@ -145,11 +141,19 @@ Timer::Event Timer::hear(const lorapkt::Packet& p, const seal::Pair* kept, uint8
         hereMs_ = nowMs;
         uint8_t r;
         random_(&r, 1);
-        body[kId] = (uint8_t)(no != No::None ? no : busy() ? No::Busy : wait(nowMs)) | (owned ? kOwned : 0);
-        const size_t name = strnlen(owner, kOwnerBytes);
+        if (no == No::None) no = busy() ? No::Busy : wait(nowMs);
+        // An older base station cannot be its guest: to that one it is somebody's.
+        body[kId] = asked.owned ? (uint8_t)No::Paired | kOwned : (uint8_t)no;
+        // Its end is where an older base station has room for a name, so a long one is cut, between two characters.
+        size_t name = strnlen(asked.owner, kOwnerBytes);
         static_assert(kId + 1 + kOwnerBytes <= sizeof body);
-        memcpy(body + kId + 1, owner, name);
-        say(lorapkt::kTypePairHere, body, kId + 1 + name, nowMs + kReplyMs + r % (p.body[0] < kAnswers ? p.body[0] : kAnswers) * kAnswerMs);
+        if (name > kOwnerBytes - kMore)
+            for (name = kOwnerBytes - kMore; name && ((uint8_t)asked.owner[name] & 0xC0) == 0x80; --name) {}
+        memcpy(body + kId + 1, asked.owner, name);
+        uint8_t* more = body + kId + 1 + name;
+        const uint32_t waitS = (asked.waitMs + 999) / 1000;
+        more[0] = 0, more[1] = (uint8_t)no, more[2] = (uint8_t)(waitS), more[3] = (uint8_t)(waitS >> 8);
+        say(lorapkt::kTypePairHere, body, kId + 1 + name + kMore, nowMs + kReplyMs + r % (p.body[0] < kAnswers ? p.body[0] : kAnswers) * kAnswerMs);
         return Event::None;
     }
     if (p.len < kId || get32(p.body) != id_) return Event::None;
@@ -157,7 +161,7 @@ Timer::Event Timer::hear(const lorapkt::Packet& p, const seal::Pair* kept, uint8
         // The pair of the row, or the one held: said again, its answer was lost.
         const uint8_t channel = p.body[kId];
         uint8_t tag[kTag];
-        if (step_ == Step::Shown && nowMs - shownMs_ >= kTurnMs) {   // nobody can have compared it before
+        if (step_ == Step::Shown && (asked.owned || nowMs - shownMs_ >= kTurnMs)) {   // nobody can have compared it before
             tagOf(p.type, id_, channel, result_.pair.key, tag);
             if (same(tag, p.body + kId + 1, kTag)) {
                 channel_ = channel;
@@ -168,7 +172,7 @@ Timer::Event Timer::hear(const lorapkt::Packet& p, const seal::Pair* kept, uint8
                 return Event::None;
             }
         }
-        if (kept) confirm(p, *kept, keptChannel, nowMs);
+        if (asked.kept) confirm(p, *asked.kept, asked.keptChannel, nowMs);
         return Event::None;
     }
     if (isFor(p, lorapkt::kTypePairStart, kId + kKey, id_)) {
@@ -184,7 +188,7 @@ Timer::Event Timer::hear(const lorapkt::Packet& p, const seal::Pair* kept, uint8
             // Every one started counts, whatever becomes of it.
             if (nowMs - startMs_ < nextMs_) return Event::None;
             startMs_ = nowMs;
-            nextMs_ = kUnseenMs;
+            nextMs_ = asked.owned ? kEveryMs : kUnseenMs;
             memcpy(hash_, p.body + kId, kKey);
             random_(secret_, sizeof secret_);
             crypto_x25519_public_key(public_, secret_);
@@ -213,9 +217,8 @@ Timer::Event Timer::hear(const lorapkt::Packet& p, const seal::Pair* kept, uint8
             crypto_wipe(secret_, sizeof secret_);
             step_ = Step::Shown;
             shownMs_ = nowMs;
-            rowForMs_ = rowMs;
         }
-        sayTagged(lorapkt::kTypePairRow, (uint8_t)(rowForMs_ / 1000), result_.pair.key, nowMs + kReplyMs);
+        sayTagged(lorapkt::kTypePairRow, (uint8_t)(kRowMs / 1000), result_.pair.key, nowMs + kReplyMs);
         return first ? Event::Row : Event::None;
     }
     return Event::None;
@@ -236,7 +239,7 @@ void Timer::stored(bool ok, uint32_t nowMs) {
 
 size_t Timer::send(uint32_t nowMs, uint8_t* out, size_t cap, Event* event) {
     *event = Event::None;
-    if (step_ == Step::Keyed ? nowMs - startMs_ >= kExchangeMs : step_ == Step::Shown && nowMs - shownMs_ >= rowForMs_ + kAddMoreMs) {
+    if (step_ == Step::Keyed ? nowMs - startMs_ >= kExchangeMs : step_ == Step::Shown && nowMs - shownMs_ >= kRowMs + kAddMoreMs) {
         if (step_ == Step::Shown) nextMs_ = kEveryMs;
         forget();
         *event = Event::Abandoned;
@@ -283,16 +286,18 @@ void Base::fail(Why why) {
     why_ = why;
 }
 
-void Base::find(uint32_t nowMs) {
+void Base::find(uint32_t nowMs, uint8_t on) {
     stop();
+    on_ = on;
     foundCount_ = older_ = olderAsks_ = 0;
     startMs_ = nowMs;
     to(State::Finding);
 }
 
-void Base::start(uint32_t id, uint32_t nowMs) {
+void Base::start(uint32_t id, uint8_t on, uint32_t nowMs) {
     stop();
     id_ = id;
+    on_ = on;
     startMs_ = nowMs;
     random_(secret_, sizeof secret_);
     crypto_x25519_public_key(public_, secret_);
@@ -324,16 +329,19 @@ void Base::resume(const seal::Pair& p, uint32_t id, uint8_t channel, uint32_t no
     stop();
     result_.pair = p;
     id_ = id;
+    on_ = 0;
     channel_ = channel;
     startMs_ = nowMs;
     adding();
 }
 
 uint8_t Base::channel(uint32_t nowMs) const {
-    if (leaving_ || (state_ != State::Finding && state_ != State::Adding)) return 0;
+    if (state_ == State::Idle && !leaving_) return 0;
+    if (leaving_ || (state_ != State::Finding && state_ != State::Adding)) return on_;
     if (awaits(nowMs)) return at_;   // stays for the answer
     if (asksOlder_) return 0;        // where such a timer is
-    if (state_ == State::Adding) return sends_ / kAddTurns % 2 ? channel_ : 0;
+    if (state_ == State::Adding) return sends_ / kAddTurns % 2 ? channel_ : on_;
+    if (on_) return on_;
     return sends_ % 2 ? (uint8_t)(1 + sends_ / 2 % (kChannels - 1)) : 0;
 }
 
@@ -359,6 +367,10 @@ size_t Base::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
     }
     if (state_ != State::Finding && state_ != State::Exchanging && state_ != State::Adding) return 0;
     if (awaits(nowMs)) return 0;
+    if (state_ == State::Finding && on_ && sends_) {
+        to(State::Idle);
+        return 0;
+    }
     if (state_ == State::Finding && nowMs - startMs_ >= kFindMs) {
         asksOlder_ = olderAsks_++ < kOlderAsks && !older();
         if (!asksOlder_) {
@@ -429,8 +441,14 @@ void Base::received(const lorapkt::Packet& p, float rssi, uint32_t nowMs) {
         found_[at].owned = p.body[kId] & kOwned;
         found_[at].no = noOf(p.body[kId] & ~kOwned);
         found_[at].rssi = rssi;
-        memcpy(found_[at].owner, p.body + kId + 1, p.len - kId - 1);
-        found_[at].owner[p.len - kId - 1] = 0;
+        found_[at].channel = channel(nowMs);
+        const uint8_t* text = p.body + kId + 1;
+        const size_t room = p.len - kId - 1, name = strnlen((const char*)text, room);
+        memcpy(found_[at].owner, text, name);
+        found_[at].owner[name] = 0;
+        found_[at].guests = room >= name + kMore;
+        found_[at].waitS = 0;
+        if (found_[at].guests) found_[at].no = noOf(text[name + 1]), found_[at].waitS = text[name + 2] | text[name + 3] << 8;
         if (!goodName(found_[at].owner)) found_[at].owner[0] = 0;
         return;
     }

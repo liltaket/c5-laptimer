@@ -509,9 +509,9 @@ static void testBesideAPairing() {
     }
 }
 
-// A timer that is lent listens on its owner's channel for kCallMs now and then.
+// A timer that has a guest listens on its owner's channel for kCallMs now and then.
 // Its owner, who hears nothing, begins a packet in it whenever it comes.
-static void testCallingALentTimer() {
+static void testCallingWithAGuest() {
     seal::Pair p;
     randomBytes(p.key, sizeof p.key);
     p.net = 0x1234;
@@ -773,7 +773,7 @@ int main() {
     testChangingTimers();
     testOneSilent();
     testOneSwitchedOff();
-    testCallingALentTimer();
+    testCallingWithAGuest();
     testBesideAPairing();
     testRing();
     testInStep();

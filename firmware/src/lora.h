@@ -29,8 +29,8 @@ uint16_t nextPass();
 bool keptPass(uint16_t id, gate::Pass* out);
 // Whether a base station has asked something and been answered since. Any task.
 bool heardWithin(uint32_t ms);
-// Whether somebody borrows the timer (keeper.h). Any task.
-bool lent();
+// Whether somebody else than its owner uses the timer (keeper.h). Any task.
+bool guest();
 void snapshot(hw::Lora& out);
 
 // Being paired (keeper.h), for the page and the lights. Never the key.
@@ -38,18 +38,17 @@ struct Paired {
     pairing::Keeper::Is is = pairing::Keeper::Is::Unowned;
     pairing::Keeper::Look look = pairing::Keeper::Look::None;
     pairing::Row row;         // with Look::Row
-    char owner[pairing::kOwnerBytes + 1] = "", borrower[pairing::kOwnerBytes + 1] = "";
-    bool kept = false, lent = false;
+    char owner[pairing::kOwnerBytes + 1] = "", guestName[pairing::kOwnerBytes + 1] = "";
+    bool guest = false;
     unsigned made = 0;   // pairs since the start
     uint32_t id = 0, khz = 0;   // khz: where the radio is
-    uint32_t openLeftMs = 0, rowLeftMs = 0;
+    uint32_t rowLeftMs = 0;
 };
 // False, and out as it starts, while the radio's task is not up.
 bool paired(Paired& out);
-// From the timer's own page (keeper.h: openUp, shut, keep, remove). Null, or
-// why not.
-enum class Pair : uint8_t { Open, Close, Keep, Remove };
-const char* pairFromPage(Pair what);
+// From the timer's own page: its owner goes (keeper.h: remove). Null, or why
+// not.
+const char* removeOwner();
 
 struct TxTest {
     bool ok = false;

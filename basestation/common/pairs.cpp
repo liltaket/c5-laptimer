@@ -13,24 +13,31 @@
 namespace base {
 namespace {
 
-constexpr uint8_t kBorrowed = 1, kKept = 2;   // in what is stored
-constexpr unsigned kToShift = 2;              // and above them Held::to
+// In what is stored. Older firmware kept others' timers there too, lent to it:
+// those are let go of, as nothing of a friend's is stored any more.
+constexpr uint8_t kBorrowed = 1;
+constexpr unsigned kToShift = 2;   // above it, and one that had a meaning then: Held::to
 static_assert(pairing::kChannels <= 4, "two bits");
 constexpr char kNotStored[] = "the base station could not store it", kNotHeld[] = "not paired with it",
-               kNameRule[] = "need name: 24 bytes at most, without quotes or &";
+               kNameRule[] = "need name: 24 bytes at most, without quotes or &",
+               kFull[] = "it holds eight timers, the most it can: forget one first",
+               kMaybeAdded[] = "a timer may have been added: add it again or give it up first",
+               kTooOld[] = "its firmware is too old to be used by others: its owner has to update it";
 
 static_assert(gate::kLentName == pairing::kOwnerBytes);
 
 const char* text(pairing::No no) {
     switch (no) {
     case pairing::No::None: return nullptr;
-    case pairing::No::Paired: return "it has an owner: they can open it for you on its own page";
+    case pairing::No::Paired: return "its owner is here";
     case pairing::No::Round: return "a round is on";
     case pairing::No::Trial: return "it is being updated";
     case pairing::No::Storage: return "it could not store the pair";
-    case pairing::No::Dark: return "its lights have no power: plug it in, or press Pair on its own page";
+    case pairing::No::Dark: return "its lights have no power: plug it in";
     case pairing::No::Busy: return "another base station is adding it";
     case pairing::No::Soon: return "it was just tried: again in a minute or two";
+    case pairing::No::Flown: return "somebody has just flown there: it is left alone ten minutes after the last pass";
+    case pairing::No::Guest: return "a friend uses it";
     }
     return "it says no";
 }
@@ -59,7 +66,7 @@ unsigned Pairs::damaged() const {
 bool Pairs::timer(unsigned place, Timer* t) const {
     if (place >= kTimers || held_[place].is != Held::Is::Good) return false;
     const Held& h = held_[place];
-    *t = {h.record.id, h.name, &h.record.pair, h.record.channel, place == use_};
+    *t = {h.record.id, h.name, &h.record.pair, h.record.channel, place == use_, h.mine, h.owner, h.mine && h.guest.on ? &h.guest : nullptr};
     return true;
 }
 
@@ -98,11 +105,11 @@ const pairing::Found* Pairs::foundOf(uint32_t id) const {
 }
 
 bool Pairs::save(unsigned place, const Held& h) {
+    if (!h.mine) return true;
     uint8_t stored[kStored] = {}, record[pairing::kRecordBytes];
     pairing::write(h.record, record);
     memcpy(stored, record, sizeof record);
-    stored[sizeof record] = (h.borrowed ? kBorrowed : 0) | (h.kept ? kKept : 0) | h.to << kToShift;
-    memcpy(stored + sizeof record + 1, h.owner, strlen(h.owner));
+    stored[sizeof record] = h.to << kToShift;
     memcpy(stored + sizeof record + 1 + pairing::kOwnerBytes, h.name, strlen(h.name));
     const bool ok = keep_.save(place, stored, sizeof stored);
     crypto_wipe(record, sizeof record);
@@ -118,9 +125,15 @@ void Pairs::use(unsigned place) {
         for (const unsigned k : {use_, place})
             if (k < kTimers) left(k);
     if (place != aside_) linked_ = false;   // not known yet
+    // Where it goes back to when a friend's timer is gone. Not while another one has the link only to be forgotten.
+    if (place < kTimers && back_ == kTimers) {
+        const Held* was = paired() ? &held_[use_] : aside_ < kTimers ? &held_[aside_] : nullptr;
+        if (held_[place].mine) before_ = 0;
+        else if (was && was->is == Held::Is::Good && was->mine) before_ = was->record.id;
+    }
     use_ = place;
     aside_ = kTimers;
-    taking_ = telling_ = false;
+    stopping_ = telling_ = false;
     on_ = expected_ = On::Own;
     looked_ = On::Common;
     pauseMs_ = 0;
@@ -131,6 +144,7 @@ void Pairs::use(unsigned place) {
 }
 
 void Pairs::updating(bool active, bool done, uint32_t nowMs) {
+    updates_ = active;
     if (aside_ == kTimers) return;
     if (active) updated_ = true;
     if (active || this->active() || adding_ || link_.raceHold(nowMs)) asideMs_ = nowMs;
@@ -147,11 +161,11 @@ void Pairs::begin(uint32_t nowMs) {
         if (n) h.is = n == kStored && pairing::read(stored, pairing::kRecordBytes, h.record) ? Held::Is::Good : Held::Is::Damaged;
         if (h.is == Held::Is::Good) {
             const uint8_t* at = stored + pairing::kRecordBytes;
-            h.borrowed = *at & kBorrowed, h.kept = *at & kKept, h.to = *at >> kToShift & 3;
-            memcpy(h.owner, ++at, pairing::kOwnerBytes);
-            memcpy(h.name, at + pairing::kOwnerBytes, pairing::kOwnerBytes);
-            for (char* text : {h.owner, h.name})
-                if (!pairing::goodName(text)) text[0] = 0;
+            const bool lent = *at & kBorrowed;
+            h.to = *at >> kToShift & 3;
+            memcpy(h.name, at + 1 + pairing::kOwnerBytes, pairing::kOwnerBytes);
+            if (!pairing::goodName(h.name)) h.name[0] = 0;
+            if (lent) h.clear(), keep_.save(k, nullptr, 0);   // not taken: the next start tries again
         }
         crypto_wipe(stored, sizeof stored);
     }
@@ -172,20 +186,21 @@ void Pairs::begin(uint32_t nowMs) {
     if (pending().is == Held::Is::Good && !paired()) {
         adding_ = true;
         addMs_ = nowMs;
+        stepId_ = pending().record.id;
         exchange_.resume(pending().record.pair, pending().record.id, pending().record.channel, nowMs);
     } else if (pending().is == Held::Is::Damaged) {
         why_ = "a timer was being added, but its pair cannot be read: add it again";
     }
 }
 
-bool Pairs::active() const {
+bool Pairs::busy() const {
     const State s = exchange_.state();
     return s == State::Finding || s == State::Exchanging || s == State::Row || s == State::Adding || exchange_.leaving();
 }
 
 size_t Pairs::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
     follow(nowMs);
-    return exchange_.poll(nowMs, out, cap);
+    return busy() ? exchange_.poll(nowMs, out, cap) : around_.poll(nowMs, out, cap);
 }
 
 bool Pairs::received(const uint8_t* data, size_t n, int rssi, uint32_t nowMs) {
@@ -195,7 +210,7 @@ bool Pairs::received(const uint8_t* data, size_t n, int rssi, uint32_t nowMs) {
         return true;
     }
     lorapkt::Packet p;
-    if (lorapkt::decode(data, n, p)) exchange_.received(p, (float)rssi, nowMs);
+    if (lorapkt::decode(data, n, p)) (busy() ? exchange_ : around_).received(p, (float)rssi, nowMs);
     return true;
 }
 
@@ -207,7 +222,9 @@ void Pairs::followLinked(uint32_t nowMs) {
 
 void Pairs::follow(uint32_t nowMs) {
     followLinked(nowMs);
-    if (exchange_.state() == State::Row) {
+    if (joining_ && exchange_.state() == State::Row) {
+        join(nowMs);
+    } else if (exchange_.state() == State::Row) {
         if (!listenOn_) {
             listenOn_ = 1, listenMs_ = nowMs;
             for (unsigned& h : heard_) h = 0;
@@ -219,7 +236,6 @@ void Pairs::follow(uint32_t nowMs) {
         wanted_ = false;
     }
     if (adding_ && exchange_.state() == State::Added) {
-        answers_ = pending().record.id;
         unsigned k = placeOf(pending().record.id);
         if (k == kTimers) k = emptyPlace();
         adding_ = false;
@@ -231,13 +247,16 @@ void Pairs::follow(uint32_t nowMs) {
         } else {
             // One that counts the laps, or only waits for this, goes on with
             // it. The new one is followed beside it.
+            const bool mine = pending().mine;
             const unsigned was = paired() ? use_ : aside_;
-            const bool stays = was < kTimers && was != k && linked_;
-            keep_.save(kPending, nullptr, 0);   // still there after a restart: begin() sees that it is done
-            if (!stays && !keep_.saveUse((uint8_t)k)) why_ = "the timer is added, but the base station could not store that it is the one in use: choose it again";
+            const bool stays = mine && was < kTimers && was != k && linked_;
+            if (mine) keep_.save(kPending, nullptr, 0);   // still there after a restart: begin() sees that it is done
+            if (mine && !stays && !keep_.saveUse((uint8_t)k)) why_ = "the timer is added, but the base station could not store that it is the one in use: choose it again";
             held_[k].clear();
             held_[k] = pending();
+            held_[k].heard = true, held_[k].heardMs = nowMs;
             pending().clear();
+            if (joining_) joining_ = false, exchange_.stop();
             if (!stays) use(k);
             else if (!paired()) use(was);
         }
@@ -246,42 +265,170 @@ void Pairs::follow(uint32_t nowMs) {
         adding_ = false;
         why_ = exchange_.refusal() != pairing::No::None ? text(exchange_.refusal()) : "the timer did not confirm it";
         exchange_.stop();
+        if (joining_) pending().clear();
     }
-    if (paired()) followRole(use_, link_), followMove(nowMs);
+    if (!adding_ && !busy()) joining_ = false;
+    if (paired()) followRole(use_, link_, nowMs);
+    if (paired()) followMove(nowMs);
     followForgetting(nowMs);
-    followTaking(nowMs);
+    followStopping(nowMs);
+    followFriends(nowMs);
     if (paired()) tellOwner(held_[use_], link_, nowMs);
+    lookAround(nowMs);
 }
 
 void Pairs::heard(unsigned place, Link& link, uint32_t nowMs) {
     Held& h = held_[place];
-    h.heard = true, h.heardMs = nowMs;
-    followRole(place, link);
-    tellOwner(h, link, nowMs);
+    if (link.linkUp(nowMs)) h.heard = true, h.heardMs = nowMs, h.strays = 0;
+    if (followRole(place, link, nowMs)) tellOwner(h, link, nowMs);
 }
 
-// The timer knows whose it is: an owner may have gone since it was borrowed.
-void Pairs::followRole(unsigned place, const Link& link) {
+// What the timer says of whose it is, and of who has it now. False: it is not held any more.
+bool Pairs::followRole(unsigned place, Link& link, uint32_t nowMs) {
     Held& h = held_[place];
-    h.lent = link.lent().on ? link.lent() : link.boot() ? Link::Lent() : h.lent;
-    if (!link.roleKnown() || (link.borrowed() == h.borrowed && link.kept() == h.kept)) return;
-    h.borrowed = link.borrowed(), h.kept = link.kept();
-    if (!h.borrowed) h.owner[0] = 0;
-    if (!save(place, h)) why_ = kNotStored;
+    const Link::Guest& g = link.guest();
+    if (!h.mine && g.on) {
+        goneBack(place, g.by, nowMs);
+        return false;
+    }
+    if (h.mine) {
+        if (g.on && (!h.guest.on || g.round)) h.idleMs = g.atMs;
+        h.guest = g.on ? g : link.boot() ? Link::Guest() : h.guest;
+        const bool older = g.on && !g.round && nowMs - h.idleMs >= kOlderMs && nowMs - g.atMs < kStopMs;
+        if (older != link.taking() && !(stopping_ && place == use_)) link.takeBack(older);
+    }
+    if (!h.mine || !link.roleKnown() || !link.visits()) return true;
+    // It has another owner than this one thought.
+    h.mine = false;
+    h.heardMs = nowMs;
+    if (!keep_.save(place, nullptr, 0)) why_ = kNotStored;
+    return true;
+}
+
+// Its owner has it back, and this one is its guest no more.
+void Pairs::goneBack(unsigned place, const char* owner, uint32_t nowMs) {
+    const Held& h = held_[place];
+    const bool asked = forgetting_ && place == use_;
+    if (!asked) {
+        returned_.id = h.record.id, returned_.atMs = nowMs;
+        snprintf(returned_.owner, sizeof returned_.owner, "%s", *owner && pairing::goodName(owner) ? owner : h.owner);
+    }
+    drop(place);
+    if (asked) endForgetting(nullptr);
+}
+
+// One that is silent for so long has let go of its guest as well.
+void Pairs::followFriends(uint32_t nowMs) {
+    for (unsigned k = 0; k < kTimers; ++k) {
+        const Held& h = held_[k];
+        if (h.is == Held::Is::Good && !h.mine && nowMs - h.heardMs >= pairing::kGuestGoneMs && !(forgetting_ && k == use_)) drop(k);
+    }
+    if (exchange_.state() == State::Finding)
+        for (; noted_ < exchange_.found(); ++noted_) note(exchange_.at(noted_), nowMs);
+}
+
+bool Pairs::Near::alone(uint32_t nowMs) const {
+    return is.guests && (is.no == pairing::No::None || (is.waitS && nowMs - atMs >= is.waitS * 1000));
+}
+
+const Pairs::Near* Pairs::nearOf(uint32_t id, uint32_t nowMs) const {
+    for (const Near& n : near_)
+        if (n.id == id && nowMs - n.atMs < kNearMs) return &n;
+    return nullptr;
+}
+
+void Pairs::note(const pairing::Found& f, uint32_t nowMs) {
+    const unsigned k = placeOf(f.id);
+    if (!f.owned || (k < kTimers && held_[k].mine)) return;
+    Near* to = near_;   // its own place, else an empty one or the oldest
+    for (Near& n : near_) {
+        if (n.id == f.id) {
+            to = &n;
+            break;
+        }
+        if (to->id && (!n.id || nowMs - n.atMs > nowMs - to->atMs)) to = &n;
+    }
+    to->id = f.id, to->atMs = nowMs, to->is = f;
+}
+
+// While somebody wants to know, and no timer held here answers: one channel at
+// a time, so that one that comes on is not kept waiting.
+void Pairs::lookAround(uint32_t nowMs) {
+    const Link::Guest& g = link_.guest();
+    if (link_.linkUp(nowMs) || besideUp_ || (g.on && nowMs - g.atMs < kLookAfterMs + kGuestGapMs)) answeredMs_ = nowMs;
+    const bool may = !busy() && !adding_ && !forgetting_ && !stopping_ && !updates_ && !away_ && aside_ == kTimers && !closed() && !link_.taking();
+    if (looks_ && may && around_.state() == State::Finding) return;
+    if (looks_) {
+        looks_ = false;
+        const bool whole = around_.state() == State::Idle;
+        if (!whole) around_.stop();
+        for (unsigned i = 0; whole && i < around_.found(); ++i) {
+            const pairing::Found& f = around_.at(i);
+            note(f, nowMs);
+            const unsigned k = placeOf(f.id);
+            if (k == kTimers || held_[k].mine || nowMs - held_[k].heardMs < kLookAfterMs) continue;
+            // A friend's that does not answer this one, and is near.
+            if (f.no == pairing::No::Paired) goneBack(k, f.owner, nowMs);
+            else if (f.no != pairing::No::Guest && ++held_[k].strays >= kStrays) drop(k);
+        }
+        return;
+    }
+    if (!may || !wants_ || nowMs - wantedMs_ >= kWantedMs || nowMs - answeredMs_ < kLookAfterMs || (aroundMs_ && nowMs - aroundMs_ < kLookEveryMs) || link_.raceHold(nowMs)) return;
+    looks_ = true;
+    aroundMs_ = nowMs;
+    around_.find(nowMs, lookOn_ = (uint8_t)(1 + lookOn_ % (pairing::kChannels - 1)));
+}
+
+void Pairs::around(TextOut& j, uint32_t nowMs) {
+    wants_ = true, wantedMs_ = nowMs;
+    j.add(",\"others\":[");
+    const char* sep = "";
+    for (const Near& n : near_) {
+        if (!n.id || nowMs - n.atMs >= kNearMs || placeOf(n.id) < kTimers) continue;
+        const bool alone = n.alone(nowMs);
+        const char* why = "round";
+        switch (n.is.no) {
+        case pairing::No::Paired:
+        case pairing::No::Trial: why = "owner"; break;
+        case pairing::No::Flown: why = "flew"; break;
+        case pairing::No::Guest:
+        case pairing::No::Busy:
+        case pairing::No::Soon: why = "guest"; break;
+        default: break;
+        }
+        if (!n.is.guests) why = "old";
+        const uint32_t age = (nowMs - n.atMs) / 1000;
+        j.add("%s{\"id\":\"%08lX\",\"owner\":\"%s\",\"alone\":%s,\"why\":", sep, (unsigned long)n.id, n.is.owner, alone ? "true" : "false");
+        if (alone) j.add("null");
+        else j.add("\"%s\"", why);
+        j.add(",\"wait_s\":");
+        if (!alone && n.is.waitS > age) j.add("%lu", (unsigned long)(n.is.waitS - age));
+        else j.add("null");
+        j.add(",\"rssi\":%d,\"age_s\":%lu}", (int)n.is.rssi, (unsigned long)age);
+        sep = ",";
+    }
+    j.add("],\"back\":");
+    if (returned_.id && nowMs - returned_.atMs < kToldMs) j.add("{\"id\":\"%08lX\",\"owner\":\"%s\"}", (unsigned long)returned_.id, returned_.owner);
+    else j.add("null");
 }
 
 // The timer in use is told once it answers.
 void Pairs::followForgetting(uint32_t nowMs) {
     if (!forgetting_) return;
-    static const char kSilent[] = "the timer did not answer: it may still hold the pair";
+    bool silent = false;
     if (!asked_) {
-        if (link_.lent().on) endForgetting("it is lent: take it back first");
-        else if (link_.linkUp(nowMs)) asked_ = link_.command(gate::kCmdUnpair, nullptr, 0, nowMs, true);
-        else if (nowMs - forgetMs_ >= kForgetMs) endForgetting(kSilent);
-    } else if (!link_.waits(gate::kCmdUnpair)) {
-        if (link_.failed(gate::kCmdUnpair)) endForgetting(kSilent);
-        else endForgetting(drop(use_) ? nullptr : "the base station could not forget the pair");
+        if (link_.guest().on) return endForgetting(Link::kGuestThere);
+        if (link_.linkUp(nowMs)) asked_ = link_.command(gate::kCmdUnpair, nullptr, 0, nowMs, true);
+        else silent = nowMs - forgetMs_ >= kForgetMs;
+        if (!silent) return;
+    } else if (link_.waits(gate::kCmdUnpair)) {
+        return;
+    } else {
+        silent = link_.failed(gate::kCmdUnpair);
     }
+    // A friend's forgets its guest by itself.
+    if (silent && held_[use_].mine) endForgetting("the timer did not answer: it may still hold the pair");
+    else endForgetting(drop(use_) ? nullptr : "the base station could not forget the pair");
 }
 
 void Pairs::endForgetting(const char* why) {
@@ -291,14 +438,14 @@ void Pairs::endForgetting(const char* why) {
     back_ = kTimers;
 }
 
-void Pairs::followTaking(uint32_t nowMs) {
-    if (!taking_) return;
+void Pairs::followStopping(uint32_t nowMs) {
+    if (!stopping_) return;
     if (!link_.taking()) {
-        taking_ = false;
-    } else if (nowMs - takeMs_ >= kTakeMs) {
-        taking_ = false;
+        stopping_ = false;
+    } else if (nowMs - stopMs_ >= kStopMs) {
+        stopping_ = false;
         link_.takeBack(false);
-        why_ = link_.lent().on && nowMs - link_.lent().atMs < kTakeMs ? "the timer could not end the loan" : "the timer does not answer: it may be off or out of reach";
+        why_ = link_.guest().on && nowMs - link_.guest().atMs < kStopMs ? "the timer could not end the friend's round" : "the timer does not answer: it may be off or out of reach";
     }
 }
 
@@ -321,7 +468,7 @@ uint8_t Pairs::ownChannel() const {
     unsigned on[pairing::kChannels] = {};
     for (unsigned k = 0; k < kTimers; ++k) {
         const Held& h = held_[k];
-        if (h.is == Held::Is::Good && !h.borrowed) on[h.record.channel] += k == use_ ? 3 : 2;
+        if (h.is == Held::Is::Good && h.mine) on[h.record.channel] += k == use_ ? 3 : 2;
     }
     uint8_t best = 0;
     for (uint8_t c = 1; c < pairing::kChannels; ++c)
@@ -337,7 +484,7 @@ uint8_t Pairs::betterChannel(uint32_t nowMs) const {
     bool heard[pairing::kChannels] = {};
     for (unsigned k = 0; k < kTimers; ++k) {
         const Held& h = held_[k];
-        if (k == use_ || h.is != Held::Is::Good || h.borrowed || h.to) continue;
+        if (k == use_ || h.is != Held::Is::Good || !h.mine || h.to) continue;
         ++on[h.record.channel];
         heard[h.record.channel] |= h.heard && nowMs - h.heardMs < kHeardMs;
     }
@@ -367,7 +514,7 @@ bool Pairs::foundOn(uint8_t channel, uint32_t nowMs) {
 
 void Pairs::followMove(uint32_t nowMs) {
     Held& h = held_[use_];
-    if (link_.linkUp(nowMs)) held_[use_].heard = true, held_[use_].heardMs = nowMs;
+    if (link_.linkUp(nowMs)) h.heard = true, h.heardMs = nowMs, h.strays = 0;
     if (active() || forgetting_ || away_ || newly_) {
         newly_ = false;
         steadyMs_ = nowMs;
@@ -396,7 +543,7 @@ void Pairs::followMove(uint32_t nowMs) {
         return;
     }
     const uint8_t to = h.to ? 0 : betterChannel(nowMs);
-    if (!to || !mayMove_ || taking_ || besideFlown_ || besideNear_ || on_ != On::Own || h.borrowed || !link_.roleKnown() || link_.borrowed() || link_.lent().on ||
+    if (!to || !mayMove_ || stopping_ || besideFlown_ || besideNear_ || on_ != On::Own || !h.mine || !link_.roleKnown() || link_.visits() || link_.guest().on ||
         !link_.linkUp(nowMs) || link_.silent() > 1 || link_.flown(nowMs) || link_.pendingCommands() || link_.raceHold() || link_.olderComing()) {
         steadyMs_ = nowMs;
         return;
@@ -432,10 +579,6 @@ void Pairs::add(uint32_t nowMs) {
     made.record.pair = exchange_.pair();
     made.record.id = exchange_.id();
     made.record.channel = best;
-    if (const pairing::Found* f = foundOf(made.record.id)) {
-        made.borrowed = f->owned;   // a new owner is not kept yet
-        if (f->owned) snprintf(made.owner, sizeof made.owner, "%s", f->owner);
-    }
     if (save(kPending, made)) {
         pending() = made;
         adding_ = true;
@@ -448,16 +591,36 @@ void Pairs::add(uint32_t nowMs) {
     made.clear();
 }
 
+// A friend's needs no comparing. Its channel is where this one's own timers
+// are, if they answer, as there is one radio for all; else it stays where it is.
+void Pairs::join(uint32_t nowMs) {
+    const uint8_t own = linked_ && (paired() ? held_[use_].mine : aside_ < kTimers) ? ownChannel() : 0;
+    Held& made = pending();
+    made.clear();
+    made.is = Held::Is::Good;
+    made.mine = false;
+    made.record.pair = exchange_.pair();
+    made.record.id = exchange_.id();
+    made.record.channel = own ? own : joinOn_ ? joinOn_ : 1;
+    for (const Near& n : near_)
+        if (n.id == made.record.id) snprintf(made.owner, sizeof made.owner, "%s", n.is.owner);
+    adding_ = true;
+    addMs_ = nowMs;
+    exchange_.add(made.record.channel, nowMs);
+}
+
+// Its own that was in use before, else another of its own; never a friend's by itself.
 void Pairs::useNext() {
-    unsigned k = 0;
-    while (k < kTimers && held_[k].is != Held::Is::Good) ++k;
+    unsigned k = before_ ? placeOf(before_) : kTimers;
+    if (k == kTimers || !held_[k].mine)
+        for (k = 0; k < kTimers && (held_[k].is != Held::Is::Good || !held_[k].mine);) ++k;
     if (k < kTimers) keep_.saveUse((uint8_t)k);   // not stored: begin() finds one
     use(k);
 }
 
 // Forgotten here. After the one in use another takes its place.
 bool Pairs::drop(unsigned place) {
-    if (!keep_.save(place, nullptr, 0)) return false;
+    if (held_[place].mine && !keep_.save(place, nullptr, 0)) return false;
     held_[place].clear();
     if ((place == use_ || place == aside_) && back_ == kTimers) useNext();
     return true;
@@ -484,8 +647,9 @@ Pairs::On Pairs::nextLook(bool lost) {
 
 uint32_t Pairs::choose(bool fast, bool away, bool moving, uint32_t nowMs) {
     link_.seeking(paired() && moving);
+    if (active() && !busy()) return khz_ = pairing::khz(around_.channel(nowMs));
     if (active()) {
-        if (exchange_.state() == State::Row && listenOn_ < pairing::kChannels) return khz_ = pairing::khz(listenOn_);
+        if (!joining_ && exchange_.state() == State::Row && listenOn_ < pairing::kChannels) return khz_ = pairing::khz(listenOn_);
         return khz_ = pairing::khz(exchange_.channel(nowMs));
     }
     if (!paired()) return khz_ = pairing::khz(0);
@@ -505,16 +669,16 @@ uint32_t Pairs::choose(bool fast, bool away, bool moving, uint32_t nowMs) {
     // Away from its own channel it does not hear whose turn it is there.
     const Held& h = held_[use_];
     const bool left = moving || h.to;   // maybe: that the link is down need not be waited for
-    // One that is lent listens for a moment only, on either.
-    const unsigned polls = on_ != expected_ ? on_ == On::Other && h.to && link_.taking() ? kTakePolls : 1 : moving ? kMovingPolls : link_.taking() ? kTakePolls
-                           : aside && link_.lent().on ? kLentBeside : aside && !link_.ring().others(nowMs) ? 1 : left ? kMovingPolls : kLookPolls;
+    // One that has a guest listens for a moment only, on either.
+    const unsigned polls = on_ != expected_ ? on_ == On::Other && h.to && link_.taking() ? kStopPolls : 1 : moving ? kMovingPolls : link_.taking() ? kStopPolls
+                           : aside && link_.guest().on ? kGuestBeside : aside && !link_.ring().others(nowMs) ? 1 : left ? kMovingPolls : kLookPolls;
     if (silent - lookedFrom_ >= polls && (left || !link_.linkUp(nowMs))) {
-        look(on_ != expected_ ? expected_ : nextLook(silent >= kLostPolls && silent % kLostPolls < kLostLooks && !h.borrowed && !moving && !away_), nowMs);
+        look(on_ != expected_ ? expected_ : nextLook(silent >= kLostPolls && silent % kLostPolls < kLostLooks && h.mine && !moving && !away_), nowMs);
         lookedFrom_ = silent;
     }
-    // One that is lent answers where the borrower is: that is no place to stay,
+    // One that has a guest answers where that one is: that is no place to stay,
     // as the others held here are not asked from there.
-    const bool stays = !link_.lent().on && (!besideUp_ || !silent || moving);
+    const bool stays = !link_.guest().on && (!besideUp_ || !silent || moving);
     const bool there = on_ != On::Own && (stays || (link_.due(nowMs) && !link_.hushed()));
     return khz_ = khzOn(there ? on_ : On::Own);
 }
@@ -531,8 +695,9 @@ const char* Pairs::forget(const char* form, uint32_t nowMs) {
     }
     const unsigned k = placeIn(form);
     if (k == kTimers) return kNotHeld;
-    if (alone) return drop(k) ? nullptr : kNotStored;
-    if (held_[k].lent.on) return "it is lent: take it back first";
+    stepId_ = held_[k].record.id;
+    if (alone || (!held_[k].mine && nowMs - held_[k].heardMs >= kForgetMs)) return drop(k) ? nullptr : kNotStored;
+    if (held_[k].guest.on) return Link::kGuestThere;
     if (k != use_) {
         back_ = paired() ? use_ : aside_ != k ? aside_ : kTimers;
         use(k);
@@ -542,17 +707,36 @@ const char* Pairs::forget(const char* form, uint32_t nowMs) {
     return nullptr;
 }
 
-const char* Pairs::take(const char* form, uint32_t nowMs) {
+const char* Pairs::stop(const char* form, uint32_t nowMs) {
     const unsigned k = placeIn(form);
     if (k == kTimers) return kNotHeld;
-    if (held_[k].borrowed) return "it is borrowed: give it back with do=forget";
+    if (!held_[k].mine) return Link::kOwners;
     if (k != use_) {
         if (!keep_.saveUse((uint8_t)k)) return kNotStored;
         use(k);
     }
+    stepId_ = held_[k].record.id;
     link_.takeBack(true);
-    taking_ = true;
-    takeMs_ = nowMs;
+    stopping_ = true;
+    stopMs_ = nowMs;
+    return nullptr;
+}
+
+// Be the guest of a friend's timer. One held here that does not answer any
+// more, and has no guest, is asked anew.
+const char* Pairs::visit(uint32_t id, uint32_t nowMs) {
+    const unsigned k = placeOf(id);
+    if (k < kTimers && (held_[k].mine || nowMs - held_[k].heardMs < kLookAfterMs)) return "this base station has it already: use it";
+    if (k == kTimers && emptyPlace() == kTimers) return kFull;
+    if (pending().is == Held::Is::Good) return kMaybeAdded;
+    const Near* n = nearOf(id, nowMs);
+    if (!n) return "it was not heard lately: look for it first";
+    if (!n->is.guests) return kTooOld;
+    if (!n->alone(nowMs)) return text(n->is.no);
+    joining_ = true;
+    joinOn_ = n->is.channel;
+    stepId_ = id;
+    exchange_.start(id, joinOn_, nowMs);
     return nullptr;
 }
 
@@ -574,9 +758,12 @@ const char* Pairs::blink(uint32_t id, uint32_t nowMs) {
     // has that key. Whoever is at the page gives it up, never the search: what
     // it heard, as that the timer is free, may be somebody else's word.
     if (placeOf(id) < kTimers) return "this base station has it already: use it, or forget it here first";
-    if (emptyPlace() == kTimers) return "it holds eight timers, the most it can: forget one first";
-    if (pending().is == Held::Is::Good) return "a timer may have been added: add it again or give it up first";
-    exchange_.start(id, nowMs);
+    if (emptyPlace() == kTimers) return kFull;
+    if (pending().is == Held::Is::Good) return kMaybeAdded;
+    if (const pairing::Found* f = foundOf(id))
+        if (f->owned) return "it has an owner: it can only be used while they are away";
+    stepId_ = id;
+    exchange_.start(id, 0, nowMs);
     return nullptr;
 }
 
@@ -587,14 +774,16 @@ const char* Pairs::act(const char* form, const char* hold, uint32_t nowMs) {
     formText(form, "do", what, sizeof what);
     formInt(form, "alone", &alone);
     const auto is = [&](const char* k) { return !strcmp(what, k); };
+    if (looks_) around_.stop(), looks_ = false;   // whoever is here goes first
     if (is("cancel")) {
+        if (joining_) pending().clear();
         if (alone && pending().is != Held::Is::Empty) {
             if (!keep_.save(kPending, nullptr, 0)) return kNotStored;
             pending().clear();
         }
         exchange_.stop();
         link_.takeBack(false);
-        adding_ = taking_ = false;
+        adding_ = joining_ = stopping_ = false;
         if (forgetting_ && !asked_) endForgetting(nullptr);
         why_ = nullptr;
         return nullptr;
@@ -608,13 +797,13 @@ const char* Pairs::act(const char* form, const char* hold, uint32_t nowMs) {
         return nullptr;
     }
     if (is("name")) return this->name(form);
-    if (!is("add") && !is("find") && !is("blink") && !is("use") && !is("aside") && !is("take") && !is("forget"))
-        return "need do=find, blink, add, cancel, use, aside, take, forget, name or owner";
+    if (!is("add") && !is("find") && !is("blink") && !is("use") && !is("aside") && !is("guest") && !is("stop") && !is("forget"))
+        return "need do=find, blink, add, guest, cancel, use, aside, stop, forget, name or owner";
     if (!hold) hold = link_.raceHold(nowMs);
     if (!hold && others_ && !is("use")) hold = others_->raceHold(nowMs);
     if (hold) return hold;
-    if (adding_) return "a timer is still being added";
-    if (forgetting_ || taking_) return "the timer is still being asked";
+    if (adding_ || joining_) return "a timer is still being added";
+    if (forgetting_ || stopping_) return "the timer is still being asked";
     if (is("add")) {
         if (exchange_.state() == State::Row) {
             wanted_ = true;
@@ -622,6 +811,7 @@ const char* Pairs::act(const char* form, const char* hold, uint32_t nowMs) {
             why_ = nullptr;
             adding_ = true;
             addMs_ = nowMs;
+            stepId_ = pending().record.id;
             exchange_.resume(pending().record.pair, pending().record.id, pending().record.channel, nowMs);
         } else {
             return "no row of colours to add";
@@ -630,11 +820,12 @@ const char* Pairs::act(const char* form, const char* hold, uint32_t nowMs) {
     }
     why_ = nullptr;
     if (is("find")) {
-        answers_ = paired() && link_.linkUp(nowMs) && !link_.lent().on ? held_[use_].record.id : 0;
+        noted_ = 0;
         exchange_.find(nowMs);
         return nullptr;
     }
     if (is("blink")) return idFrom(form, &id) ? blink(id, nowMs) : "need id";
+    if (is("guest")) return idFrom(form, &id) ? visit(id, nowMs) : "need id";
     exchange_.stop();
     if (is("forget")) return forget(form, nowMs);
     if (is("use")) {
@@ -642,7 +833,7 @@ const char* Pairs::act(const char* form, const char* hold, uint32_t nowMs) {
         const unsigned k = placeOf(id);
         if (k == kTimers) return kNotHeld;
         if (k == use_) return nullptr;
-        if (!keep_.saveUse((uint8_t)k)) return kNotStored;
+        if (held_[k].mine && !keep_.saveUse((uint8_t)k)) return kNotStored;
         use(k);
         return nullptr;
     }
@@ -657,7 +848,7 @@ const char* Pairs::act(const char* form, const char* hold, uint32_t nowMs) {
         asideMs_ = nowMs;
         return nullptr;
     }
-    return take(form, nowMs);
+    return stop(form, nowMs);
 }
 
 int Pairs::api(const char* method, const char* form, const char* against, uint32_t nowMs, char* out, size_t cap, size_t* len) {
@@ -673,7 +864,8 @@ int Pairs::api(const char* method, const char* form, const char* against, uint32
     static const char* const kSteps[] = {"idle", "finding", "exchanging", "row", "adding", "added", "failed"};
     const State s = exchange_.state();
     const char *step = kSteps[(unsigned)s], *why = why_;
-    if (forgetting_ || taking_) step = taking_ ? "taking" : "forgetting";
+    if (forgetting_ || stopping_) step = stopping_ ? "stopping" : "forgetting";
+    else if (joining_) step = "joining";
     else if (why) step = "failed";
     if (!why && s == State::Failed) {
         switch (exchange_.why()) {
@@ -693,8 +885,10 @@ int Pairs::api(const char* method, const char* form, const char* against, uint32
     j.add("{\"ok\":true,\"state\":\"%s\",\"id\":", h ? "paired" : closed() ? "damaged" : "unpaired");
     idOrNull(h, h ? h->record.id : 0);
     j.add(",\"khz\":%lu,\"owner\":\"%s\",\"pending\":", (unsigned long)pairing::khz(h ? h->record.channel : 0), owner_);
-    idOrNull(pending().is == Held::Is::Good, pending().record.id);
-    j.add(",\"damaged\":%u,\"step\":\"%s\",\"why\":", damaged(), step);
+    idOrNull(pending().is == Held::Is::Good && pending().mine, pending().record.id);
+    j.add(",\"damaged\":%u,\"step_id\":", damaged());
+    idOrNull(stepId_ && strcmp(step, "idle") && strcmp(step, "finding"), stepId_);
+    j.add(",\"step\":\"%s\",\"why\":", step);
     if (why) j.add("\"%s\"", why);
     else j.add("null");
     j.add(",\"timers\":[");
@@ -702,10 +896,10 @@ int Pairs::api(const char* method, const char* form, const char* against, uint32
     for (unsigned k = 0; k < kTimers; ++k) {
         const Held& t = held_[k];
         if (t.is != Held::Is::Good) continue;
-        j.add("%s{\"id\":\"%08lX\",\"name\":\"%s\",\"use\":%s,\"borrowed\":%s,\"kept\":%s,\"owner\":\"%s\",\"lent\":", comma, (unsigned long)t.record.id, t.name,
-            k == use_ ? "true" : "false", t.borrowed ? "true" : "false", t.borrowed ? "null" : t.kept ? "true" : "false", t.owner);
-        if (t.lent.on) j.add("{\"to\":\"%s\",\"round\":%s,\"age_s\":%lu}}", pairing::goodName(t.lent.to) ? t.lent.to : "",
-                           t.lent.round ? "true" : "false", (unsigned long)((nowMs - t.lent.atMs) / 1000));
+        j.add("%s{\"id\":\"%08lX\",\"name\":\"%s\",\"use\":%s,\"mine\":%s,\"owner\":\"%s\",\"guest\":", comma, (unsigned long)t.record.id, t.name,
+            k == use_ ? "true" : "false", t.mine ? "true" : "false", t.owner);
+        if (t.mine && t.guest.on) j.add("{\"by\":\"%s\",\"round\":%s,\"age_s\":%lu}}", pairing::goodName(t.guest.by) ? t.guest.by : "",
+                                      t.guest.round ? "true" : "false", (unsigned long)((nowMs - t.guest.atMs) / 1000));
         else j.add("null}");
         comma = ",";
     }
@@ -713,10 +907,12 @@ int Pairs::api(const char* method, const char* form, const char* against, uint32
     for (unsigned i = 0; i < exchange_.found(); ++i) {
         const pairing::Found& f = exchange_.at(i);
         const unsigned k = placeOf(f.id);
-        const bool shut = f.no == pairing::No::Paired;
+        // A friend's that is used now says that it has a guest.
+        const bool held = k < kTimers && (held_[k].mine || nowMs - held_[k].heardMs < pairing::kAloneMs);
+        const bool alone = f.guests && f.no == pairing::No::None;
         j.add("%s{\"id\":\"%08lX\",\"rssi\":%d,\"state\":\"%s\",\"no\":", i ? "," : "", (unsigned long)f.id, (int)f.rssi,
-            !f.owned ? "free" : k < kTimers && (!held_[k].borrowed || (shut && f.id == answers_)) ? "mine" : shut ? "locked" : "borrow");
-        if (const char* no = text(f.no)) j.add("\"%s\"", no);
+            !f.owned ? "free" : held ? "mine" : alone ? "alone" : "busy");
+        if (const char* no = held ? nullptr : f.owned && !f.guests ? kTooOld : text(f.no)) j.add("\"%s\"", no);
         else j.add("null");
         j.add(",\"owner\":\"%s\"}", f.owner);
     }

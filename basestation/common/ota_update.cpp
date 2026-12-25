@@ -163,9 +163,9 @@ bool Updater::modemOk() const {
 
 bool Updater::start(uint32_t nowMs, const char** why) {
     if (active()) return *why = "an update is running", false;
+    if (link_.guest().on) return *why = Link::kGuestThere, false;
+    if (link_.visits()) return *why = Link::kOwners, false;
     if (!store_) return *why = "no package loaded", false;
-    if (link_.lent().on) return *why = "the timer is lent: take it back first", false;
-    if (link_.borrowed()) return *why = "the timer is borrowed: only its owner's base station updates it", false;
     if (!link_.linkUp(nowMs) && !link_.heardWithin(nowMs, kStartHeardMs)) return *why = "no link to the timer", false;
     if (!modemOk()) return *why = "the base station's modem is too old for updates: flash it", false;
     if (held_) {

@@ -3,8 +3,6 @@
 #include <stdio.h>
 #include <string.h>
 
-#include <initializer_list>
-
 #include "third_party/monocypher/monocypher.h"
 
 namespace pairing {
@@ -34,73 +32,84 @@ Keeper::Got Keeper::Holder::open(const uint8_t* in, size_t n, uint8_t* out, size
     return Got::Nothing;
 }
 
-void Keeper::hold(Slot slot, const Record& r) {
-    Holder& h = holders_[(unsigned)slot];
+void Keeper::hold(bool guest, const Record& r, uint32_t nowMs) {
+    Holder& h = holders_[guest];
     h.clear();
     h.record = r;
-    h.sealed.pair(r.pair, random_, slot == Slot::Borrower ? seal::kBorrowed : 0);
-    if (slot == Slot::Owner) is_ = Is::Owned, kept_ = false;
-    else lent_ = true, callForMs_ = 0;
+    h.heardMs = nowMs;
+    // To an owner's base station from before guests: its timer's page offers
+    // nothing any more that it should ask them to press.
+    h.sealed.pair(r.pair, random_, guest ? seal::kBorrowed : seal::kKept);
+    heard(guest);
+    if (guest) guest_ = true, back_ = false, callForMs_ = 0;
+    else is_ = Is::Owned;
     leaving_ = false;
 }
 
-void Keeper::begin(const Stored& owner, const Stored& borrower) {
-    for (Slot slot : {Slot::Owner, Slot::Borrower}) {
-        const Stored& s = slot == Slot::Owner ? owner : borrower;
-        Record r;
-        if (s.n && read(s.record, s.n, r) && r.id == id_) {
-            hold(slot, r);
-            Holder& h = holders_[(unsigned)slot];
-            if (goodName(s.name)) snprintf(h.name, sizeof h.name, "%s", s.name);
-        } else if (s.n && slot == Slot::Owner) {
-            is_ = Is::Damaged;   // a borrower's is only a loan over
-        }
-        crypto_wipe(&r, sizeof r);
+void Keeper::begin(const Stored& s) {
+    Record r;
+    if (s.n && read(s.record, s.n, r) && r.id == id_) {
+        hold(false, r, 0);
+        if (goodName(s.name)) snprintf(holders_[0].name, sizeof holders_[0].name, "%s", s.name);
+    } else if (s.n) {
+        is_ = Is::Damaged;
     }
-    if (is_ == Is::Owned && owner.kept) kept_ = true, holders_[0].sealed.says(seal::kKept);
-    if (lent_ && is_ == Is::Unowned) {   // nobody could take it back
-        store_.erase(Slot::Borrower);
-        drop();
-    }
+    crypto_wipe(&r, sizeof r);
 }
 
-void Keeper::pairing(const lorapkt::Packet& p, No no, uint32_t nowMs) {
+No Keeper::against(const Now& now, uint32_t* waitMs) const {
+    *waitMs = 0;
+    if (is_ == Is::Unowned || (is_ == Is::Owned && leaving_ && !guest_)) return now.no;
+    if (is_ == Is::Damaged) return No::Paired;
+    if (now.no != No::None && now.no != No::Dark) return now.no;   // no row needs to be seen
+    if (guest_) return back_ ? No::Paired : alone_[1] ? No::None : No::Guest;
+    if (!alone_[0]) return No::Paired;
+    if (now.quietMs >= kQuietMs) return No::None;
+    *waitMs = kQuietMs - now.quietMs;
+    return No::Flown;
+}
+
+void Keeper::pairing(const lorapkt::Packet& p, const Now& now, uint32_t nowMs) {
     // Its owner's base station may not know yet that it is the owner.
-    if (lent_ && is_ == Is::Owned && exchange_.confirm(p, holders_[0].record.pair, holders_[0].record.channel, nowMs)) return;
-    const bool owned = lent_ || is_ == Is::Damaged || (is_ == Is::Owned && !leaving_), opened = open_ && (exchange_.busy() || openLeftMs(nowMs));   // one begun may end
+    if (guest_ && exchange_.confirm(p, holders_[0].record.pair, holders_[0].record.channel, nowMs)) return;
+    const bool owned = guest_ || is_ == Is::Damaged || (is_ == Is::Owned && !leaving_);
     // A search is not worth a pass of its owner's.
-    if (owned && !opened && no == No::Round) return;
-    if (owned && !opened) no = No::Paired;
-    if (opened && no == No::Dark) no = No::None;   // the page shows the row
+    if (owned && now.no == No::Round) return;
+    Timer::Asked asked;
+    asked.no = against(now, &asked.waitMs);
+    asked.owned = owned;
+    asked.owner = owned ? holders_[0].name : "";
     const Holder& h = user();
-    const bool held = paired() && !leaving_;
-    switch (exchange_.hear(p, held ? &h.record.pair : nullptr, h.record.channel, owned, owned ? holders_[0].name : "", no, opened ? kRowPageMs : kRowMs, nowMs)) {
+    if (paired() && !leaving_) asked.kept = &h.record.pair, asked.keptChannel = h.record.channel;
+    switch (exchange_.hear(p, asked, nowMs)) {
     case Timer::Event::Store: {
-        const Slot slot = owned ? Slot::Borrower : Slot::Owner;
         Record r;
         r.pair = exchange_.pair();
         r.id = id_;
         r.channel = exchange_.channel();
-        uint8_t record[kRecordBytes];
-        write(r, record);
-        const bool ok = r.channel < kChannels && store_.save(slot, record, sizeof record);
-        if (ok) hold(slot, r), tried_ = open_ = false, ++made_;
+        bool ok = r.channel < kChannels;
+        if (!owned && ok) {
+            uint8_t record[kRecordBytes];
+            write(r, record);
+            ok = store_.save(record, sizeof record);
+            crypto_wipe(record, sizeof record);
+        }
+        if (ok) hold(owned, r, nowMs), tried_ = false, ++made_;
         exchange_.stored(ok, nowMs);
         crypto_wipe(&r, sizeof r);
-        crypto_wipe(record, sizeof record);
         break;
     }
-    case Timer::Event::Abandoned: tried_ = true, triedMs_ = nowMs; break;
+    case Timer::Event::Abandoned: tried_ = !owned, triedMs_ = nowMs; break;
     case Timer::Event::Row:
     case Timer::Event::None: break;
     }
 }
 
-Keeper::Got Keeper::open(const uint8_t* in, size_t n, uint8_t* out, size_t* m, No no, bool updating, uint32_t nowMs) {
+Keeper::Got Keeper::open(const uint8_t* in, size_t n, uint8_t* out, size_t* m, const Now& now, uint32_t nowMs) {
     *m = 0;
     lorapkt::Packet p;
     if (lorapkt::decode(in, n, p) && p.type >= lorapkt::kTypePairFind && p.type <= lorapkt::kTypePairCancel) {
-        pairing(p, no, nowMs);
+        pairing(p, now, nowMs);
         return Got::Nothing;
     }
     if (!paired()) {
@@ -110,10 +119,12 @@ Keeper::Got Keeper::open(const uint8_t* in, size_t n, uint8_t* out, size_t* m, N
         return Got::Packet;
     }
     toOwner_ = false;
-    Got got = user().open(in, n, out, m, updating, nowMs);
-    if (got != Got::Nothing || !lent_ || is_ != Is::Owned) return got;
-    got = holders_[0].open(in, n, out, m, updating, nowMs);
+    Got got = user().open(in, n, out, m, now.updating, nowMs);
+    if (user().heardMs == nowMs && got != Got::Nothing) heard(guest_);
+    if (got != Got::Nothing || !guest_) return got;
+    got = holders_[0].open(in, n, out, m, now.updating, nowMs);
     if (got == Got::Nothing) return got;
+    if (holders_[0].heardMs == nowMs) heard(0);
     toOwner_ = true;
     if (got == Got::Packet) return Got::Call;
     if (in[2] == lorapkt::kTypeHello && callForMs_ == kCallMs) callForMs_ = nowMs - callMs_ + kCallMoreMs;
@@ -131,17 +142,22 @@ size_t Keeper::close(const uint8_t* in, size_t n, uint8_t* out, size_t cap) {
 size_t Keeper::send(uint32_t nowMs, uint8_t* out, size_t cap) {
     Timer::Event e;
     if (leaving_ && nowMs - leaveMs_ >= kLeaveMs) drop();
+    for (unsigned k = 0; k < 2; ++k) {
+        const uint32_t silentMs = nowMs - holders_[k].heardMs;
+        if (silentMs >= kAloneMs) alone_[k] = true;
+        if (silentMs >= kGuestGoneMs) gone_[k] = true;
+    }
     const size_t n = exchange_.send(nowMs, out, cap, &e);
-    if (e == Timer::Event::Abandoned) tried_ = true, triedMs_ = nowMs;
+    if (e == Timer::Event::Abandoned) tried_ = is_ == Is::Unowned, triedMs_ = nowMs;
     if (tried_ && nowMs - triedMs_ >= kTriedMs) tried_ = false;
-    if (open_ && !exchange_.busy() && nowMs - openMs_ >= kOpenMs) open_ = false;
     return n;
 }
 
 uint8_t Keeper::channel(bool updating, uint32_t nowMs) {
-    if (updating || !paired() || open_) return 0;
+    if (updating || !paired()) return 0;
     const uint8_t here = user().record.channel;
-    if (!lent_ || is_ != Is::Owned || holders_[0].record.channel == here) return here;
+    // Back: it stays to tell its guest.
+    if (!guest_ || back_ || holders_[0].record.channel == here) return here;
     if (nowMs - callMs_ >= kCallEveryMs) callMs_ = nowMs, callForMs_ = kCallMs;
     if (nowMs - callMs_ >= callForMs_) callForMs_ = 0;
     return callForMs_ ? holders_[0].record.channel : here;
@@ -150,28 +166,21 @@ uint8_t Keeper::channel(bool updating, uint32_t nowMs) {
 // The pair in use is over: without it the timer is its owner's again, or nobody's.
 void Keeper::drop() {
     user().clear();
-    if (lent_) lent_ = false;
-    else is_ = Is::Unowned, kept_ = false;
+    if (guest_) guest_ = back_ = false;
+    else is_ = Is::Unowned;
     exchange_.forget();
     leaving_ = toOwner_ = false;
 }
 
 bool Keeper::leave(uint32_t nowMs) {
     if (leaving_) return true;
-    if (!paired() || !store_.erase(lent_ ? Slot::Borrower : Slot::Owner)) return false;
+    if (!paired() || (!guest_ && !store_.erase())) return false;
     leaving_ = true, leaveMs_ = nowMs;
     return true;
 }
 
-bool Keeper::takeBack() {
-    if (!lent_) return true;
-    if (!leaving_ && !store_.erase(Slot::Borrower)) return false;
-    drop();
-    return true;
-}
-
 bool Keeper::move(uint8_t channel) {
-    if (is_ != Is::Owned || lent_ || leaving_ || !channel || channel >= kChannels) return false;
+    if (is_ != Is::Owned || guest_ || leaving_ || !channel || channel >= kChannels) return false;
     Holder& h = holders_[0];
     if (h.record.channel == channel) return true;
     const uint8_t was = h.record.channel;
@@ -184,19 +193,9 @@ bool Keeper::move(uint8_t channel) {
     return ok;
 }
 
-bool Keeper::keep() {
-    if (is_ != Is::Owned || (leaving_ && !lent_)) return false;
-    if (kept_) return true;
-    if (!store_.keep()) return false;
-    holders_[0].sealed.says(seal::kKept);   // the base station hears it now, not after the next start
-    return kept_ = true;
-}
-
 bool Keeper::remove() {
-    if (!mayRemove()) return false;
-    // The borrower's first: without an owner nobody could take it back.
-    if (lent_ && !takeBack()) return false;
-    if (!store_.erase(Slot::Owner)) return false;
+    if (is_ == Is::Unowned || !store_.erase()) return false;
+    endGuest();
     drop();
     return true;
 }
@@ -205,15 +204,15 @@ bool Keeper::setName(const char* name) {
     if (!paired() || leaving_ || !goodName(name)) return false;
     Holder& h = user();
     if (!strcmp(name, h.name)) return true;
-    if (!store_.saveName(lent_ ? Slot::Borrower : Slot::Owner, name)) return false;
+    if (!guest_ && !store_.saveName(name)) return false;
     snprintf(h.name, sizeof h.name, "%s", name);
     return true;
 }
 
 Keeper::Look Keeper::look(uint32_t nowMs) const {
-    if (exchange_.rowLeftMs(nowMs)) return Look::Row;
-    if (tried_) return Look::Tried;
-    return openLeftMs(nowMs) ? Look::Open : Look::None;
+    if (is_ == Is::Unowned || leaving_)   // a guest has nothing to compare
+        if (exchange_.rowLeftMs(nowMs)) return Look::Row;
+    return tried_ ? Look::Tried : Look::None;
 }
 
 }  // namespace pairing

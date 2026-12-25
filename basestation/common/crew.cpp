@@ -123,7 +123,8 @@ void Crew::follow(bool free, uint32_t nowMs) {
     bool awaiting = false, flown = false;
     for (const Other& o : others_) {
         if (!o.link) continue;
-        if (o.link->linkUp(nowMs)) ++up, pairs_.heard(o.place, *o.link, nowMs);
+        up += o.link->linkUp(nowMs);
+        if (o.link->linkUp(nowMs) || o.link->guest().on) pairs_.heard(o.place, *o.link, nowMs);
         busy += o.link->busyItself(nowMs);
         awaiting |= o.link->awaiting(), flown |= o.link->flown(nowMs);
     }
@@ -334,8 +335,17 @@ int Crew::api(char* out, size_t cap, size_t* len, uint32_t nowMs) const {
         const char* why = link ? "null" : !pairs_.inUse() || t.channel == pairs_.channel() ? short_ ? "\"memory\"" : "\"room\"" : "\"channel\"";
         j.add("%s{\"id\":\"%08lX\",\"name\":\"%s\",\"use\":%s,\"why\":%s", sep, (unsigned long)t.id, t.name, t.use ? "true" : "false", why);
         sep = ",";
+        const bool up = link && link->linkUp(nowMs);
+        const char* not_ = t.guest ? "guest" : !up ? "link" : link->raceHold() || link->roundOn() ? "round" : nullptr;
+        j.add(",\"mine\":%s,\"owner\":\"%s\",\"guest\":", t.mine ? "true" : "false", t.owner);
+        if (t.guest) j.add("{\"by\":\"%s\",\"round\":%s,\"age_s\":%lu}", pairing::goodName(t.guest->by) ? t.guest->by : "", t.guest->round ? "true" : "false",
+                           (unsigned long)((nowMs - t.guest->atMs) / 1000));
+        else j.add("null");
+        j.add(",\"start\":%s,\"start_why\":", not_ ? "false" : "true");
+        if (not_) j.add("\"%s\"", not_);
+        else j.add("null");
+        j.add(",\"start_wait_s\":null,\"board\":null");   // no wait is known here, and no timer says its board yet
         if (link) {
-            const bool up = link->linkUp(nowMs);
             uint32_t ms;
             j.add(",\"up\":%s,\"boot\":%u,\"run\":%lu,\"next\":%lu,\"sent_to\":", up ? "true" : "false", link->boot(), (unsigned long)link->passRun(),
                 (unsigned long)link->passCount() + 1);
@@ -346,7 +356,9 @@ int Crew::api(char* out, size_t cap, size_t* len, uint32_t nowMs) const {
         }
         j.add("}");
     }
-    j.add("]}");
+    j.add("]");
+    pairs_.around(j, nowMs);
+    j.add("}");
     *len = j.length();
     return j.full ? 500 : 200;
 }

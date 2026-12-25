@@ -372,6 +372,29 @@ bool detectChange(const Poll& p, detect::Change& out) {
            mode <= (uint8_t)detect::Mode::Tuned;
 }
 
+bool forGuests(uint8_t cmd) {
+    switch (cmd) {
+    case kCmdNone:
+    case kCmdRaceStart:
+    case kCmdRaceStop:
+    case kCmdRaceFormat:
+    case kCmdLapRFRace:
+    case kCmdSetSlot:
+    case kCmdFind:
+    case kCmdListen:
+    case kCmdUnpair:   // done with it
+    case kCmdOwner:    // the guest's name
+    case kCmdGetSlots:
+    case kCmdGetRace:
+    case kCmdGetDetect:
+    case kCmdGetFind:
+    case kCmdGetHeard:
+    case kCmdGetOlder:
+    case kCmdOtaInfo: return true;
+    default: return false;
+    }
+}
+
 const char* refusalText(Refusal r) {
     switch (r) {
     case Refusal::None: break;
@@ -385,7 +408,7 @@ const char* refusalText(Refusal r) {
     case Refusal::Failed: return "it did not work, try again";
     case Refusal::AnotherRound: return "another round has started since";
     case Refusal::NotTuned: return "its pass detection is not in mode tuned";
-    case Refusal::Borrowed: return "it is borrowed: only its owner may";
+    case Refusal::Borrowed: return "only its owner may";
     }
     return "for a reason this base station does not know";
 }
@@ -790,11 +813,11 @@ void Station::addPass(uint8_t seat, uint32_t ms, uint16_t peak, uint16_t mhz) {
     if (from_ == oldest()) since_ = false;
 }
 
-void Station::serve(bool lent) {
-    if (!lent_) ownerHas_ = confirmed_;
-    lent_ = since_ = lent;
+void Station::serve(bool guest) {
+    if (!guest_) ownerHas_ = confirmed_;
+    guest_ = since_ = guest;
     olderKept_ = false;
-    if (lent) {
+    if (guest) {
         from_ = first_ = next_;
         confirmed_ = (uint16_t)(next_ - 1);
         return;
