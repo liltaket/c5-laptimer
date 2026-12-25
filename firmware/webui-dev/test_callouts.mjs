@@ -1151,7 +1151,7 @@ const TESTS = {
   },
   async "earlier sessions: a clear that gets no answer ends, and the timer is asked again"() {
     const i = serve(); await until("the mock", () => fetch(`http://127.0.0.1:${MOCK + i}/mock/laps?kind=days`, {method: "POST"}).catch(() => null)); const t = await open("savedstall", {mock: i, path: "?mode=practice&quiet"});
-    await until("folded", () => t.js(`!!$("archbox") && ties !== null`)); await t.js(`document.querySelector("#archbox summary").click()`); await until("read", () => t.js(`document.querySelectorAll(".pt-open").length === 6 && !pastBusy`));
+    await until("folded", () => t.js(`!!$("archbox") && ties !== null && pastFor === "true:" + (ties.id ?? "")`)); await t.js(`document.querySelector("#archbox summary").click()`); await until("read", () => t.js(`document.querySelectorAll(".pt-open").length === 6 && !pastBusy`));
     await t.js(`{ const real = fetch, limit = AbortSignal.timeout.bind(AbortSignal); AbortSignal.timeout = ms => limit(Math.min(ms, 700)); window.GETS = 0; window.fetch = (u, o) => { if (!/^.api.laps/.test(u)) return real(u, o); if (o?.method !== "POST") { GETS++; return real(u, o); } return new Promise((_, no) => o.signal?.addEventListener("abort", () => no(o.signal.reason))); }; }`);
     await t.js(`document.querySelector("[data-act=pastask]").click(); document.querySelector("[data-act=pastclear]").click()`); same("under way", await t.js("past.saved.clearing"), true);
     await until("said", () => t.js(`/may still be there/.test($("toast").textContent)`)); same("not clearing any more", await t.js("!!past.saved.clearing"), false); await t.js("pastAt = -Infinity; GETS = 0"); await until("asked again", () => t.js(`GETS > 0 && !pastBusy && document.querySelectorAll(".pt-open").length === 6`));
