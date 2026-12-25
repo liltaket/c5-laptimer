@@ -103,6 +103,7 @@ void Detector::clear(Seat& s) {
     s.crossing = s.armed = s.waits = false;
     s.finder.stop();
     s.found = s.offLaps = 0;
+    s.judge = PassJudge();
 }
 
 bool Detector::setShared(const Settings& s) {
@@ -250,7 +251,7 @@ uint8_t Detector::holding(uint64_t sinceUs, uint64_t nowUs) const {
     uint8_t seats = 0;
     for (unsigned i = 0; i < kSeats; ++i) {
         const Seat& s = seats_[i];
-        if (common_.mode == Mode::Manual ? waiting(s, nowUs) && s.waitUs >= sinceUs : s.finder.held(sinceUs, nowUs) != 0)
+        if (common_.mode == Mode::Manual ? (waiting(s, nowUs) && s.waitUs >= sinceUs) || s.judge.holds(sinceUs) : s.finder.held(sinceUs, nowUs) != 0)
             seats |= (uint8_t)(1u << i);
     }
     return seats;
@@ -295,7 +296,12 @@ bool Detector::sample(unsigned seat, uint16_t wire, uint64_t tUs, float threshol
     s.finder.sample(wire, tUs, strongestOther(s, tUs), &s.shape, &hump);
     AutoFinder::Pass seen;
     if (s.finder.next(&seen)) agree(s, seen);
-    return timed(s, tUs, out);
+    if (timed(s, tUs, out)) s.judge.add({out->peakUs, out->peak}, (int)threshold);
+    PassJudge::Pass told;
+    if (!s.judge.next(tUs, s.crossing || s.waits, &told) || fromBefore(told.us)) return false;
+    out->peakUs = told.us;
+    out->peak = told.top;
+    return true;
 }
 
 // Manual's pass that waits, once its whole top has been heard.
@@ -331,8 +337,16 @@ void Detector::handOver(Seat& s, laprf::PassFinder::Pass* out) {
 }
 
 bool Detector::last(unsigned seat, laprf::PassFinder::Pass* out) {
-    if (seat >= kSeats || common_.mode != Mode::Manual || !waiting(seats_[seat], seats_[seat].lastUs)) return false;
-    handOver(seats_[seat], out);
+    if (seat >= kSeats || common_.mode != Mode::Manual) return false;
+    Seat& s = seats_[seat];
+    if (waiting(s, s.lastUs)) {
+        handOver(s, out);
+        s.judge.add({out->peakUs, out->peak}, (int)s.threshold);
+    }
+    PassJudge::Pass told;
+    if (!s.judge.last(&told)) return false;
+    out->peakUs = told.us;
+    out->peak = told.top;
     return true;
 }
 
@@ -388,7 +402,7 @@ bool Detector::sampleFinder(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFin
     }
     AutoFinder::Pass p;
     if (!s.finder.next(&p)) return false;
-    if (p.held && liveTime_ && p.us + kBeforeRaceUs < liveTimeUs_) return false;
+    if (p.held && fromBefore(p.us)) return false;
     out->peakUs = p.us;
     out->peak = (uint16_t)p.top;
     return true;

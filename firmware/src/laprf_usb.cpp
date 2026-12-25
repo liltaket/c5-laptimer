@@ -656,7 +656,7 @@ bool Core::handlePacket(uint16_t type, const uint8_t* payload, size_t size, uint
                 // Only this seat: the others may be in the middle of a pass.
                 if (tuned || old.gain != next.gain || (old.threshold != next.threshold && finder_ && finder_->usesThreshold())) {
                     PassFinder::Pass pass;
-                    if (finder_ && finder_->last(i, &pass)) reportPass((uint8_t)i, pass.peakUs, pass.peak);
+                    while (finder_ && finder_->last(i, &pass)) reportPass((uint8_t)i, pass.peakUs, pass.peak);
                     seats_[i].settleStartUs = nowUs;
                     if (finder_) finder_->stop(i, true);
                 }

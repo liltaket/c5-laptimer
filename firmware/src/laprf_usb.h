@@ -99,7 +99,7 @@ public:
     // Where a pass starts now, wire units; over the scale while no level does.
     virtual float enter(unsigned seat, float threshold) const = 0;
     // The seat is about to be changed: a pass that is over, and has only not
-    // been handed over yet. True with it in *out.
+    // been handed over yet. True with it in *out: ask again, there can be more.
     virtual bool last(unsigned seat, Pass* out) { (void)seat, (void)out; return false; }
     // Whether the threshold has a part in what is a pass.
     virtual bool usesThreshold() const { return true; }
