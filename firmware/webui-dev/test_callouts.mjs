@@ -530,7 +530,7 @@ const TESTS = {
   async "a voice that needs the internet, without it: the backup says each callout once, in time"() {
     const t = await open("offline", {kind: "silent"}); await t.tap(); await t.clear();
     await t.js(`callout(${lap})`); await t.js(`callout({text: "Race stopped", parts: ["race_stopped"], key: "stop"})`);
-    same("heard", said(await t.heard()), ["backup n_12 n_4", "backup race_stopped"]);
+    same("heard", said(await t.heard()), ["backup n_12 t_4", "backup race_stopped"]);
   },
   async "a voice that needs the internet, which goes away between two laps: another says the lap at once"() {
     const t = await open("gone", {local: true}); await t.tap(); await until("tried", () => t.js("!trying && speechUnlocked")); await t.clear();
@@ -542,12 +542,12 @@ const TESTS = {
   async "a browser with only a robot's voices: the backup voice speaks, and the robot what that cannot say"() {
     const t = await open("robot", {kind: "robot", path: "?quiet#settings"}), says = async job => { await t.clear(); await t.js(`callout(${job})`); return said(await t.heard()); };
     await t.tap(); await until("the backup voice", () => t.js("!!pack && ac?.state === 'running'")); same("no word of it before", said(await t.heard()), []);
-    same("a lap", await says(lap), ["backup n_12 n_4"]); same("the start call", await says(`{text: "In less than 5.", parts: [["in_less", 5]], key: "s"}`), ["backup in_less_5"]);
+    same("a lap", await says(lap), ["backup n_12 t_4"]); same("the start call", await says(`{text: "In less than 5.", parts: [["in_less", 5]], key: "s"}`), ["backup in_less_5"]);
     same("a speed", await says(`{key: "v", speed: 90, rung: true}`), ["speed 90"]);
     const shown = () => t.js(`(renderPack(), [$("voice").options.length, $("voice").value || $("voice").textContent, /robotic voice, so the backup voice speaks/.test($("voicenote").textContent), /until the backup voice/.test($("voicenote").textContent)])`);
     same("Settings", await shown(), [1, "Backup voice", true, false]);
     await t.js("window.PACK = pack; pack = null; noPack = true; 0"); same("no backup voice", [await says(`{...${lap}, key: "none"}`), await shown()], [["Bruno, 12 4"], [1, "English (America, New York City)", false, true]]);
-    await t.js("pack = PACK; noPack = false; 0"); same("it is there again", await says(`{...${lap}, key: "again"}`), ["backup n_12 n_4"]); same("no fault", t.errors, []);
+    await t.js("pack = PACK; noPack = false; 0"); same("it is there again", await says(`{...${lap}, key: "again"}`), ["backup n_12 t_4"]); same("no fault", t.errors, []);
   },
   async "a robot's voices beside another: the other speaks, and a robot chosen before does not"() {
     const t = await open("beside", {kind: "robot", local: true}); await t.js(`prefs.callouts.voice = ${JSON.stringify(ROBOTS[1].voiceURI)}; 0`); await t.tap(); await t.clear();
@@ -567,7 +567,7 @@ const TESTS = {
   async "after a recorded name, the backup voice says only the rest"() {
     const t = await open("recorded", {kind: "fails"}); await t.tap(); await until("the backup voice", () => t.js("ac.state === 'running' && !!pack")); await t.clear();
     await t.js(`if (typeof brokenVoices !== "undefined") brokenVoices.clear(); clips.set("rec", {buffer: audio().createBuffer(1, 2400, 24000)})`);
-    await t.js(`callout({...${lap}, id: "rec"})`); same("heard", (await t.heard()).sort(), ["backup n_12 n_4", "chime", "recording"]);
+    await t.js(`callout({...${lap}, id: "rec"})`); same("heard", (await t.heard()).sort(), ["backup n_12 t_4", "chime", "recording"]);
   },
   async "a tab with nothing to say does not cut off another page's speech"() {
     const t = await open("hush"); await t.js("queue.length = 0; speaking.clear(); CANCELS = 0; hush()"); same("cancelled", await t.js("CANCELS"), 0);
@@ -2525,7 +2525,7 @@ const TESTS = {
       "time diff best": ["12 4, fastest lap", "12 7, plus 0 3", "12 4, minus 0 3, fastest lap"],
       "name time diff best": ["Bruno, 12 4, fastest lap", "Bruno, 12 7, plus 0 3", "Bruno, 12 4, minus 0 3, fastest lap"],
     }, LAPS = [[12400], [12400, 12700], [12700, 12400]];
-    const clips = words => words.replaceAll(",", "").replace("Bruno", "pilot_1").replace("fastest lap", "fastest_lap").replace(/\b[0-9]+/g, "n_$&");
+    const clips = words => words.replaceAll(",", "").replace("Bruno", "pilot_1").replace("fastest lap", "fastest_lap").replace(/\b([0-9]+) ([0-9])\b/g, "n_$1 t_$2");
     const [voice, pack] = await Promise.all([open("switches"), open("packswitches", {voice: false})]);
     await Promise.all([voice, pack].map(async t => {
       await t.tap(); await until("ready", () => t.js(`performance.now() > 1500 && ac?.state === "running"${t === pack ? " && !!pack" : ""}`));
@@ -2534,8 +2534,8 @@ const TESTS = {
     }));
     // The pilot's own best, not the fastest of all.
     same("own best", await lapSaid(voice, "name time diff best", [12700, 12400], {rival: 9000}), "chime + Bruno, 12 4, minus 0 3, personal best"); same("own best alone", await lapSaid(voice, "best", [12700, 12400], {rival: 9000}), "chime + personal best");
-    same("first, not the fastest", await lapSaid(voice, "name best", [12700], {rival: 9000}), "chime"); same("backup: own best", await lapSaid(pack, "diff best", [12700, 12400], {rival: 9000}), "backup minus n_0 n_3 personal_best + chime");
-    await pack.js("delete pack.meta.clips.minus; delete pack.meta.clips.personal_best"); same("a pack that lacks the words", await lapSaid(pack, "name time diff best", [12700, 12400], {rival: 9000}), "backup pilot_1 n_12 n_4 + chime");
+    same("first, not the fastest", await lapSaid(voice, "name best", [12700], {rival: 9000}), "chime"); same("backup: own best", await lapSaid(pack, "diff best", [12700, 12400], {rival: 9000}), "backup minus n_0 t_3 personal_best + chime");
+    await pack.js("delete pack.meta.clips.minus; delete pack.meta.clips.personal_best"); same("a pack that lacks the words", await lapSaid(pack, "name time diff best", [12700, 12400], {rival: 9000}), "backup pilot_1 n_12 t_4 + chime");
     await voice.js("prefs.callouts.chime = false"); same("no chime", await lapSaid(voice, "name best", [12400, 12700]), "");
   },
   async "the backup voice is fetched once the first laps are shown"() {
@@ -2609,7 +2609,7 @@ const TESTS = {
     const none = {who: null}, tim = {who: {name: "Tim"}}, say = {who: {name: "Tim", say: "Timmy"}}, laps = [12700, 12400];
     same("the time", await lapSaid(voice, "name time", laps, none), "chime + 12 4"); same("only the name", await lapSaid(voice, "name", laps, none), "chime"); same("the start", await lapSaid(voice, "name time", [], none), "chime");
     same("with a name", await lapSaid(voice, "name time", laps, tim), "chime + Tim, 12 4"); same("only that name", await lapSaid(voice, "name", laps, tim), "chime + Tim"); same("as it is to be said", await lapSaid(voice, "name time", laps, say), "chime + Timmy, 12 4");
-    same("backup", await lapSaid(pack, "name time", laps, none), "backup n_12 n_4 + chime"); same("backup, only the name", await lapSaid(pack, "name", laps, none), "chime"); same("backup, a pilot", await lapSaid(pack, "name time", laps, tim), "backup pilot_1 n_12 n_4 + chime");
+    same("backup", await lapSaid(pack, "name time", laps, none), "backup n_12 t_4 + chime"); same("backup, only the name", await lapSaid(pack, "name", laps, none), "chime"); same("backup, a pilot", await lapSaid(pack, "name time", laps, tim), "backup pilot_1 n_12 t_4 + chime");
     // A pilot from another browser's round is known by the name kept with it.
     same("called", await voice.js(`[calledAs({id: "", name: "Pilot 3"}), calledAs({id: "gone", name: "Eva"}), calledAs({id: "one", name: "old"})]`), ["", "Eva", "Timmy"]);
     await voice.js(`prefs.profiles = []`); same("a sample before there are pilots", await voice.js(`${switched("name time")}, sampleNote()`), "Anna, 12.4");

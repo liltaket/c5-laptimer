@@ -92,10 +92,10 @@ async function changeClip(id, file) {
 }
 
 const PACK_MP3 = "/voice/pack.mp3", PACK_JSON = "/voice/pack.json";
-// The backup voice, for a browser that cannot speak (firmware/webui-dev/voice-pack/build_pack.py),
+// The backup voice, for a browser that cannot speak well (firmware/webui-dev/voice-pack/build_pack.py),
 // pinned to the commit that added it. The page is served without it, so a browser with internet
 // fetches it once, keeps it and hands it to the base station.
-const VOICE_PACKS = "https://raw.githubusercontent.com/liltaket/c5-laptimer/4e16c6a9d270e2dccea7b7edea40b42c1c9ac280/firmware/webui-dev/voice-pack/voice_";
+const VOICE_PACKS = "https://raw.githubusercontent.com/liltaket/c5-laptimer/a815c63db1e9f9369269fc6e6c2a1b8825e95b0e/firmware/webui-dev/voice-pack/voice_";
 const BACKUP_VOICE = "en";
 // What every pack must say: numbers are composed from these, and a pilot without a name is called by seat when there are no heats.
 const CORE_CLIPS = ["lap", ...Array.from({length: 8}, (_, i) => `pilot_${i + 1}`),
@@ -148,7 +148,7 @@ async function loadPack() {
   try {
     let onBoard = null;
     try { onBoard = await readPack(await fetchPack(PACK_JSON, PACK_MP3)); } catch (e) { console.warn(e); }
-    const now = p => p?.meta.id === BACKUP_VOICE && !!p.meta.clips.personal_best;   // an older one lacks some of the words
+    const now = p => p?.meta.id === BACKUP_VOICE && !!p.meta.clips.t_0;   // an older one is another voice
     if (now(onBoard)) { pack = onBoard; return; }
     try {
       const data = await githubVoice();

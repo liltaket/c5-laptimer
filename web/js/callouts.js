@@ -169,25 +169,25 @@ function timeWords(ms) {
   return [...words, seconds, tenths % 10];
 }
 // The clips for a number: whole if the pack has it, else tens and ones (21 → 20, 1), else digit by digit.
-function numberClips(n, spans) {
+// A digit that ends what is said has a clip of its own, where the voice falls.
+function numberClips(n, spans, ends) {
+  const ones = d => ends && spans[`t_${d}`] ? `t_${d}` : `n_${d}`;
+  if (n < 10) return [ones(n)];
   if (spans[`n_${n}`]) return [`n_${n}`];
-  if (n < 100) return [`n_${n - n % 10}`, `n_${n % 10}`];
+  if (n < 100) return [`n_${n - n % 10}`, ones(n % 10)];
   return [...String(n)].map(d => `n_${d}`);
 }
 const NAME_GAP_MS = 120;
 // A lap callout as [clip or recording, gap after it in ms].
 function phrase({lap, ms, diff, best, holeshot, finished, lastLap}, sprite, pilot) {
-  const spans = sprite.meta.clips, pauseMs = NAME_GAP_MS, decGapMs = 30;   // after the name, and before the tenths
+  const spans = sprite.meta.clips, pauseMs = 200, decGapMs = 120;   // the words are quick and the pauses real: after the name and before praise, and before the tenths
   const items = pilot ? [[pilot, pauseMs]] : [];
-  const number = (n, gap) => numberClips(n, spans).forEach((k, i, a) => items.push([k, i === a.length - 1 ? gap : 15]));
+  const number = (n, gap, ends) => numberClips(n, spans, ends).forEach((k, i, a) => items.push([k, i === a.length - 1 ? gap : 15]));
   if (holeshot) items.push(["holeshot", 0]);
-  if (lap != null) {
-    if (spans[`lap_${lap}`]) items.push([`lap_${lap}`, pauseMs]);
-    else { items.push(["lap", 20]); number(lap, pauseMs); }
-  }
+  if (lap != null) { items.push(["lap", 20]); number(lap, pauseMs); }
   const time = (ms, after) => timeWords(ms).forEach((n, i, a) => {
     const gap = i === a.length - 1 ? after : i === a.length - 2 ? decGapMs : n === "oh" ? 15 : 25;
-    if (n === "oh") items.push([n, gap]); else number(n, gap);
+    if (n === "oh") items.push([n, gap]); else number(n, gap, i === a.length - 1);
   });
   const more = diff && spans[diff[0]], praise = best && spans[best];
   if (ms != null) time(ms, more || praise ? pauseMs : 25);
@@ -243,7 +243,7 @@ async function playPack(job, sprite) {
 // of it if the pack has one, or else the words, which end where the voice pauses for the number, and the number.
 function partClips(part, spans) {
   if (!Array.isArray(part)) return [[part, 60]];
-  const [words, n] = part, whole = `${words}_${n}`, keys = spans[whole] ? [whole] : [words, ...numberClips(n, spans)];
+  const [words, n] = part, whole = `${words}_${n}`, keys = spans[whole] ? [whole] : [words, ...numberClips(n, spans, true)];
   return keys.map((k, i) => [k, i === keys.length - 1 ? 60 : i && 15]);
 }
 // An announcement: clip names, [words, number] and {seat, id, name} pilots. It ends before a pilot the pack cannot
