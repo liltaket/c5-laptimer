@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "class/net/ncm.h"
 #include "device/usbd_pvt.h"
 #include "esp32-hal-tinyusb.h"
 #include "esp_mac.h"
@@ -12,6 +13,7 @@
 #include "esp_netif_defaults.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "ncm_requests.h"
 #include "../../../firmware/src/text_out.h"
 
 // transmit() waits on the TinyUSB task, which hands received frames to lwIP.
@@ -19,6 +21,8 @@
 #ifdef CONFIG_LWIP_TCPIP_CORE_LOCKING_INPUT
 #error "usb_net needs lwIP to queue received frames (CONFIG_LWIP_TCPIP_CORE_LOCKING_INPUT off)"
 #endif
+
+extern "C" bool __real_netd_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_request_t const* request);
 
 namespace {
 
@@ -30,6 +34,9 @@ std::atomic<esp_netif_t*> netif{nullptr};
 // one before it.
 std::atomic<uint32_t> rxFrames{0}, rxDropped{0}, txFrames{0}, txFailed{0}, txRetries{0};
 SemaphoreHandle_t txDone;
+uint8_t controlItf = 0xFF;    // the adapter's control interface
+ncm::Requests requests(CFG_TUD_NCM_IN_NTB_MAX_SIZE);   // in TinyUSB's task
+bool heardTooEarly;           // in TinyUSB's task: a frame before begin()
 char hostMacText[13];   // the string descriptor keeps this pointer
 
 // The station's own address, and the computer's side of the link: the same
@@ -57,7 +64,9 @@ uint16_t descriptor(uint8_t* dst, uint8_t* itf) {
     uint8_t d[TUD_CDC_NCM_DESC_LEN] = {TUD_CDC_NCM_DESCRIPTOR(*itf, name, mac, (uint8_t)(0x80 | notify), 64, out,
                                                               (uint8_t)(0x80 | in), CFG_TUD_NET_ENDPOINT_SIZE,
                                                               CFG_TUD_NET_MTU)};
+    if (!ncm::setCapabilities(d, sizeof d)) return 0;
     memcpy(dst, d, sizeof d);
+    controlItf = *itf;
     *itf += 2;
     return sizeof d;
 }
@@ -133,11 +142,44 @@ esp_err_t transmit(void*, void* buffer, size_t len) {
     return ESP_FAIL;
 }
 
+// In the TinyUSB task. An iPhone asks for an address only once after it was
+// told that the network is up (espressif/esp-idf issue 18079), and USB is up
+// some time before begin(). Whoever has asked by then is told once more.
+void askAgain(void*) {
+    if (!heardTooEarly || !tud_ready()) return;
+    tud_network_link_state(0, false);
+    tud_network_link_state(0, true);
+}
+
 void freeRx(void*, void* buffer) {
     free(buffer);
 }
 
 }  // namespace
+
+// TinyUSB's control requests to the adapter: what this version of it does not
+// know is answered here (common/ncm_requests.h).
+extern "C" bool __wrap_netd_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_request_t const* request) {
+    constexpr uint8_t kSetInterface = TUSB_REQ_SET_INTERFACE, kGetParameters = 0x80;
+    const auto type = request->bmRequestType_bit.type;
+    if (stage == CONTROL_STAGE_SETUP &&
+        ((type == TUSB_REQ_TYPE_STANDARD && request->bRequest == kSetInterface && !request->wValue) ||
+         (type == TUSB_REQ_TYPE_CLASS && request->bRequest == kGetParameters)))
+        requests.reset();   // the adapter closed, or a computer that has just come
+    if (type != TUSB_REQ_TYPE_CLASS || request->wIndex != controlItf)
+        return __real_netd_control_xfer_cb(rhport, stage, request);
+    static bool receiving;
+    if (stage != CONTROL_STAGE_SETUP) {
+        const bool data = stage == CONTROL_STAGE_DATA && receiving;
+        receiving = false;
+        return data ? requests.received() : __real_netd_control_xfer_cb(rhport, stage, request);
+    }
+    using Answer = ncm::Requests::Answer;
+    const Answer a = requests.setup(request->bmRequestType_bit.direction == TUSB_DIR_IN, request->bRequest, request->wLength);
+    receiving = a.what == Answer::Receive;
+    if (a.what == Answer::Pass) return __real_netd_control_xfer_cb(rhport, stage, request);
+    return a.what != Answer::Refuse && tud_control_xfer(rhport, request, a.data, a.len);
+}
 
 extern "C" uint16_t tud_network_xmit_cb(uint8_t* dst, void* ref, uint16_t) {
     auto* f = static_cast<Frame*>(ref);
@@ -151,6 +193,7 @@ extern "C" uint16_t tud_network_xmit_cb(uint8_t* dst, void* ref, uint16_t) {
 // frame with no memory for it is dropped: refusing it would stall the driver.
 extern "C" bool tud_network_recv_cb(const uint8_t* src, uint16_t size) {
     esp_netif_t* n = netif.load();
+    if (!n) heardTooEarly = true;
     void* frame = n && size ? malloc(size) : nullptr;
     if (!frame && n && size) rxDropped++;
     if (frame) {
@@ -213,6 +256,7 @@ bool begin() {
     }
     esp_netif_action_start(n, nullptr, 0, nullptr);
     netif.store(n);
+    usbd_defer_func(askAgain, nullptr, false);
     esp_netif_dhcp_status_t dhcps;
     return esp_netif_dhcps_get_status(n, &dhcps) == ESP_OK && dhcps == ESP_NETIF_DHCP_STARTED;
 }

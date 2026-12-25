@@ -193,7 +193,10 @@ Tested on a PC with the code of both ends, not on the hardware yet.
   the accessory. Plug it in and open <http://laptimer.local>
   or <http://192.168.7.1>. Its DHCP server gives
   the computer 192.168.7.2 and up with no router and no DNS server, so the
-  computer keeps using its own internet connection. Tested on macOS: one
+  computer keeps using its own internet connection. An iPhone with iOS 26 asks
+  the adapter for more than the core's TinyUSB answers, and often gets no address
+  then; the base station answers it itself (`common/ncm_requests.h`), which has
+  not been tried on an iPhone. Tested on macOS: one
   page polling four times a second answers within 60 ms. Under heavy
   parallel load (five clients and the serial port at once) the USB
   controller's driver can still stop sending now and then; the base station
