@@ -1369,7 +1369,7 @@ function savePrefs() {
 const KEPT_COPY = "c5kept", KEPT_ITEM = 2000, CALL_KEYS = ["name", "time", "diff", "best", "speed", "chime"];   // KEPT_COPY: {store: {at, tag, rev, items, as, mine}}, the lists this browser has seen
 const isMine = k => /^(p\/|seat\/|clip\/|round\/|call\/(name|time|diff|best|speed|chime)$|(flew|session)(\/[0-9A-F]{8})?$|(heats|next|raced|lap|race|sim|expert|mph)$)/.test(k);
 let kept = null;        // {store, tag, rev, items: {key: [rev, text]}, as: {key: the text as this page would write it}} as last read or written
-let keptTag = null, keptAt = 0, keptBusy = false, keptAgain = false, keptLate = false, keptRest = 0, keptNo = {}, keptRounds = 32, keptOthers = true, keptOffer = null, roundsTold = {};   // keptLate: something has not gone in; keptRest: performance.now() until which that waits; keptNo: what the dongle refused, and at which tag; keptOffer: another list that can be put back
+let keptTag = null, keptAt = 0, keptBusy = false, keptAgain = false, keptLate = false, keptRest = 0, keptNo = {}, keptRounds = 32, keptOthers = true, othersMost = KEPT_ITEM - 100, keptOffer = null, roundsTold = {};   // keptLate: something has not gone in; keptRest: performance.now() until which that waits; keptNo: what the dongle refused, and at which tag; keptOffer: another list that can be put back
 // Whether the list here is the one the dongle has now, or there is none. Nothing that the page does by itself is worked out
 // before: a phone that was away for hours would judge its old copy, and send what came of it as a change.
 let listFails = 0, listAgain = -Infinity;   // since it was last read, and when it is asked for again
@@ -1388,7 +1388,7 @@ function itemsNow(as = kept?.as) {   // as: what the dongle has, for what is too
   // Of the timers that the dongle has, and of those not in use only while there is room. What it holds of one goes only when its
   // list of them, whole, is without that one.
   const all = timerId() && ties?.timers && !ties.damaged, goes = (b, k) => +b === boot() || keptOthers && b >= STARTS && (!!ties?.timers?.some(t => ofStart(b) === `/${t.id}`) || as?.[k] !== undefined && !all);
-  for (const [b, log] of Object.entries(prefs.flew)) { const k = `flew${ofStart(b)}`, most = +b === boot() ? KEPT_ITEM - 100 : 600; if (goes(b, k)) put(k, {boot: +b, log: shortFlew(log, l => JSON.stringify(l).length <= most)}); }
+  for (const [b, log] of Object.entries(prefs.flew)) { const k = `flew${ofStart(b)}`; if (goes(b, k)) put(k, {boot: +b, log: shortFlew(log, l => JSON.stringify(l).length <= (+b === boot() ? KEPT_ITEM - 100 : othersMost))}); }
   for (const [b, {out, ...x}] of Object.entries(prefs.session)) { const k = `session${ofStart(b)}`; if (goes(b, k)) put(k, {boot: +b, ...x, ...(out && {out: packOut(out)})}); }
   // What names no timer, of an older page or of one that is not paired, stays as it is until the timer it is of is here at that start.
   if (keptOthers) for (const what of ["flew", "session"]) for (const k of [what, `${what}/00000000`]) if (out[k] === undefined && as?.[k] !== undefined) {
@@ -1531,11 +1531,13 @@ async function sendKept() {
     return storeCopy();
   }
 }
-// Room on a full dongle: rounds from before the timer's start, Practice at the timers not in use, the oldest rounds, then deleted pilots without a lap here.
+// Room on a full dongle: rounds from before the timer's start, Practice at the timers not in use (its oldest first), the oldest rounds, then deleted pilots without a lap here.
 function keptTrim(now) {
   const past = Object.entries(kept.items).filter(([k, [, v]]) => k.startsWith("round/") && !(k in now) && !(k in kept.as) && !ofNow(v));
   if (past.length) { for (const [k, [, v]] of past) kept.as[k] = v; return true; }
-  if (keptOthers && Object.keys(now).some(k => /^(flew|session)/.test(k) && k.replace(/^\w+/, "") !== ofStart(boot()))) { keptOthers = false; return true; }
+  const others = Object.keys(now).filter(k => /^(flew|session)/.test(k) && k.replace(/^\w+/, "") !== ofStart(boot()));
+  if (othersMost > 600 && others.some(k => k.startsWith("flew") && now[k].length > 600)) { othersMost = 600; return true; }
+  if (keptOthers && others.length) { keptOthers = false; return true; }
   const rounds = Object.keys(now).filter(k => k.startsWith("round/")).length; if (rounds) { keptRounds = rounds >> 1; return true; }
   const n = prefs.profiles.length; prefs.profiles = prefs.profiles.filter(p => !p.gone || flown().has(p.id)); return prefs.profiles.length < n;
 }
@@ -1590,6 +1592,7 @@ function takeStart() {
   adopted = b; let had = false; for (const p of passes) if (p.boot === n) p.boot = b; flownOf = gapsOf = null;
   for (const k of ["flew", "session"]) if (prefs[k][n]) { const {[n]: was, ...rest} = prefs[k]; prefs[k] = {[b]: was, ...rest}; had = true; }
   if (had) savePrefs();
+  const {[n]: was, ...rest} = keptPasses(); if (was) keepWrite(KEPT, JSON.stringify(keepStart(rest, b, joinPasses(rest[b] || [], was))));
   if (Object.keys(lineups).some(k => of(k) !== k)) { lineups = Object.fromEntries(Object.entries(lineups).map(([k, L]) => [of(k), L])); saveLineups(); }
   if (archived().some(d => of(d.key) !== d.key)) keepWrite(ARCHIVE, JSON.stringify(archived().map(d => ({...d, key: of(d.key)}))));
 }
@@ -1741,7 +1744,8 @@ function passesFrom(ms, list = passes, b = boot()) {
 let gapsOf = null;   // {boot, list}, until the passes change
 function gaps(b) {
   if (gapsOf?.boot === b) return gapsOf.list;
-  const mine = passes.filter(p => p.boot === b && p.id != null), last = mine.at(-1)?.id, back = p => last - p.id << 16 >> 16;
+  const mine = passes.filter(p => p.boot === b && p.id != null), from = (a, b) => a - b & 65535;   // how far on a is from b
+  const last = mine.slice(-64).reduce((top, {id}) => from(id, top) < 32768 ? id : top, mine.at(-1)?.id), back = p => from(last, p.id);   // the last by its time can be told before another
   const list = []; let was = null;
   for (const p of mine.sort((x, y) => back(y) - back(x))) {
     if (was ? back(was) - back(p) > 1 : p.id !== 1) list.push([Math.min(was?.ms ?? 0, p.ms), Math.max(was?.ms ?? 0, p.ms)]);
@@ -2804,17 +2808,19 @@ const KEPT = "c5passes";   // {start: list}: each timer's passes since it starte
 const KEPT_MOST = 1500000, ARCHIVE_MOST = 2500000;   // characters: a browser keeps some five million for a page
 const isKeptPass = x => Array.isArray(x) && Number.isFinite(x[0]) && Number.isFinite(x[1]);   // [seat, ms, id]
 function keptPasses() {   // an older page kept one start's: {boot, list}
-  const all = keepJson(KEPT, {}), was = Array.isArray(all.list) ? {[all.boot]: all.list} : all, b = boot();
-  return Object.fromEntries(Object.entries(was).filter(([, l]) => Array.isArray(l)).map(([k, l]) => [+k === startNo(b) && !was[b] ? b : k, l.filter(isKeptPass)]));
+  const all = keepJson(KEPT, {}), was = Array.isArray(all.list) ? {[all.boot]: all.list} : all;
+  return Object.fromEntries(Object.entries(was).filter(([, l]) => Array.isArray(l)).map(([k, l]) => [k, l.filter(isKeptPass)]));
+}
+function joinPasses(a, b = []) {
+  const have = new Set(a.map(([s, ms]) => `${s}:${ms}`)); return [...a, ...b.filter(([s, ms]) => !have.has(`${s}:${ms}`))].sort((x, y) => x[1] - y[1]).slice(-PASSES_KEPT);
 }
 function keepSession(leaving) {
   if (leaving && boot()) {
     let all = keptPasses(); const b0 = boot();
     const had = all;
     for (const b of new Set([...passes.map(p => p.boot).filter(b => b !== b0), b0])) {   // those of the timers used before it, too: of each the last start
-      const list = passes.filter(p => p.boot === b).map(p => [p.seat, p.ms, p.id]), have = new Set(list.map(([s, ms]) => `${s}:${ms}`));
-      if (had[b]) list.push(...had[b].filter(([s, ms]) => !have.has(`${s}:${ms}`)));   // another tab may have more
-      if (list.length) all = keepStart(all, b, list.sort((x, y) => x[1] - y[1]).slice(-PASSES_KEPT));
+      const list = joinPasses(passes.filter(p => p.boot === b).map(p => [p.seat, p.ms, p.id]), had[b]);   // another tab may have more
+      if (list.length) all = keepStart(all, b, list);
     }
     for (const k of Object.keys(all)) if (+k !== b0 && JSON.stringify(all).length > KEPT_MOST) delete all[k];   // the oldest first
     keepWrite(KEPT, JSON.stringify(all));
@@ -2905,13 +2911,13 @@ function savedSessions(recs, more) {
   for (const x of list) {
     if (x.boot !== of) of = x.boot, d = null, n = 0, lent = false;
     if (x.lent != null) { lent = x.lent; d = null; continue; }
-    if (of === boot() && (when(x) >= race || x.n && when(x) >= sessionFrom() && d?.rounds.at(-1)?.end_ms !== null)) continue;   // of the race or the practice that goes on
+    if (of === boot() && (when(x) >= race || x.n != null && when(x) >= sessionFrom() && d?.rounds.at(-1)?.end_ms !== null)) continue;   // of the race or the practice that goes on
     if (x.end != null) { const r = d?.rounds.findLast(r => r.n === x.round); if (r) r.end_ms = d.last = x.end; continue; }
     if (!d || when(x) - d.last > PAST_APART || x.round <= (d.rounds.at(-1)?.n ?? 0))
       out.push(d = {key: `t${of}:${when(x)}`, boot: of, lent, utcOff: off.get(of) ?? null, rank: "laps", rounds: [], passes: [], seats: {}, cut: false, minLap: prefs.minLap, maxLap: prefs.maxLap});
     d.last = when(x);
     if (x.round) { d.rounds.push({n: x.round, final: x.final, end_by: x.end_by, laps: x.laps, mins: x.mins, holeshot: x.holeshot, min_lap_ms: x.min_lap_ms, start: x.start, end_ms: null}); continue; }
-    if (x.n !== n + 1) { d.cut = true; const r = d.rounds.at(-1); if (r && (r.end_ms == null || r.end_ms >= x.ms)) r.short = true; }
+    if (x.n !== (n + 1) % 65536) { d.cut = true; const r = d.rounds.at(-1); if (r && (r.end_ms == null || r.end_ms >= x.ms)) r.short = true; }
     n = x.n; d.passes.push([x.seat, x.ms]); d.seats[x.seat] = x.mhz;
   }
   for (const d of out) d.pilots = Object.entries(d.seats).map(([seat, mhz]) => ({seat: +seat, name: "", mhz, id: "", key: `s${seat}`}));

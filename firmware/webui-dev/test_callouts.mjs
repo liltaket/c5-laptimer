@@ -1897,6 +1897,36 @@ const TESTS = {
     await t.js("pairSays = null"); await w.set("pair?no_id=1"); await until("not named", () => t.js("timerId() === null")); await t.js("tiesNow().then(() => 1)"); await calm(); same("a dongle that names no timer", await ofGone(), all);
     await w.set("pair?no_id=0"); await until("named", () => t.js("timerId() !== null")); await t.js("tiesNow().then(() => 1)"); await calm(); same("a list without it", await ofGone(), []); same("no fault", t.errors, []);
   },
+  async "passes: a day of them, past the number where they start again, is not told as lost"() {
+    const t = await open("day"); await until("read", () => t.js("!!st?.slots"));
+    const far = (n, from, less = []) => t.js(`{ const was = passes, b = boot(); passes = Array.from({length: ${n}}, (_, k) => ({boot: b, id: (${from} + k) % 65536, seat: k % 8, ms: 1000 * (k + 1)})).filter((_, k) => !${JSON.stringify(less)}.includes(k)); gapsOf = null; const g = gaps(b); passes = was; gapsOf = null; g; }`);
+    same("all there", await far(32769, 1), []); same("all there, as many as the page keeps", await far(50000, 1), []); same("over the end of the numbers", await far(50000, 40000).then(g => g.slice(1)), []);
+    same("three are lost", await far(50000, 1, [9, 32800, 49998]), [[9000, 11000], [32800000, 32802000], [49998000, 50000000]]);
+    same("saved ones, over the end of the numbers", await t.js(`savedSessions([65534, 65535, 0, 1, 3].map((n, k) => ({at: k, boot: 7, n, seat: 0, ms: 1000 * (k + 1), mhz: 5658})).reverse(), false).map(d => [d.passes.length, d.cut])`), [[5, true]]);
+    same("one of those that are all there", await t.js(`{ const recs = Array.from({length: 65540}, (_, k) => ({at: k, boot: 7, n: (k + 1) % 65536, seat: 0, ms: 1000 * (k + 1), mhz: 5658})); savedSessions(recs.reverse(), false).map(d => [d.passes.length, d.cut]); }`), [[65540, false]]);
+    same("one told late, the last by its time or not", await t.js(`{ const was = passes, b = boot(); passes = [[1, 1000], [2, 2000], [4, 2500], [3, 3000]].map(([id, ms]) => ({boot: b, id, seat: 0, ms})); gapsOf = null; const g = gaps(b); passes = was; gapsOf = null; g; }`), []);
+  },
+  async "several timers: what an older page kept of one start goes to one timer only"() {
+    const w = await twoTimers("oldpasses"), t = w.t, [A, B] = w.ids, n = await t.js("startNo(boot())"), of = id => t.js(`passes.filter(p => p.boot === ${parseInt(id, 16) * 65536 + n}).map(p => p.ms)`);
+    for (const old of [{boot: n, list: [[0, 90000, 1], [0, 100000, 2]]}, {[n]: [[0, 90000, 1], [0, 100000, 2]]}]) {
+      await w.use(A); await t.js(`Storage.prototype.setItem.call(localStorage, "c5passes", ${JSON.stringify(JSON.stringify(old))}); keepSession = () => {}; window.KEEPS = ${JSON.stringify(JSON.stringify(old))}; 0`);
+      await reloaded(t); await until("again", () => t.js("!!st?.slots && !!kept && timerId() !== null").catch(() => false)); same("the first one's", await of(A), [90000, 100000]);
+      await w.use(B); await sleep(500); same("not the other's", (await of(B)).filter(ms => [90000, 100000].includes(ms)), []);
+      same("kept under its timer", await t.js(`Object.keys(JSON.parse(localStorage.c5passes)).filter(k => +k < STARTS)`), []);
+    }
+  },
+  async "several timers: who flew at one stays whole on the dongle when another is chosen, while there is room"() {
+    const w = await twoTimers("wholelog"), t = w.t, [A, B] = w.ids, log = async () => JSON.parse((await (await fetch(`${w.at}/api/kept`)).text()).split("\n").find(l => l.startsWith(`flew/${A}\t`)).split("\t")[2]).log.length;
+    const calm = async () => { await sleep(300); await until("handed over", () => t.js("!keptLate && !keptBusy && kept.tag === keptTag"), 15000); };
+    await t.js(`{ for (let k = 0; k < 40; k++) noteFlew([1000 * k, k % 8, "pilot" + k % 16]); savePrefs(); 0; }`); await calm(); const n = await log(); same("all of it", n >= 40, true);
+    await w.use(B); await t.js("savePrefs()"); await calm(); same("still all of it", await log() >= n, true);
+    const u = await open("wholelog-2", {mock: w.i}); await until("there too", () => u.js(`prefs.flew[${parseInt(A, 16) * 65536} + startNo(boot())]?.length >= 40`));
+    // No room any more: who flew at the timers not in use is cut short before anything is refused.
+    const used = await t.js(`fetch("/api/kept").then(r => r.text()).then(x => JSON.parse(x.split("\\n")[0]).used)`); await w.set(`kept?max=${used + 20}`); await t.js(`addPerson("Somebody with a long name")`); await calm();
+    same("the new pilot is there", /Somebody/.test(await (await fetch(`${w.at}/api/kept`)).text()), true); const short = await log(); same("cut, not gone", short > 4 && short < n, true); same("here it is whole", await t.js(`prefs.flew[${parseInt(A, 16) * 65536} + startNo(boot())]?.length ?? 0`) >= 40, true); 
+    // The other page has it whole and may write as much again: they do not go on at each other.
+    await u.js("savePrefs()"); await sleep(2500); const head = async () => JSON.parse((await (await fetch(`${w.at}/api/kept`)).text()).split("\n")[0]).rev, rev = await head(); await sleep(3000); same("at rest", await head(), rev); same("no fault", [t.errors, u.errors], [[], []]);
+  },
   async "a dongle that does not say which timer its answers are of: laps, pilots and settings as before"() {
     const w = await twoTimers("noid", "pair?scene=one&hear_s=0&no_id=1"); same("not told", await w.t.js("timerId()"), null); await w.sit("Anna", 0); await w.fly(0, 90000, 100000); await until("hers", async () => (await w.laps())[0] === "Anna 10000");
     await until("handed over", () => w.t.js("!keptLate && !keptBusy && kept.tag === keptTag")); await w.set("pair?no_id=0"); await until("told now", () => w.t.js(`timerId() === "1A2B3C4D"`)); await until("taken over", async () => (await w.laps())[0] === "Anna 10000"); same("one start", await w.t.js("Object.keys(prefs.flew).length"), 1); same("no fault", w.t.errors, []);
