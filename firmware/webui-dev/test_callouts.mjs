@@ -33,10 +33,21 @@ const WRITTEN = (() => {
   const dir = mkdtempSync(join(tmpdir(), "page-")), to = join(dir, "page.html"); execFileSync("python3", [join(DIR, "../tools/page_join.py"), resolve(process.argv[2] || join(DIR, "../../web/index.html")), to]);
   const page = readFileSync(to, "utf8"); rmSync(dir, {recursive: true}); return page;
 })();
+// What makes a pilot's name is small files from here in every test page, so that no test fetches the real ones, and the runtime a stand-in that says every name as a tone.
+// nameFiles.how: how each is sent to which page. ?named: a page that offers it at once.
+const nameFiles = {asked: [], how: {}, bytes: {
+  run: Buffer.from(`export const env = {wasm: {}}; export class Tensor { constructor(type, data, dims) { Object.assign(this, {type, data, dims}); } }
+    export const InferenceSession = {create: async model => { if (new TextDecoder().decode(model) !== "the model" || new TextDecoder().decode(env.wasm.wasmBinary) !== "the runtime") throw Error("other files");
+      return {run: async ({input_ids: {data}}) => ({waveform: {data: Float32Array.from({length: 2400 * data.length}, (_, i) => Math.sin(i * 2 * Math.PI / 110) * .3)}})}; }};`),
+  style: Buffer.alloc(256 * 4 * 60), read: Buffer.concat([Buffer.from([2, 0, 0, 0, 0, 0, 0, 0]), Buffer.from("{}")]), words: Buffer.from(JSON.stringify({ana: "ˈænə", bo: "bˈO"})), wasm: Buffer.from("the runtime"), model: Buffer.from("the model")}};
+const smallFiles = p => {
+  const table = JSON.stringify(Object.entries(nameFiles.bytes).map(([k, b]) => [k, `/names/${k}`, b.length, createHash("sha256").update(b).digest("hex")])).replaceAll('"/names/', 'location.origin + "/names/');
+  const own = p.replace(/return \[\["run"[^]*?\]\];/, () => `return ${table};`); if (p.includes("NAME_FILES") && !own.includes("/names/model")) throw Error("The table of files is not where it was"); return own;
+};
 // As the devices serve it (tools/page_short.py), with a way in for the test. That shortens the names in the page's script,
 // so the test reaches them through an object that has each under its own: X("st.slots") is with that object around it.
 const shortPage = change => {
-  const dir = mkdtempSync(join(tmpdir(), "page-")), from = join(dir, "in.html"), to = join(dir, "out.html"), page = change(WRITTEN), end = page.lastIndexOf("}\n</script>");   // the page's script is one block
+  const dir = mkdtempSync(join(tmpdir(), "page-")), from = join(dir, "in.html"), to = join(dir, "out.html"), page = smallFiles(change(WRITTEN)), end = page.lastIndexOf("}\n</script>");   // the page's script is one block
   const names = JSON.parse(execFileSync(process.execPath, ["--expose-internals", "-e", `
     const {parse} = require("internal/deps/acorn/acorn/dist/acorn"), {body} = parse(require("fs").readFileSync(0, "utf8"), {ecmaVersion: "latest"}).body[0], out = [];
     const add = (p, set) => p && (p.type === "Identifier" ? out.push([p.name, set]) : p.type === "ObjectPattern" ? p.properties.forEach(x => add(x.value || x.argument, set)) : p.type === "ArrayPattern" ? p.elements.forEach(x => add(x, set)) : add(p.left || p.argument, set));
@@ -50,17 +61,9 @@ const shortPage = change => {
 };
 const PAGE = shortPage(p => p);
 const UPDATES = PAGE.replace("https://raw.githubusercontent.com/liltaket/c5-laptimer/firmware-updates/", "/mock/published/");   // ?published: from the mock, not GitHub
-// ?named: what makes a pilot's name is small files from here, and the runtime a stand-in that says every name as a tone. nameFiles.how: how each is sent to which page.
-const nameFiles = {asked: [], how: {}, bytes: {
-  run: Buffer.from(`export const env = {wasm: {}}; export class Tensor { constructor(type, data, dims) { Object.assign(this, {type, data, dims}); } }
-    export const InferenceSession = {create: async model => { if (new TextDecoder().decode(model) !== "the model" || new TextDecoder().decode(env.wasm.wasmBinary) !== "the runtime") throw Error("other files");
-      return {run: async ({input_ids: {data}}) => ({waveform: {data: Float32Array.from({length: 2400 * data.length}, (_, i) => Math.sin(i * 2 * Math.PI / 110) * .3)}})}; }};`),
-  style: Buffer.alloc(256 * 4 * 60), read: Buffer.concat([Buffer.from([2, 0, 0, 0, 0, 0, 0, 0]), Buffer.from("{}")]), words: Buffer.from(JSON.stringify({ana: "ˈænə", bo: "bˈO"})), wasm: Buffer.from("the runtime"), model: Buffer.from("the model")}};
 const refused = Object.fromEntries(Object.keys(nameFiles.bytes).map(k => [k, "refused"]));
-let namedPage; const NAMED = () => namedPage ??= shortPage(p => {
-  const table = JSON.stringify(Object.entries(nameFiles.bytes).map(([k, b]) => [k, `/names/${k}`, b.length, createHash("sha256").update(b).digest("hex")])).replaceAll('"/names/', 'location.origin + "/names/');
-  const own = p.replace(/return \[\["run"[^]*?\]\];/, () => `return ${table};`).replace("NAMES_LATER_MS = 10000", "NAMES_LATER_MS = 0"); if (own.length === p.length || !own.includes("/names/model") || !own.includes("NAMES_LATER_MS = 0")) throw Error("The table of files is not where it was"); return own;
-});
+const NAMED_LATER = p => { const own = p.replace("NAMES_LATER_MS = 10000", "NAMES_LATER_MS = 0"); if (own === p) throw Error("NAMES_LATER_MS is not where it was"); return own; };
+let namedPage; const NAMED = () => namedPage ??= shortPage(NAMED_LATER);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const profile = mkdtempSync(join(tmpdir(), "callouts-")), end = (sig, p = browser) => { try { return process.kill(-p.pid, sig); } catch { return false; } };   // end: a browser with the processes it started; 0: is any left
 mkdirSync(process.env.TMPDIR = join(profile, "tmp"));   // what the browsers put beside their profile goes with it
