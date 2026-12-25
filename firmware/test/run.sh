@@ -120,7 +120,7 @@ done
     src/who_flies.cpp src/channel_finder.cpp src/form.cpp test/test_power_faults.cpp -o "$out/test_power_faults"
 # A timer whose Ethernet does not start (test/ethernet_stub.h).
 for h in driver/gpio.h driver/spi_master.h esp_app_desc.h esp_eth.h esp_event.h esp_heap_caps.h esp_http_server.h esp_log.h esp_mac.h esp_netif.h \
-         esp_netif_ip_addr.h esp_ota_ops.h esp_random.h esp_sntp.h esp_system.h esp_timer.h freertos/FreeRTOS.h freertos/queue.h freertos/task.h \
+         esp_netif_ip_addr.h esp_ota_ops.h esp_random.h esp_sntp.h esp_system.h esp_task_wdt.h esp_timer.h freertos/FreeRTOS.h freertos/queue.h freertos/task.h \
          lwip/netdb.h lwip/sockets.h; do
     mkdir -p "$(dirname "$out/ethernet/$h")"
     echo '#include "ethernet_stub.h"' > "$out/ethernet/$h"

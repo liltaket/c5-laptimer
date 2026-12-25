@@ -26,8 +26,8 @@ struct Ring {
     uint32_t wrapped;
     uint32_t boots;
     char text[kSize];
-    uint32_t pending;   // set at boot, cleared once the run is good (markGood)
-    uint32_t pendingImage;   // the image that start ran (imageId)
+    uint32_t failed;        // starts in a row that are not good (yet), this one too: boot_policy.h
+    uint32_t failedImage;   // what the last of them ran (imageId)
 };
 RTC_NOINIT_ATTR Ring ring;
 portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
@@ -92,13 +92,14 @@ void logBegin() {
         memset(&ring, 0, sizeof ring);
         ring.magic = kMagic;
     }
-    // The previous run started but never reached markGood: it crashed or
-    // could not get online. Start only the network then, so /log can be read.
+    // Runs that started but never reached markGood: they crashed or could not
+    // get online. After some of them only the network starts, so /log can be read.
     const uint32_t image = imageId();
-    const bool failed = ring.pending != 0;
-    safe = bootpolicy::startSafe(failed, ring.pendingImage, image);
-    ring.pending = safe ? 0 : 1;
-    ring.pendingImage = image;
+    const bool failed = ring.failed != 0, same = ring.failedImage == image;
+    const bootpolicy::Start start = bootpolicy::start(ring.failed, ring.failedImage, image);
+    safe = start.safe;
+    ring.failed = start.failed;
+    ring.failedImage = image;
     ring.boots++;
     char line[120];
     int n = snprintf(line, sizeof line, "\n===== boot %lu: reset reason %d, %s =====\n", (unsigned long)ring.boots,
@@ -106,8 +107,11 @@ void logBegin() {
     if (n > 0) put(line, (size_t)n);
     if (safe) {
         static const char kSafe[] =
-            "SAFE MODE: the previous start failed (see above); only Ethernet, the battery guard and the web server run.\n";
+            "SAFE MODE: the starts before this one failed (see above); only Ethernet, the battery guard and the web server run.\n";
         put(kSafe, sizeof kSafe - 1);
+    } else if (failed && same) {
+        static const char kAgain[] = "The previous start failed (see above): a normal start all the same, safe mode if this one fails too.\n";
+        put(kAgain, sizeof kAgain - 1);
     } else if (failed) {
         static const char kBack[] = "The previous start ran another firmware and failed (see above): a normal start of this one.\n";
         put(kBack, sizeof kBack - 1);
@@ -122,7 +126,7 @@ void logPanic(const char* s) {
 }
 
 bool safeMode() { return safe; }
-void markGood() { ring.pending = 0; }
+void markGood() { ring.failed = 0; }
 
 const char* resetReason() { return resetName(esp_reset_reason()); }
 

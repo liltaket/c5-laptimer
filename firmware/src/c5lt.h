@@ -63,9 +63,9 @@ const char* resetReason();
 // A random nonzero number for this start. Passes are numbered from 1 in each
 // start; the page and a base station tell the starts apart by it.
 uint16_t bootId();
-bool safeMode();   // the previous start failed: network and web server only
+bool safeMode();   // the starts before failed (boot_policy.h): network and web server only
 // This run is fine (online for a while), or ends on purpose (an update, a
-// planned restart): the next start is a normal one, not safe mode.
+// planned restart): no start has failed any more, so the next is a normal one.
 void markGood();
 size_t logRead(size_t from, char* out, size_t cap);  // from the oldest byte
 void logPanic(const char* text);   // from the panic handler only (crashlog.cpp)

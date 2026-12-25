@@ -19,7 +19,7 @@ a 5.8 GHz receiver fault (back with ?state=scanning):
 
     curl -X POST 'http://localhost:8080/mock/scan?state=RADIO%20FAULT'
 
-the timer in safe mode after a failed start (cmd=restart leaves it; ?on=stuck: the next restart never comes back):
+the timer in safe mode after two failed starts (cmd=restart leaves it; ?on=stuck: the next restart never comes back):
 
     curl -X POST 'http://localhost:8080/mock/safe?on=1'
 

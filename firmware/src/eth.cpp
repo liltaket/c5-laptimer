@@ -6,6 +6,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include <atomic>
+
 #include "board.h"
 #include "boot_policy.h"
 #include "ota_esp.h"
@@ -25,6 +27,7 @@
 #include "esp_netif.h"
 #include "esp_ota_ops.h"
 #include "esp_system.h"
+#include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "eth_power.h"
 #include "freertos/FreeRTOS.h"
@@ -65,6 +68,7 @@ int probeSock = -1;          // while direct: asks for an address itself (direct
 uint8_t* probeBuf;
 volatile int linkDrops;
 volatile bool uploading;   // an upload is being received
+std::atomic<uint32_t> usedMs{0};   // when somebody last opened one of the pages below, from boot
 // Milliseconds from boot to the last link up and the last address (32 bit:
 // written in the event task, read in the watch task).
 volatile uint32_t linkUpMs, gotIpMs;
@@ -296,7 +300,7 @@ void bootStep(const bootpolicy::Inputs& in, bool& good) {
     if (d.confirm) {
         esp_ota_mark_app_valid_cancel_rollback();
         ESP_LOGW(kTag, "new firmware %s %lld s after boot: kept",
-                 in.onlineSinceUs > 0 ? "online" : "kept by the base station", s);
+                 in.online ? "online" : "kept by the base station", s);
     }
     if (d.markGood && !good) {
         good = true;
@@ -311,8 +315,8 @@ void bootStep(const bootpolicy::Inputs& in, bool& good) {
         esp_ota_mark_app_invalid_rollback_and_reboot();
         esp_restart();      // there is no previous one: try this one again
     } else if (d.restart == bootpolicy::Restart::Normal) {
-        ESP_LOGW(kTag, "safe mode: %lld min %s, restarting into normal mode",
-                 (long long)(bootpolicy::kSafeRetryUs / 60000000), in.onlineSinceUs > 0 ? "online" : "with no cable");
+        ESP_LOGW(kTag, "safe mode: %lld min, %s, restarting into normal mode", s / 60,
+                 in.online ? "online" : in.firstOnlineUs ? "online before" : "never online");
         c5lt::markGood();
         esp_restart();
     }
@@ -327,14 +331,17 @@ void watchTask(void*) {
     int drops = 0;
     bool good = false, wasLinked = false;
     bool onTrial = imageOnTrial();
-    int64_t firstLink = 0, lastLink = 0, onlineSince = 0;
+    int64_t firstLink = 0, firstOnline = 0;
     uint32_t scans = timing::sampleCount();
+    // Safe mode ends in this task: if it hangs, the watchdog ends it instead.
+    const bool watched = c5lt::safeMode() && esp_task_wdt_add(nullptr) == ESP_OK;
+    if (c5lt::safeMode() && !watched) ESP_LOGE(kTag, "safe mode: no watchdog over its end");
     for (;;) {
+        if (watched) esp_task_wdt_reset();
         int64_t now = esp_timer_get_time();
         if (linkUp && !wasLinked) ESP_LOGW(kTag, "link up %lu ms after boot", (unsigned long)linkUpMs);
         wasLinked = linkUp;
         if (linkUp && !firstLink) firstLink = now;
-        if (linkUp) lastLink = now;
         if (driverUp) {
             phyStep(now);
             dhcpStep(now);
@@ -350,7 +357,7 @@ void watchTask(void*) {
                      IP2STR(&ip.ip), (unsigned long)at, (long)(at - linkUpMs), laprftcp::kPort);
         }
         if (!haveIp) shown = 0;
-        onlineSince = online ? (onlineSince ? onlineSince : now) : 0;
+        if (online && !firstOnline) firstOnline = now;
         if (onTrial) onTrial = imageOnTrial();
         bootpolicy::Inputs in;
         in.nowUs = now;
@@ -358,8 +365,9 @@ void watchTask(void*) {
         in.onTrial = onTrial;
         in.updating = uploading;
         in.firstLinkUs = firstLink;
-        in.lastLinkUs = lastLink;
-        in.onlineSinceUs = onlineSince;
+        in.online = online;
+        in.firstOnlineUs = firstOnline;
+        in.lastUseUs = usedMs.load() * 1000LL;
         in.linkConfirmed = otaesp::linkConfirmed();
         const uint32_t nowScans = timing::sampleCount();
         in.timing = nowScans != scans;
@@ -382,6 +390,7 @@ esp_err_t sendText(httpd_req_t* req, const char* text, size_t n, bool refresh) {
 }
 
 esp_err_t statusPage(httpd_req_t* req) {
+    usedMs = sinceBootMs();
     constexpr size_t kCap = 3072;
     char* text = (char*)malloc(kCap);
     if (!text) return httpd_resp_send_500(req);
@@ -405,7 +414,7 @@ esp_err_t statusPage(httpd_req_t* req) {
     n += describe(text + n, kCap - n);
     if (c5lt::safeMode()) {
         n += power::describe(text + n, kCap - n);
-        add("\nSAFE MODE: the previous start failed, so only Ethernet, the battery guard and this web server run.\n"
+        add("\nSAFE MODE: the starts before this one failed, so only Ethernet, the battery guard and this web server run.\n"
             "See /log for what happened; upload firmware at /update.\n");
         esp_err_t sent = sendText(req, text, n, false);
         free(text);
@@ -423,6 +432,7 @@ esp_err_t statusPage(httpd_req_t* req) {
 }
 
 esp_err_t logPage(httpd_req_t* req) {
+    usedMs = sinceBootMs();
     httpd_resp_set_type(req, "text/plain; charset=utf-8");
     char chunk[512];
     size_t from = 0, n;
@@ -457,6 +467,7 @@ esp_err_t reply(httpd_req_t* req, const char* status, const char* text) {
 }
 
 esp_err_t updatePage(httpd_req_t* req) {
+    usedMs = sinceBootMs();
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     return httpd_resp_send(req, kUpdatePage, sizeof kUpdatePage - 1);
 }
@@ -465,7 +476,7 @@ esp_err_t upload(httpd_req_t* req) {
     struct Busy {   // no automatic restart while an upload comes in
         bool keepLed = false;
         Busy() { uploading = true; leds::setUpdating(true); }
-        ~Busy() { uploading = false; if (!keepLed) leds::setUpdating(false); }
+        ~Busy() { usedMs = sinceBootMs(); uploading = false; if (!keepLed) leds::setUpdating(false); }
     } busy;
     const esp_partition_t* slot = esp_ota_get_next_update_partition(nullptr);
     if (!slot) return reply(req, "500 Internal Server Error", "no second app slot\n");
@@ -644,10 +655,14 @@ void begin() {
     esp_event_loop_create_default();
     esp_event_handler_register(ETH_EVENT, ESP_EVENT_ANY_ID, onEthEvent, nullptr);
     esp_event_handler_register(IP_EVENT, IP_EVENT_ETH_GOT_IP, onGotIp, nullptr);
+    // Before Ethernet, and without it too: the boot policy (a new image's
+    // trial, the end of safe mode) and the next try to start it run there.
+    // Its stack: going back to the previous image checks that one first.
+    if (xTaskCreate(watchTask, "eth_watch", 4096, nullptr, c5lt::kTaskPriority, nullptr) != pdPASS) {
+        ESP_LOGE(kTag, "no memory for the watch task: a new firmware is not kept, nor safe mode ended");
+        if (c5lt::safeMode()) esp_restart();
+    }
     start();
-    // Also without Ethernet: the boot policy (a new image's trial) and the
-    // next try to start it run there.
-    xTaskCreate(watchTask, "eth_watch", 3072, nullptr, c5lt::kTaskPriority, nullptr);
 }
 
 bool online() { return haveIp; }
