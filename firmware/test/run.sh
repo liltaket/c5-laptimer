@@ -20,7 +20,7 @@ build() {
 detect=(detect.cpp auto_finder.cpp pass_shape.cpp)
 tests=(test_meter test_scan_core test_detect test_detect_modes test_detect_json test_channel_finder test_who_flies test_laprf_usb test_laprf_outbox test_boot_policy test_direct_dhcp test_mdns
        test_lora test_seal test_pairing test_keeper test_pair_store test_pair_page test_lora_task test_gate_link test_gps test_power test_signals test_led_wire test_daylight test_hw test_eth_power test_rest test_power_plan
-       test_ota test_race test_wall_time test_ntp test_lap_store test_lap_saver test_mode_saver test_no_ethernet
+       test_ota test_race test_race_tasks test_wall_time test_ntp test_lap_store test_lap_saver test_mode_saver test_no_ethernet
        test_rough_signal test_rough_client test_rough_race test_rough_clock)
 build test_meter meter.cpp
 build test_scan_core meter.cpp scan_core.cpp
@@ -73,6 +73,12 @@ done
     src/timer_end.cpp src/lora_packet.cpp src/seal.cpp src/pairing.cpp src/pair_record.cpp src/keeper.cpp src/rng.cpp src/lora_air.cpp src/power_logic.cpp src/ota_manifest.cpp src/ota_proto.cpp src/ota_unpack.cpp \
     src/ota_device.cpp src/lap_store.cpp src/third_party/monocypher/monocypher.c src/third_party/monocypher/monocypher-ed25519.c \
     test/third_party/miniz/miniz_tinfl.c test/test_lora_task.cpp -o "$out/test_lora_task"
+# The race with two tasks in it (test/race_stub.h).
+for h in esp_log.h esp_random.h esp_timer.h freertos/FreeRTOS.h nvs.h; do
+    mkdir -p "$(dirname "$out/race/$h")"
+    echo '#include "race_stub.h"' > "$out/race/$h"
+done
+"$CXX" "${flags[@]}" -I "$out/race" -I test src/race.cpp test/test_race_tasks.cpp -o "$out/test_race_tasks"
 # A pair in the settings storage, at both ends (test/nvs_stub.h).
 for h in bootloader_random.h esp_log.h esp_mac.h esp_random.h esp_rom_sys.h nvs.h; do
     mkdir -p "$out/nvs"

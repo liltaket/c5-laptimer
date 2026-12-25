@@ -31,6 +31,13 @@ const char* const kRoundRuns = "a round is staged or runs";
 // With the lock held.
 const char* blockedBy() { return lapRF ? kLapRFRuns : session.busy() ? kRoundRuns : nullptr; }
 
+// Either's race into lapRF, with the lock held. True: it changed.
+bool joinLapRF() {
+    const uint8_t was = lapRF;
+    lapRF = lapRFHere ? lapRFHere : lapRFLink;
+    return lapRF != was;
+}
+
 uint32_t nowMs() { return (uint32_t)(esp_timer_get_time() / 1000); }
 
 // What a step of the session did, outside the lock.
@@ -121,20 +128,18 @@ const char* start(int32_t delayMs, bool final, uint8_t finalLaps) {
 
 bool stop(const uint32_t* startMs) {
     portENTER_CRITICAL(&lock);
-    bool another = startMs && session.anotherRound(*startMs);
+    const racelogic::State was = session.state();
+    const bool another = startMs && session.anotherRound(*startMs);
+    if (!another) session.stop(nowMs());
     portEXIT_CRITICAL(&lock);
     if (another) {
         ESP_LOGW(kTag, "a stop for another round came too late");
         return false;
     }
-    if (startTimer) esp_timer_stop(startTimer);
-    portENTER_CRITICAL(&lock);
-    bool ran = session.state() == racelogic::State::Running || session.state() == racelogic::State::Finishing;
-    bool staged = session.state() == racelogic::State::Staging;
-    session.stop(nowMs());
-    portEXIT_CRITICAL(&lock);
-    if (ran) leds::raceState(0);
-    if (staged) leds::raceCalledOff();
+    // The start timer may go on: with no round staged it does nothing, and the
+    // next one sets it anew.
+    if (was == racelogic::State::Running || was == racelogic::State::Finishing) leds::raceState(0);
+    if (was == racelogic::State::Staging) leds::raceCalledOff();
     ESP_LOGW(kTag, "race stopped");
     return true;
 }
@@ -188,13 +193,15 @@ void poll() {
         ESP_LOGW(kTag, "next round staged");
     }
     portENTER_CRITICAL(&lock);
-    bool forget = lapRFLink && nowMs() - lapRFLinkMs > gate::kLapRFRaceForgetMs;
+    const bool forget = lapRFLink && nowMs() - lapRFLinkMs > gate::kLapRFRaceForgetMs;
+    if (forget) lapRFLink = 0;
+    const bool changed = joinLapRF();
+    const uint8_t now = lapRF;
     portEXIT_CRITICAL(&lock);
-    if (forget) {
+    if (forget)
         ESP_LOGW(kTag, "a base station's LapRF race not heard of for %lu s: forgotten",
                  (unsigned long)(gate::kLapRFRaceForgetMs / 1000));
-        setLinkLapRFRace(0);
-    }
+    if (changed) leds::raceState(now);
     save();
 }
 
@@ -203,11 +210,10 @@ void setLapRF(uint8_t* which, uint8_t state) {
     portENTER_CRITICAL(&lock);
     *which = state;
     if (which == &lapRFLink) lapRFLinkMs = nowMs();
-    uint8_t was = lapRF;
-    lapRF = lapRFHere ? lapRFHere : lapRFLink;
-    uint8_t now = lapRF;
+    const bool changed = joinLapRF();
+    const uint8_t now = lapRF;
     portEXIT_CRITICAL(&lock);
-    if (now != was) leds::raceState(now);
+    if (changed) leds::raceState(now);
 }
 }  // namespace
 
