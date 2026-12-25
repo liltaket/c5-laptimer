@@ -73,8 +73,6 @@ const SYS = {
   lt: `<circle cx="12" cy="12" r="2.2" fill="currentColor"/><path class="ring" d="M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4"/><path class="ring b" d="M4.9 19.1a10 10 0 0 1 0-14.2M19.1 4.9a10 10 0 0 1 0 14.2"/>`,
   ltoff: `<circle cx="12" cy="12" r="2.2"/><path d="M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4"/>`,
   rx: `<path d="M12 21V11M8 21h8M12 11 7 4M12 11l5-7"/><circle cx="12" cy="11" r="1.6" fill="currentColor"/>`,
-  gps: `<path d="M20.5 3.5 3.5 10.7l7.4 2.4 2.4 7.4z"/>`,
-  temp: `<path d="M14 14.2V5a2 2 0 1 0-4 0v9.2a4 4 0 1 0 4 0zM12 9v8"/>`,
   warn: `<path d="M12 4 2.8 20h18.4zM12 10v4.5M12 17.4v.1"/>`, info: `<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.8v.1"/>`};
 const charging = p => p.charge === "pre" || p.charge === "fast";
 const noBatt = p => p?.battery === false;   // it runs on a cable only: nothing of a battery is shown. null: not known, never the same
@@ -88,17 +86,16 @@ function putSi(id, on, icon, word, cls = "", title = "", stale = false) {
   morph(el.firstElementChild, icon);
   setText(el.lastElementChild, word); el.lastElementChild.className = cls;
 }
-// Battery and connection, LiveTime while it is connected, and what has failed: four at most, or no word fits.
+// Battery and connection, LiveTime while it is connected, and a receiver that has stopped.
 function statusButton(link, word, cls, tip = "") {
   const p = st && power(), w = p && battWords(p), old = !online(), lt = st?.timer?.laprf, off = !!p && timerOff(), was = old && !off ? ", when last heard" : "";
-  const ltOn = !!st && (!!lt?.client || !!ltGone()), rx = !!st && !old && receiverDown(), gps = !!st && !old && st.timer?.gps?.receiver === "silent" && !(ltOn && rx);
-  const many = (!!p && !noBatt(p)) + ltOn + rx + gps > 2;
+  const ltOn = !!st && (!!lt?.client || !!ltGone()), rx = !!st && !old && receiverDown();
+  const many = (!!p && !noBatt(p)) + ltOn + rx > 2;
   $("live").classList.toggle("many", many);
   putSi("batt", !!p && !noBatt(p), p ? `<span class="pm ${modeCls(p)}">${modeRing(p)}</span>` : "", w?.word, off || old ? "" : p?.low ? "bad" : p && tempHeld(p) ? "warn" : "", w ? `Timer battery: ${w.head}, ${w.doing}${was}${w.more && `. ${w.more}`}` : "", old && !off);
   putSi("link", true, tip ? `<span class="marks">${link}</span>` : link, word, cls, tip);
   putSi("lt", ltOn, `<span class="${lt?.client ? "ok" : "bad"}">${icon(lt?.client ? SYS.lt : SYS.ltoff, 18)}</span>`, lt?.client ? "LiveTime" : "Gone", lt?.client ? "" : "bad", lt?.client ? "LiveTime is connected" : "LiveTime is gone");
   putSi("rx", rx, `<span class="bad">${icon(SYS.rx, 18)}</span>`, "Stopped", "bad", "The 5.8 GHz receiver has stopped");
-  putSi("gps", gps, `<span class="warn">${icon(SYS.gps, 17)}</span>`, "Silent", "warn", "The GPS receiver is silent");
   if (st) requestAnimationFrame(() => $("live").classList.remove("still"));   // the first drawing does not slide
 }
 // The status panel: a name and a value for each, in words only where something is not as it should be. The rest is in tip,
@@ -116,7 +113,7 @@ function battLine() {
 const dbm = v => `${String(v).replace("-", "−")} dBm`;
 const fact = (label, value, cls = "", under = "") => `<div><small>${label}</small><b class="${cls}">${value}</b>${under ? `<span>${under}</span>` : ""}</div>`;
 const stFact = (label, cls, word, under = "") => fact(label, `<i class="st ${cls}"></i>${word}`, "", under);
-// The panel's systems, a row each: a live icon, its name and one value. What the timer does not report is left out.
+// The panel's systems, a row each: an icon, its name and one value.
 const sysRow = (id, cls, svg, name, value, vcls, tip, old = false) => `<div class="pr ${old ? "old" : ""}" data-sys="${id}" ${tipped(tip)}><span class="ic ${cls}">${svg}</span><span>${name}</span><span class="v t ${vcls}">${value}</span></div>`;
 const TICK = `<span class="ok">${icon(`<path d="m5 12.5 4.5 4.5L19 7.5"/>`, 18)}</span>`;
 function linkRow(L, q) {   // up to 3 % lost is as good as none, as in dirQuality()
@@ -124,33 +121,14 @@ function linkRow(L, q) {   // up to 3 % lost is as good as none, as in dirQualit
   return sysRow("link", cls, barsIcon(L.up ? Math.min(q.to, q.from) : 0), "Timer", !L.up ? q.word : L.loss > 3 ? lost : (cls === "warn" ? q.word : ms || q.word), cls === "ok" ? "" : cls || "off",
     `Link: ${q.word}${L.up ? `, ${lost || "no loss"}${ms && `, ${ms}`}` : q.cls === "bad" && L.age != null ? `, last heard ${heardAgo()}` : ""}`);
 }
+// Whether the 5.8 GHz receiver works, by the timer's own check: it says stopped once its readings fail in a row, however weak or
+// quiet the band is. Grey while that is not known: without a link, with no channel on, and from an older timer.
 function rxRow() {
   if (!st.slots) return "";   // the timer has not told its channels yet
-  const on = pilots(), down = receiverDown(), works = direct() ? st.scanning : st.timer?.receiver_stopped === false, n = `${on.length} ${on.length > 1 ? "channels" : "channel"}`;
-  const bars = on.map(p => { const lo = floorOf(p.seat), v = st.timer?.levels?.[p.seat], hi = Math.max(peakOf(p.seat) ?? 0, (lo ?? 0) + 12 * DB);
-    return `<span style="${hue(p.seat)}"><i style="transform:translateY(${lo == null || v == null ? 92 : Math.round(92 - 92 * Math.min(1, Math.max(0, (v - lo) / (hi - lo))))}%)"></i></span>`; }).join("");
-  const say = safeMode() ? "Safe mode" : down ? "Stopped" : !on.length ? "No channel" : resting() ? "Resting" : "";
-  return sysRow("rx", down ? "bad" : works && !say ? "ok" : "", icon(SYS.rx), "5.8 GHz", say || `<span class="lv">${bars}</span>`, down ? "bad" : say && "off",
-    `5.8 GHz receiver: ${say || (works ? `scanning ${n}` : `${n} on`)}`, !online());   // an older timer does not say that it scans
+  const live = online(), down = live && receiverDown(), works = live && (direct() ? st.scanning : st.timer?.receiver_stopped === false), say = down ? safeMode() ? "Safe mode" : "Stopped" : live && !pilots().length ? "No channel" : "";
+  return sysRow("rx", down ? "bad" : works && !say ? "ok" : "", icon(SYS.rx), "5.8 GHz", say || (works ? TICK : "–"), down ? "bad" : "off", `5.8 GHz receiver: ${say || (works ? "works" : "not known")}`);
 }
-function ltRow() {
-  const lt = st.timer?.laprf; if (!lt) return "";
-  const gone = !lt.client && ltGone();
-  return sysRow("lt", lt.client ? "ok" : gone ? "bad" : "", icon(lt.client ? SYS.lt : SYS.ltoff), "LiveTime", lt.client ? TICK : gone ? "Gone" : "–", lt.client ? "" : gone ? "bad" : "off",
-    `LiveTime: ${lt.client ? `connected, ${lt.race ? "race running" : "no race"}` : gone ? "gone during its heat" : "not connected"}`);
-}
-function gpsRow() {
-  const g = st.timer?.gps, asleep = !g?.receiver && (resting() || power()?.source === "battery"); if (!g || (!g.receiver && !asleep)) return "";
-  const fix = !!g.fix && !asleep && g.receiver !== "silent", n = fix ? g.sats : g.in_view;
-  const say = asleep ? "Asleep" : g.receiver === "silent" ? "Silent" : fix ? "" : g.receiver === "setup" ? "Setting up" : "Searching", cls = fix ? "ok" : say === "Silent" ? "warn" : "";
-  return sysRow("gps", cls, icon(SYS.gps), "GPS", say || (n ?? TICK), fix ? "" : cls || "off",
-    `GPS: ${say || "fix"}${asleep ? resting() ? " while the timer rests" : ", and wakes every 15 minutes to set the time" : n != null && say !== "Silent" ? `, ${n} satellites${fix ? "" : " in view"}` : ""}`, !online());
-}
-function tempRow() {
-  const p = power(); if (p?.temp_c == null) return "";
-  const held = tempHeld(p) ? `too ${p.cold ? "cold" : "hot"}` : "", t = Math.round(p.temp_c);
-  return sysRow("temp", held && "warn", icon(SYS.temp), "Temp", `${t}°${held && `, ${held}`}`, held && "warn", `Inside the timer: ${t} °C${held && `, ${held} to charge`}`, !online());
-}
+const ltRow = () => !st.timer?.laprf?.client ? "" : sysRow("lt", "ok", icon(SYS.lt), "LiveTime", TICK, "", `LiveTime: connected, ${st.timer.laprf.race ? "race running" : "no race"}`);
 // In the sidebar the panel covers nothing, so it stays open until its button or Escape closes it. Elsewhere it lies over
 // the page: a click outside it, or scrolling the page behind it, closes it too.
 let popY = 0;
@@ -174,7 +152,7 @@ function renderLink() {
   const shown = all.filter(x => x.float && !held(x) && !(x.brief && !docked.matches && performance.now() - alertSeen.get(x.id) > ALERT_BRIEF_MS)).slice(0, 2);
   // The cards above the frame are not said again in it.
   const list = alertList(all.filter(x => !beside.matches || !shown.includes(x) && !(x.float && held(x))));
-  const systems = () => `${online() || flying() || L?.age == null ? "" : `<section><p class="tip">Values from ${heardAgo()}</p></section>`}${crew() ? tieLines() : battLine()}<section class="pl">${direct() ? "" : crew() ? `<p class="mtn">${tieCut(inUse())}</p>` : linkRow(L, linkQuality(L))}${rxRow()}${ltRow()}${gpsRow()}${tempRow()}${news.map(newsRow).join("")}</section>`;
+  const systems = () => `${crew() ? tieLines() : battLine()}<section class="pl">${direct() ? "" : crew() ? `<p class="mtn">${tieCut(inUse())}</p>` : linkRow(L, linkQuality(L))}${rxRow()}${ltRow()}${news.map(newsRow).join("")}</section>`;
   let rows = [], pop = `<h2>Status</h2>${list}`;
   if (reachable && !st && flying()) statusButton(simIcon(), "Simulator", "");   // a page opened meanwhile: it is answered, and its row says the rest
   else if ((!reachable || !st) && !simWait) {

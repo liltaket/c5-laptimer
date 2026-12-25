@@ -89,9 +89,6 @@
 .pr + .pr{border-top:1px solid var(--line-2)} .touch a.pr{height:44px}
 .pr .ic{display:flex;justify-content:center;color:var(--ink-3)}
 .pr .v{color:var(--ink-2)} .pr .v svg{display:block} .pr .ok{color:var(--go)} .pr .warn{color:var(--warn)} .pr .bad{color:var(--stop)} .pr .off{color:var(--ink-3)}
-.lv{display:flex;gap:4px;align-items:flex-end;height:22px}
-.lv span{width:8px;height:100%;border-radius:2px;background:var(--line-2);display:flex;align-items:flex-end;overflow:hidden}
-.lv i{width:100%;height:100%;border-radius:2px;background:var(--c);transition:transform .25s linear}   /* moved, not made taller: that costs no layout */
 /* what needs attention: the same card above the status button and at the top of its panel */
 .wc{display:grid;grid-template-columns:18px minmax(0,1fr);gap:10px;padding:11px 13px;border:1px solid color-mix(in srgb,var(--k) 55%,var(--line));border-radius:12px;background:color-mix(in srgb,var(--k) 7%,var(--bg));font-size:13px;line-height:1.4;color:var(--ink-2);--k:var(--warn)}
 .wc.bad{--k:var(--stop)}
@@ -100,7 +97,6 @@
 .spop .al{display:flex;flex-direction:column;gap:8px;padding:12px 12px}
 @media (min-width:1100px){
   .spop section{padding:14px 12px} .spop .al{padding:6px} .spop .wc{padding:10px 11px;gap:8px;font-size:12.5px}
-  .lv{gap:3px} .lv span{width:6px}
 }
 .seg{display:inline-flex;position:relative;background:var(--line-2);border-radius:10px;padding:3px}
 .rankrow > .seg{flex:none} .seg button{position:relative;z-index:1;padding:6px 14px;border-radius:7px;font-size:14px;font-weight:500;color:var(--ink-2);transition:color .2s;white-space:nowrap}

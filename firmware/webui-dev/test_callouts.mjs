@@ -788,26 +788,27 @@ const TESTS = {
     const t = await open("panel", {mock: serve("--gate"), path: "?mode=practice&quiet"}); await until("the timer", () => t.js("online() && !!st.detect && !!st.link.from_timer"));
     // What the panel shows for a changed state, and the tips, which screen readers get.
     const rows = patch => t.js(`(() => { const was = st; st = copy(st); const tm = st.timer, p = tm.power, l = st.link; l.loss = 0; l.rtt_ms = 36; for (const d of [l.to_timer, l.from_timer]) Object.assign(d, {loss: 0, snr: l.snr_floor + 20});
-      Object.assign(p, {source: "poe", charge: "fast", charge_ma: 1024, bat_mv: 3860, bat_pct: 89, low: false, cold: false, hot: false, temp_c: 50}); tm.gps = {receiver: "ok", fix: true, sats: 9}; tm.laprf = {client: true, race: 0}; ${patch}; renderLink();
+      Object.assign(p, {source: "poe", charge: "fast", charge_ma: 1024, bat_mv: 3860, bat_pct: 89, low: false, cold: false, hot: false, temp_c: 50}); tm.gps = {receiver: "ok", fix: true, sats: 9}; tm.laprf = {client: false, race: 0}; ${patch}; renderLink();
       const seen = e => [...e.children].map(x => x.textContent).filter(Boolean).join(" ") + ((e.querySelector(".v.warn,.v.bad") || e.matches(".low")) ? " !" : "");
-      const out = {rows: [...document.querySelectorAll("#pop .tip,#pop .pmrow,#pop .pr:not([data-sys=fw])")].map(e => e.matches(".tip") ? e.textContent : seen(e)), bolt: document.querySelector("#pop .gg")?.dataset.mark === "cable", tick: !!document.querySelector("#pop [data-sys=lt] .v svg"), lv: document.querySelectorAll("#pop .lv i").length, tips: [...document.querySelectorAll("#pop [title]")].map(e => e.getAttribute("aria-label") || e.title).join(" | ")};
+      const out = {rows: [...document.querySelectorAll("#pop .tip,#pop .pmrow,#pop .pr:not([data-sys=fw])")].map(e => e.matches(".tip") ? e.textContent : seen(e)), bolt: document.querySelector("#pop .gg")?.dataset.mark === "cable", tips: [...document.querySelectorAll("#pop [title]")].map(e => e.getAttribute("aria-label") || e.title).join(" | ")};
+      const rx = document.querySelector("#pop [data-sys=rx]"); out.rx = rx && (rx.querySelector(".ic.ok") && rx.querySelector(".v .ok svg") ? "green" : rx.querySelector(".ic.bad") && rx.querySelector(".v.bad") ? "red" : rx.querySelector(".ok, .bad, .warn") ? "?" : "grey");
       st = was; renderLink(); return out; })()`);
-    const normal = ["89 Charging 1.0 A", "Timer 36 ms", "5.8 GHz", "LiveTime", "GPS 9", "Temp 50°"], but = o => normal.map((x, i) => o[i] ?? x);
-    let v = await rows(""); same("normal", v.rows, normal); same("bolt, tick, levels", [v.bolt, v.tick, v.lv > 0], [true, true, true]);
+    const normal = ["89 Charging 1.0 A", "Timer 36 ms", "5.8 GHz"], but = o => normal.map((x, i) => o[i] ?? x);
+    let v = await rows(""); same("normal", [v.rows, v.bolt, v.rx], [normal, true, "green"]);
     v = await rows(`p.source = "battery"; p.charge = "none"; p.bat_pct = 12; p.low = true; tm.gps = {receiver: "silent"}; l.loss = 22; l.from_timer.loss = 22; ltGoneAt = performance.now(); tm.laprf = {client: false, race: 2}`);
-    same("trouble", v.rows, ["12 Low 3.86 V !", "Timer 22 % lost !", "5.8 GHz", "LiveTime Gone !", "GPS Silent !", "Temp 50°"]); same("no bolt", v.bolt, false); await t.js("ltGoneAt = 0");
+    same("trouble", [v.rows, v.bolt], [["12 Low 3.86 V !", "Timer 22 % lost !", "5.8 GHz"], false]); await t.js("ltGoneAt = 0");
     same("weak", (await rows("l.to_timer.snr = l.snr_floor + 1")).rows, but({1: "Timer Weak !"}));
-    same("too hot", (await rows(`p.hot = true; p.charge = "none"; p.temp_c = 75`)).rows, but({0: "89 Hot 3.86 V", 5: "Temp 75°, too hot !"}));
-    same("too cold", (await rows(`p.cold = true; p.charge = "none"; p.temp_c = 20`)).rows, but({0: "89 Cold 3.86 V", 5: "Temp 20°, too cold !"}));
-    same("stopped", (await rows("tm.receiver_stopped = true")).rows, but({2: "5.8 GHz Stopped !"}));
-    same("no channel", (await rows("for (const s of st.slots) s.on = false")).rows, but({2: "5.8 GHz No channel"}));
-    same("resting", (await rows("tm.resting = true; tm.gps = {receiver: null}")).rows, but({2: "5.8 GHz Resting", 4: "GPS Asleep"}));
-    const gps = async x => (await rows(`${x}; tm.gps = {receiver: null}`)).rows.filter(r => r.startsWith("GPS")); same("the GPS sleeps on battery too, and has not started on a cable", [await gps(`p.source = "battery"; p.charge = "none"`), await gps(`p.source = "poe"`)], [["GPS Asleep"], []]);
-    same("quiet", (await rows(`tm.laprf = {client: false, race: 0}; tm.gps = {receiver: "ok", fix: false, in_view: 7}`)).rows, but({3: "LiveTime –", 4: "GPS Searching"}));
+    same("LiveTime, while it is connected", (await rows("tm.laprf = {client: true, race: 0}")).rows, [...normal, "LiveTime"]);
+    same("too hot", (await rows(`p.hot = true; p.charge = "none"; p.temp_c = 75`)).rows, but({0: "89 Hot 3.86 V"}));
+    same("too cold", (await rows(`p.cold = true; p.charge = "none"; p.temp_c = 20`)).rows, but({0: "89 Cold 3.86 V"}));
+    // The receiver: what the timer says of it, never how much there is to hear.
+    for (const [what, patch, colour, says] of [["stopped", "tm.receiver_stopped = true", "red", "5.8 GHz Stopped !"], ["nothing on the air", "tm.levels = tm.levels.map(() => 0); tm.passes = 0", "green"], ["resting", "tm.resting = true", "green"],
+      ["no channel", "for (const s of st.slots) s.on = false", "grey", "5.8 GHz No channel"], ["a timer that does not say", "tm.receiver_stopped = null", "grey", "5.8 GHz –"], ["stopped, and then no link", "tm.receiver_stopped = true; l.up = false", "grey", "5.8 GHz –"]]) {
+      v = await rows(patch); same(what, [v.rx, v.rows.find(x => x.startsWith("5.8"))], [colour, says || "5.8 GHz"]); }
     same("no battery", (await rows("p.battery = false; p.bat_pct = null; p.charge = 'none'")).rows, but({0: "Power PoE"}));
-    v = await rows("l.up = false; l.age = 200000"); same("not heard", v.rows, ["Values from 3 min ago", ...but({0: "89 Last known 3.86 V", 1: "Timer No link !"})]);
-    same("not heard since the start", (await rows("l.up = false; l.age = null; st.timer = st.slots = st.detect = st.race = null")).rows, ["Timer No link !"]);
+    v = await rows("l.up = false; l.age = 200000"); same("not heard", v.rows, ["89 Last known 3.86 V", "Timer No link !", "5.8 GHz –"]);
     if (!/last heard 3 min ago/.test(v.tips) || !/Charging from PoE/.test(v.tips)) throw Error(`The tips lack it: ${v.tips}`);
+    same("not heard since the start", (await rows("l.up = false; l.age = null; st.timer = st.slots = st.detect = st.race = null")).rows, ["Timer No link !"]);
   },
   async "warnings: what is wrong, and at most two lines on what to do"() {
     // Every warning there is, drawn above the status button: its title, its advice, and the lines the advice takes.
