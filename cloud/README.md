@@ -82,7 +82,7 @@ counts it as a best lap.
 ## For the timer's page
 
 `web/js/livelink.js` has `page/share.js` (without `export`) and `shareView()` from `page/view.js`, and a Share button that
-uses them. `const CLOUD = "";` in the page is the server's address: empty, there is no button. `prototype/history-ui.js` shows one way to use the rest.
+uses them. The server's address is pasted in Settings and kept as `link` in the dongle's list, `https` only: with none, there is no button. `prototype/history-ui.js` shows one way to use the rest.
 
 ```js
 const share = makeShare({base: "https://…", read: k => keepRead(k), write: (k, text) => keepWrite(k, text), say: draw});
@@ -266,7 +266,7 @@ What the pages do by themselves, as a part of what Cloudflare's free plan gives 
 - An evening: 8 pilots, 768 laps in three hours, 10 friends. In a test it took 923 requests and 2,552 rows.
 - Gone mad: the page asks for a whole day, as often as it can. A pilot's stops at 1,800 requests, a friend's at 100 connections.
 - All of them: each of the day's 8 links from another browser that goes mad, and 30 friends who do too.
-- Time is not measured: a whole second for each request, where a few thousandths are likely.
+- Time is reckoned as a whole second for each request. Cloudflare measured about 0.04 s, in ten minutes with 360 laps and 10 friends.
 - Files and pages wake no server, and Cloudflare does not count them.
 
 **Not limited here:** whoever has the address can ask 100,000 times in a day, and one that is refused counts too. Then every
