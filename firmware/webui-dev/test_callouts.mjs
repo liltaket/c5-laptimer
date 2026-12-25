@@ -1739,6 +1739,15 @@ const TESTS = {
     for (const [t] of both) await until("both know", () => t.js(`!keptLate && !keptBusy && kept.tag === keptTag && ["${bo}", "${cia}"].every(id => flewLog().some(x => x[2] === id))`), 15000);
     await w.fly(0, at + 4000, at + 12000); for (const [t] of both) await until("whoever sat down last", async () => (await lapsOf(t)).includes("Cia 8000"));
   },
+  async "whose laps: Practice pressed at another timer does not leave a race's hold on the channels of the first"() {
+    await Promise.all([["press", `document.querySelector("[data-nav=practice]").click()`], ["session", "startSession()"]].map(async ([name, again]) => {
+      const w = await twoTimers(`hold-${name}`), [A, B] = w.ids, t = w.t, practice = `document.querySelector("[data-nav=practice]").click()`; await w.sit("Anna", 0); await t.js(`addPerson("Bo"); prefs.heatsSet = "hand"; prefs.heats = [{0: pilotNamed("Anna").id}, {0: pilotNamed("Bo").id}]; savePrefs(); 0`);
+      await t.js("toRace()"); same("the channels are the race's", await t.js("raceOwns()"), true);
+      await w.use(B); await t.js(practice); await until("Practice there", () => t.js("!prefs.raced")); await w.use(A); await t.js(again); await until("Practice here", () => t.js("!raceOwns()"), 5000);
+      const at = await w.now(); await w.fly(0, at + 200, at + 9200); await until("Anna's lap", async () => (await w.laps())[0] === "Anna 9000", 5000);
+      const log = await t.js("flewLog().length"); await t.js(practice); await sleep(600); same("a second press notes nothing", await t.js("flewLog().length"), log);
+    }));
+  },
   async "whose laps: what each timer no longer has comes back from this browser, whichever was used last"() {
     const w = await twoTimers("whose-5"), [A, B] = w.ids, leave = () => w.t.js(`dispatchEvent(new Event("pagehide"))`); await w.fly(0, 90000, 100000); await until("here", async () => (await w.laps())[0] === "R1 10000"); await leave(); await w.set("pass?forget=1");
     await w.use(B); await w.fly(0, 90000, 101000); await until("there", async () => (await w.laps())[0] === "R1 11000"); await leave(); await w.set("pass?forget=1");
