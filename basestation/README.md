@@ -187,7 +187,9 @@ Tested on a PC with the code of both ends, not on the hardware yet.
 
 - **On a computer or tablet over USB:** the base station is also a USB
   network adapter (CDC-NCM, built into macOS, iPadOS, Linux and Windows 11),
-  listed as "C5 Gate". A Mac with Apple silicon asks once whether to allow
+  listed as "Lap timer - laptimer.local", so that the address can be found
+  there ("C5 Gate" with the simulator's controller, as games may know that by
+  the name). A Mac with Apple silicon asks once whether to allow
   the accessory. Plug it in and open <http://laptimer.local>
   or <http://192.168.7.1>. Its DHCP server gives
   the computer 192.168.7.2 and up with no router and no DNS server, so the

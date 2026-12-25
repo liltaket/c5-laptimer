@@ -30,6 +30,9 @@ namespace {
 // bit for each class; the network has none).
 constexpr uint16_t kProductId = 0x4005;
 constexpr char kName[] = "C5 Gate simulator controller";
+// A game may know the controller by the device's name, and ask for a new
+// calibration when it changes: with the controller it is what it always was.
+constexpr char kDeviceName[] = "C5 Gate";
 constexpr uint8_t kPacketSize = 32, kEveryMs = 1;
 static_assert(sizeof(sim::Report) <= kPacketSize, "a report is one USB packet");
 
@@ -280,8 +283,10 @@ void setOrder(const sim::Choice& c, const goggles::Uid& uid, uint32_t pressedUs)
 extern "C" esp_err_t __wrap_tinyusb_init(tinyusb_device_config_t* config) {
     readStart();
     if (isController &&
-        tinyusb_enable_interface(USB_INTERFACE_HID, TUD_HID_DESC_LEN, descriptor) == ESP_OK)
+        tinyusb_enable_interface(USB_INTERFACE_HID, TUD_HID_DESC_LEN, descriptor) == ESP_OK) {
         config->pid = kProductId;
+        config->product_name = kDeviceName;
+    }
     return __real_tinyusb_init(config);
 }
 
