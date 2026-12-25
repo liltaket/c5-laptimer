@@ -205,6 +205,8 @@ class Dongle:
         elif do == "find":
             self.found, self.heard_older = [], False
             self.go("finding")
+        elif do in ("blink", "use") and not id:
+            return "need id"
         elif do == "blink":
             if self.held(id):
                 return "this base station has it already: use it, or forget it here first"

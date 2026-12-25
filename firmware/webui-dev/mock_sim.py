@@ -4,7 +4,7 @@ sticks of a game controller, and the timer is out of reach meanwhile. What the h
 import math
 import time
 
-BUSY = "the base station is a simulator's game controller now: turn that off first"
+BUSY = "the base station is a simulator's game controller now and has no link to the timer: turn that off first"
 TEXTS = {
     "no_receiver": "the receiver board does not answer", "no_radio": "the receiver board's radio does not answer it",
     "starting": "the receiver board starts its radio", "nothing": "no handset is heard",

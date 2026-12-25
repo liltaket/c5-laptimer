@@ -740,8 +740,8 @@ class Board:
                     snr_floor=-15.0, poll_ms=200, modem=out["link"]["modem"] if modem else "",
                     to_timer={"loss": None, "rssi": None, "snr": None},
                     from_timer={"loss": None, "rssi": None, "snr": None, "noise": None, "noise_peak": None})
-        return {"via": "gate", "timer_id": self.pair.use, "run": self.base_run, "link": link, "timer": None, "slots": None, "race": None,
-                "race_mode": None, "cmd": out["cmd"], "passes": [], "next": 0}
+        return {"via": "gate", "timer_id": self.pair.use, "run": self.base_run, "link": link, "older_coming": False, "timer": None, "slots": None, "detect": None,
+                "find": None, "air": None, "race": None, "race_mode": None, "cmd": out["cmd"], "passes": [], "next": 0}
 
     def hw_report(self):
         up = self.now_ms() // 1000
@@ -823,6 +823,12 @@ class Handler(BaseHTTPRequestHandler):
         if self.board.gate and self.headers.get("Content-Type", "").startswith("application/x-www-form-urlencoded"):
             return {k: v[0] for k, v in parse_qs(text, keep_blank_values=True).items()}
         return dict(x.split("=", 1) for x in text.split("&") if "=" in x)
+
+    def none(self):
+        """No such address: the timer's server says so in words, the base station's in JSON."""
+        if self.board.gate and self.path.startswith("/api/"):
+            return self.send(404, '{"ok":false,"error":"no such API"}')
+        self.send(404, "Nothing matches the given URI", "text/plain")
 
     def sim_busy(self):
         self.send(503, json.dumps({"ok": False, "sim": True, "error": mock_sim.BUSY}))
@@ -915,6 +921,9 @@ class Handler(BaseHTTPRequestHandler):
         if b.gate and path.startswith("/api/") and b.sim.away() or b.station_next and b.offline():   # the base station restarts: nobody there
             self.close_connection = True
             return
+        asked = {k: v[0] for k, v in parse_qs(url.query, keep_blank_values=True).items()}
+        if b.gate and "timer" in asked and path in ("/api/laps", "/api/modes", "/api/ota", "/api/goggles", "/api/time") and asked["timer"] != b.pair.use:
+            return self.other_timer("another timer is in use now")
         if path in PACK_LIMITS:
             ext = os.path.splitext(path)[1]
             with b.lock:
@@ -979,12 +988,23 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/state":
             b.asked += 1
             asked = parse_qs(url.query)
-            if b.gate and "wait" in asked and b.held_most and not b.offline() and not b.sim.on:
+            if b.gate and "wait" in asked and "timer" not in asked and b.held_most and not b.offline() and not b.sim.on:
                 self.hold(asked)
             if b.offline():
                 return self.stall()
             if b.sim.on:
                 return self.sim_busy()
+            of = parse_qs(url.query, keep_blank_values=True).get("timer", [b.pair.use])[0] if b.gate else None
+            if b.gate and of != b.pair.use:   # one that is followed beside the one in use
+                with b.lock:
+                    if of not in b.others or b.course.follow == "none":
+                        return self.other_timer("no such timer is followed now")
+                    use, since = b.pair.use, parse_qs(url.query).get("since", ["0"])[0]
+                    b.swap(of, use)
+                    try:
+                        return self.send(200, json.dumps({**b.state(int(since) if since.isdigit() else 0), "timer_id": of}))
+                    finally:
+                        b.swap(use, of)
             if b.gate and (b.pair.silent() or time.monotonic() < b.quiet_until):
                 with b.lock:
                     b.pair.follow()
@@ -1022,6 +1042,8 @@ class Handler(BaseHTTPRequestHandler):
                 since = int(parse_qs(url.query).get("since", ["0"])[0])
                 self.send(200, json.dumps(b.course.json("course" in b.kept.items) if path == "/api/course" else {"ok": True, "timer_id": b.pair.use, **b.course.splits(since)}))
         elif path == "/api/timers" and b.gate and b.course.follow and not b.course.deaf:   # deaf: one that follows a single timer
+            if b.sim.on:
+                return self.sim_busy()
             with b.lock:
                 self.send(200, json.dumps(b.course.followed(b.pair.timers, b.pair.use, {b.pair.use: (b.run, b.base_run), **{id: (o["run"], o["base_run"]) for id, o in b.others.items()}})))
         elif path == "/api/kept" and b.gate and not b.kept.old:
@@ -1039,7 +1061,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send(code, text.replace("{", f'{{"timer_id":{json.dumps(b.pair.use)},', 1) if b.gate and code == 200 else text)
         elif path == "/api/laps" and b.laps.kind != "old":
             code, text = b.laps.answer("GET", url.query)
-            self.send(code, text.replace("{", f'{{"timer_id":{json.dumps(b.pair.use)},', 1) if b.gate and code == 200 else text)
+            self.send(code, text.replace('"timer_id":null', f'"timer_id":{json.dumps(b.pair.use)}', 1) if b.gate else text)   # there it is not paired
         elif path == "/api/time":
             with b.lock:
                 code, answer = b.time_api()
@@ -1051,13 +1073,13 @@ class Handler(BaseHTTPRequestHandler):
             if b.offline():
                 return self.stall()
             if not b.hw:
-                return self.send(404, "Nothing matches the given URI", "text/plain")
+                return self.none()
             with b.lock:
                 self.send(200, json.dumps(b.hw_report()))
         elif path in ("/status", "/log", "/update"):
             self.send(200, f"(mock) {path[1:]} page of the timer\n", "text/plain; charset=utf-8")
         else:
-            self.send(404, "Nothing matches the given URI", "text/plain")
+            self.none()
 
     def do_POST(self):
         b = self.board
@@ -1190,7 +1212,7 @@ class Handler(BaseHTTPRequestHandler):
             with b.lock:
                 if path == "/api/splits":
                     if f.get("timer", b.pair.use) != b.pair.use:
-                        return self.other_timer("another timer is in use")
+                        return self.other_timer("another timer is in use now")
                     if f.get("boot") != str(b.run):
                         return self.send(400, json.dumps({"ok": False, "error": "the timer has started again"}))
                     b.course.out = set(filter(None, f.get("out", "").split(",")))
@@ -1342,13 +1364,19 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return
         with b.lock:
+            if b.sim.on and path in ("/api/laps", "/api/pair", "/api/ota"):
+                return self.sim_busy()
+            if b.gate and path in ("/api/laps", "/api/ota") and (b.pair.radio() or b.pair.step == "forgetting"):
+                return self.ok(False, "a timer is being paired" if b.pair.radio() else "a timer is being forgotten")
             of = self.form().get("timer") if b.gate and path in ("/api/laps", "/api/splits", "/api/ota", "/api/goggles", "/api/time") else None
-            if of and of != b.pair.use:
-                return self.other_timer("another timer is in use")
+            if of is not None and of != b.pair.use:
+                return self.other_timer("another timer is in use now")
             if path == "/api/laps" and b.laps.kind != "old":
                 f = self.form()
-                if b.gate and b.pair.use and not (of and f.get("area")):
-                    return self.ok(False, "need clear=, area= and timer=")
+                if b.gate and b.pair.use and not of:
+                    return self.other_timer("need timer=<id>: the one meant")
+                if b.gate and not (f.get("clear") and f.get("area")):
+                    return self.ok(False, "need clear=<newest>&area=<area>")
                 return self.send(*b.laps.answer("POST", self.body.decode()))
             if b.sim.on and path in ("/api/cmd", "/api/ota", "/api/ota/package", "/api/station/firmware"):
                 return self.sim_busy()
@@ -1378,7 +1406,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/ota" and b.gate:
                 f = self.form()
                 if f.get("action") == "start" and b.pair.use and not of:
-                    return self.ok(False, "need timer=")
+                    return self.other_timer("need timer=<id>: the one meant")
                 if f.get("action") == "start":   # the timer refuses while a round or an auto-start countdown runs
                     st_ = b.session.state
                     why = ("auto-start is counting down to the next round: stop it first" if st_ == "waiting"
@@ -1397,7 +1425,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.ok(why is None, why or "")
             if path == "/api/station/firmware" and b.gate:
                 if b.station_old:
-                    return self.send(404, "Nothing matches the given URI", "text/plain")
+                    return self.none()
                 st_ = b.session.state
                 late = b.station_beside and self.ota.step in ("verify", "reboot", "confirm")   # nothing left to send
                 why = ("the timer's update is running" if self.ota.step not in ("idle", "done", "failed") and not late
@@ -1427,7 +1455,7 @@ class Handler(BaseHTTPRequestHandler):
                 why = b.goggles.change(self.form())
                 return self.ok(why is None, why or "")
             if b.gate:
-                return self.send(404, "Nothing matches the given URI", "text/plain")
+                return self.none()
             if path == "/api/name":
                 name = self.form().get("name", "")
                 good = 1 <= len(name) <= 32 and all(c.isdigit() or "a" <= c <= "z" or c == "-" for c in name) \
@@ -1455,7 +1483,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.ok()
             if path == "/api/hw/test":
                 if not b.hw:
-                    return self.send(404, "Nothing matches the given URI", "text/plain")
+                    return self.none()
                 try:
                     what = json.loads(self.body or b"{}").get("what")
                 except ValueError:
@@ -1466,7 +1494,7 @@ class Handler(BaseHTTPRequestHandler):
                     time.sleep(0.6)
                     return self.send(200, '{"ok":true,"sent":5,"tx_done":5}')
                 return self.send(400, "unknown test\n", "text/plain")
-        self.send(404, "Nothing matches the given URI", "text/plain")
+        self.none()
 
     def race_cmd(self, b, what, f):
         """cmd=start|stop|format|session: (ok, why not), as webui.cpp and base_link.cpp answer."""

@@ -116,6 +116,8 @@ class Detect:
             vals = {k: int(f[k]) for k in ("linked", "seat", "own", "peak", "drop") + KEYS if k in f}
         except ValueError:
             return "numbers only"
+        if not vals and "mode" not in f:
+            return "nothing to change"
         if f.get("mode", "manual") not in MODES:
             return "mode is manual, auto or tuned"
         if not SENS[0] <= vals.get("sens", SENS[0]) <= SENS[1]:
