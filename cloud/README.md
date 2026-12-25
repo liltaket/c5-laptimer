@@ -43,7 +43,7 @@ npm run deploy -- <account id> --remove     # the server and everything stored, 
 - What it deploys is a commit, as Git has it. `--close` takes the one that runs, whatever lies in the folder.
 - **When somebody hammers the address, `--off`.** A server that is closed is still asked, and every request counts. One without an
   address is not. `--close`, `--back` and a deploy give it its address again. Only at workers.dev.
-- It is done when `/api/state` answers with that very commit, open or closed, three times in a row.
+- It is done when `/api/state` answers with that very commit, open or closed, and the front page is there, three times in a row.
 - Whatever wrangler would ask about takes a terminal, with the output shown there and not piped on: `--back`, `--remove`, and any
   deploy to a domain of its own. Otherwise wrangler answers yes by itself. `--remove` asks twice, here and in wrangler.
 - The first deploy makes up two secrets, `CODES` (see "What is stored") and `OPENING`. Without both the server stays closed. Only

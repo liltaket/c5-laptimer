@@ -22,9 +22,10 @@ const quote = x => `'${x.replaceAll("'", `'\\''`)}'`;
  * `vars`: more for the environment. `taken`: the domain is another server's. `by`: what the server was last changed with. `fails`: what Cloudflare answers with a fault.
  * `kill`: the signal that comes while the new version is on its way. `made`: how many times a secret was sent. `lies`: the secrets left in
  * the temporary folder, when the signal came and at the end. `kept`: the line with the code that is on this computer already; it comes
- * back as it is afterwards, with who may read it (mode). `codes`: what the server was told of it. `on`: whether the address is there. */
-async function deploy(local, args, {runs = [], live, tty, piped, vars, taken, by = "wrangler", fails, kill, kept} = {}) {
-  const WORKER = local?.address?.endsWith(".workers.dev") ? local.address.split(".")[0] : PLAIN, codes = []; let on = runs.length > 0;
+ * back as it is afterwards, with who may read it (mode). `codes`: what the server was told of it. `on`: whether the address is there.
+ * `late`: how many times the front page is not there yet, and `looked`: how many times it was asked for. */
+async function deploy(local, args, {runs = [], live, tty, piped, vars, taken, by = "wrangler", fails, kill, kept, late = 0} = {}) {
+  const WORKER = local?.address?.endsWith(".workers.dev") ? local.address.split(".")[0] : PLAIN, codes = []; let on = runs.length > 0, looked = 0;
   const home = mkdtempSync(join(tmpdir(), "home-")), tmp = join(home, "tmp"), lies = [], secrets = () => readdirSync(tmp, {recursive: true}).filter(f => f.endsWith("secrets.json")).length; let made = 0, child; mkdirSync(tmp);
   const asked = [], accounts = [{id: OURS, name: "Laps"}, {id: THEIRS, name: "Somebody else"}], A = `/accounts/${OURS}`, up = runs.map(r => ({secret: true, ...r}));
   const version = (r, i) => ({id: `v${i}`, number: i + 1, metadata: {created_on: `2026-12-0${i + 1}T10:00:00Z`, author_email: "n@example.com"}, annotations: {}, resources: {bindings: [{name: "COMMIT", type: "plain_text", text: r.commit}, {name: "CLOSED", type: "plain_text", text: r.closed ? "1" : ""}], script: {etag: "e"}, script_runtime: {}}});
@@ -33,6 +34,7 @@ async function deploy(local, args, {runs = [], live, tty, piped, vars, taken, by
     const answer = async () => {
       const send = (status, body) => { res.writeHead(status, {"Content-Type": "application/json"}); res.end(JSON.stringify(body)); }, last = up.at(-1);
       if (path.startsWith("/live/") && !on) { res.writeHead(404, {"Content-Type": "text/plain"}); return res.end("error code: 1042"); }
+      if (path === "/live/") { const there = !!last && ++looked > late; res.writeHead(there ? 200 : 404, {"Content-Type": "text/html"}); return res.end(""); }
       if (path.startsWith("/live/")) { if (path !== "/live/api/state") return send(404, {}); const [status, body] = live?.(last) ?? (last ? [200, {state: last.closed ? "closed" : last.secret ? "open" : "no secret", commit: last.commit}] : [404, {}]); return send(status, body); }
       asked.push(`${req.method} ${path}`); if (fails?.test(path)) return send(500, {success: false, result: null, errors: [{code: 10013, message: "An unknown error has occurred."}], messages: []}); let result = {"/user": {email: "nobody@example.com"}, "/accounts": accounts, "/memberships": accounts.map(account => ({account})), "/user/tokens/verify": {status: "active"}}[path];
       const script = path.includes(`/workers/scripts/${WORKER}`) || path.includes(`/workers/services/${WORKER}`) || path.includes(`/workers/workers/${WORKER}`);
@@ -66,7 +68,7 @@ async function deploy(local, args, {runs = [], live, tty, piped, vars, taken, by
     child = tty === undefined ? spawn("node", ["tools/deploy.mjs", ...args], {cwd, env, stdio: ["ignore", "pipe", "pipe"]}) : spawn("script", ["-qec", ["node", "tools/deploy.mjs", ...args].map(quote).join(" ") + (piped ? " | cat" : ""), "/dev/null"], {cwd, env, stdio: ["pipe", "pipe", "pipe"]});
     let text = "", read = 0; const says = [tty].flat(); for (const s of [child.stdout, child.stderr]) s.on("data", d => { text += d; if (tty !== undefined && says.length && /\(y\/n\)/i.test(text.slice(read))) { read = text.length; child.stdin.write(`${Array.isArray(tty) ? says.shift() : tty}\n`); } });
     const code = await new Promise(r => child.on("close", r)); lies.push(secrets()); const f = join(home, ".config/c5-laptimer/opening-code"), there = existsSync(f);
-    return {code, text, asked, up: up.map(({inherits: _, ...u}) => u), inherits: up.at(-1)?.inherits, made, lies, codes, on, kept: there ? readFileSync(f, "utf8") : null, mode: there ? statSync(f).mode & 0o777 : 0};
+    return {code, text, asked, up: up.map(({inherits: _, ...u}) => u), inherits: up.at(-1)?.inherits, made, lies, codes, on, kept: there ? readFileSync(f, "utf8") : null, mode: there ? statSync(f).mode & 0o777 : 0, looked};
   } finally { api.close(); api.closeAllConnections(); rmSync(home, {recursive: true, force: true}); }
 }
 const ours = {account: OURS, name: "Laps", address: ADDRESS}, ACTS = [[], ["--off"], ["--close"], ["--back"], ["--remove"]], own = {...ours, address: "laps.example.com"};
@@ -123,6 +125,9 @@ test("the code that opens a link is made up, told to the server, kept in one fil
   }
   assert.notEqual(first.codes[0], again.codes[0]); assert.deepEqual([first.made, renewed.made, renewed.inherits], [1, 0, "CODES"]);   // a new code, and the other secret as it was
   assert.deepEqual([later.codes, later.kept, later.made, later.inherits], [[], line, 0, "CODES,OPENING"]);
+});
+test("is done only when the pages are there too, which may come later than the server's answers", async () => {
+  const r = await deploy(ours, [OURS, "--close"], {runs: [{commit: HEAD, closed: false}], late: 2}); assert.equal(r.code, 0, r.text); assert.equal(r.looked, 5); assert.match(r.text, /is closed, commit/);
 });
 test("going back keeps a closed server closed, and asks first", async () => {
   const runs = [{commit: OLD, closed: false}, {commit: HEAD, closed: false}, {commit: HEAD, closed: true}];

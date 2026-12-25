@@ -69,6 +69,7 @@ function* ran() {
   }
 }
 const state = async () => { try { const r = await fetch(`https://${address}/api/state`, {signal: AbortSignal.timeout(10000)}), d = await r.json(); return r.ok && typeof d.state === "string" ? `${d.state}, commit ${d.commit || "unknown"}` : `answering ${r.status}`; } catch { return "not answering"; } };
+const front = async () => { try { return (await fetch(`https://${address}/`, {signal: AbortSignal.timeout(10000)})).ok; } catch { return false; } };
 /** Whether Cloudflare itself says that nobody is at the address. Not reaching it is not that. */
 const nobody = async () => { try { const r = await fetch(`https://${address}/api/state`, {signal: AbortSignal.timeout(10000)}), text = await r.text(); return r.status === 404 && !text.startsWith("{"); } catch { return false; } };
 /** The code, in a form that can be read out and typed: no letters that look like others. */
@@ -98,9 +99,9 @@ async function ship(commit, {closed, off = false, first = false}) {
   }
   const targets = readFileSync(wrote, "utf8").trim().split("\n").map(l => JSON.parse(l)).find(l => l.type === "deploy")?.targets ?? [];
   if (!targets.some(t => t.includes(address))) say(`The server is at ${targets.filter(t => !t.startsWith("schedule")).join(", ") || "no address"}, not at ${address}. Correct ${file}.`);
-  // A new address takes a while to get its certificate, and a new version to reach every place: three right answers in a row.
+  // A new address takes a while to get its certificate, and a new version and its pages to reach every place: three right answers in a row.
   const want = `${closed ? "closed" : "open"}, commit ${commit}`, until = Date.now() + 600_000; let right = 0, is;
-  while (right < 3) { is = await state(); right = is === want ? right + 1 : 0; if (Date.now() > until) say(`https://${address} is ${is} after ten minutes, not ${want}.`); if (right < 3) await new Promise(r => setTimeout(r, right ? 1000 : 3000)); }
+  while (right < 3) { is = await state(); const pages = await front(); right = is === want && pages ? right + 1 : 0; if (Date.now() > until) say(`https://${address} is ${is}${pages ? "" : ", without its pages,"} after ten minutes, not ${want}.`); if (right < 3) await new Promise(r => setTimeout(r, right ? 1000 : 3000)); }
   console.log(`\nhttps://${address} is ${is}.`);
   if (!closed) await run("node", ["tools/live-check.mjs", `https://${address}`, "--code-file", codeFile], dir);
 }
