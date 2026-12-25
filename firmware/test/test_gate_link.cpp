@@ -112,9 +112,11 @@ static void testRoundTrip() {
     longer.body[longer.len++] = 0x07;
     CHECK(decodeReply(longer, r) && r.havePower && r.haveSaving && r.haveRace &&
           r.power.batPct.value == state.power.batPct.value);
-    CHECK(r.givesOlder);
+    CHECK(r.givesOlder && r.goesNear);
+    longer.body[pkt.len] = 0xAA;   // bit 0: takes kCmdNear
+    CHECK(decodeReply(longer, r) && r.givesOlder && !r.goesNear);
     // What firmware up to alpha.25 says of kCmdNear does not count.
-    CHECK(!r.goesNear);
+    CHECK(decodeReply(pkt, r) && !r.goesNear);
     lorapkt::Packet before = pkt;
     before.body[before.len - 2] |= 0x08;
     CHECK(decodeReply(before, r) && r.givesOlder && !r.goesNear);
