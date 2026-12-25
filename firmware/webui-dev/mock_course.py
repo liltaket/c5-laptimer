@@ -17,6 +17,7 @@ class Course:
         self.deaf = False     # /mock/course?deaf=1: only the lap timer is heard, as a base station that follows one timer
         self.follow = "up"    # /mock/course?follow=none: it follows only the one in use, and has no /api/timers; down, channel, room or gone: what the second one is, of the course or, without one, of those it holds
         self.beside = {}      # /mock/timers?id=&..: what is told of one that is followed beside the one in use, by its id
+        self.speed = "none"   # /mock/timers?speed=fast, range or empty (it has only one now); none: a base station that does not tell
         self.bare = False     # /mock/timers?bare=1: a base station that does not tell what they run on, nor how well they are heard
         self.room = True      # /mock/course?room=0: no memory for a course, as after a start without it
         self.timers, self.rev = [], 1
@@ -176,7 +177,7 @@ class Course:
                     row |= {"age": 180 if up else 200000, **{k: it[k] for k in ("bat_pct", "battery", "source", "low", "turning_off", "resting", "charge")}, "to_timer": way, "from_timer": way}
                 row |= {"up": up, "boot": boot if up else 0, "run": run, "next": 57 if up else 1, "sent_to": self.now if up else None, "race": 0}
             out.append(row)
-        return {"ok": True, "max": 4, "near": False, **({} if self.bare else {"snr_floor": -15.0}), "timers": out, "others": list(others), "back": back}
+        return {"ok": True, "max": 4, "near": self.speed == "fast", **({"speed": self.speed or None} if self.speed != "none" else {}), **({} if self.bare else {"snr_floor": -15.0}), "timers": out, "others": list(others), "back": back}
 
     def splits(self, since):
         news = sorted((l for l in self.laps.values() if l["n"] > since), key=lambda l: l["n"])

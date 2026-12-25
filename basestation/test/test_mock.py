@@ -193,7 +193,10 @@ def two_timers():
         p.same("what cannot be taken back", *((O, "/api/laps", x) for x in ("", "timer={use}", "clear={newest}", "clear={newest}&area={area}", "clear={newest}&timer={use}", "clear={newest}&area={area}&timer={other}")),
                *((O, "/api/ota", x) for x in ("action=x", "action=start", "action=start&timer={other}", "action=start&timer={use}", "action=cancel&timer={other}")),
                (O, "/api/goggles", "seat=0&timer={other}"), (O, "/api/time", "utc=1766620800000&timer={other}"), (O, "/api/splits", "boot={boot}&out=&timer={other}"), (O, "/api/splits", "boot={boot}&out=&timer={use}"), (O, "/api/splits", "boot=1&out=&timer={use}"),
-               (O, "/api/pair", "do=use"), (O, "/api/pair", "do=use&id=FFFFFFFF"), (O, "/api/kept", ""), (O, "/api/kept?store=x", "a\tb"), (O, "/api/nothing", "x=1"))
+               *((O, "/api/pair", f"do={do}{x}") for do in ("use", "guest") for x in ("", "&id=FFFFFFFF")), (O, "/api/pair", "do=guest&id={use}"), *((O, "/api/pair", f"do={do}&id=FFFFFFFF") for do in ("take", "stop")),
+               *((O, "/api/pair", f"do=only{x}") for x in ("", "&on=x")), (O, "/api/pair", "do=only&on=1"), (G, "/api/pair"), (G, "/api/timers"), (O, "/api/pair", "do=only&on=0"), (G, "/api/pair"), (O, "/api/kept", ""), (O, "/api/kept?store=x", "a\tb"), (O, "/api/nothing", "x=1"))
+        for take in ("do=take", "do=stop", "do=take&id={use}", "do=stop&id={use}"):   # one's own with nobody else there
+            p.same("taking it back", (O, "/api/pair", take), (G, "/api/pair"))
         was = p.ids
         p.use_other()   # and what was meant for the one before
         p.until("/api/ota", lambda j: j["timer"])
