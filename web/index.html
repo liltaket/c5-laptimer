@@ -2929,7 +2929,7 @@ function pastItem(d) {
   const what = [d.rounds.length ? `${rs} round${rs === 1 ? "" : "s"}` : `${d.lent ? "Lent out" : "Practice"}, ${laps(practiceOf(d).laps)}`, loose ? `${loose} other lap${loose === 1 ? "" : "s"}` : "", first?.pos ? `${esc(pastWho(first.p))} first` : ""].filter(Boolean).join(", ");
   const rows = open ? pastRows(d) : [], fast = Math.min(...rows.map(r => r.best));
   return `<li><button class="pt-open" data-past="${esc(d.key)}" aria-expanded="${open}"><span>${t == null ? "Date unknown" : new Date(t).toLocaleString("en-GB", {dateStyle: "medium", timeStyle: "short"})}</span><span>${what}${d.cut ? `<em>some missing</em>` : ""}</span></button><button class="btn" data-arch="${esc(d.key)}" aria-label="Save as CSV">CSV</button>
-    ${open ? `<ol>${rows.map(r => `<li>${chip(r.p.seat, r.p.mhz)}<b>${esc(r.p.name)}</b><span class="t">${laps(r.n)}</span><span class="t ${r.best === fast ? "fast" : ""}">${sec(r.best)}</span></li>`).join("") || `<li><span>No laps timed</span></li>`}</ol>` : ""}</li>`;
+    ${open ? `<ol>${rows.map(r => `<li>${chip(r.p.seat, r.p.mhz)}<b>${given(r.p) || UNKNOWN_CUT}</b><span class="t">${laps(r.n)}</span><span class="t ${r.best === fast ? "fast" : ""}">${sec(r.best)}</span></li>`).join("") || `<li><span>No laps timed</span></li>`}</ol>` : ""}</li>`;
 }
 function drawPast() {
   const el = $("past"); if (!el) return;
@@ -6176,7 +6176,7 @@ function drawTv() {
   const box = $("tv"); box.style.setProperty("--k", tvNarrow ||= tvLetters()); box.classList.toggle("race", !!race); box.classList.toggle("long", (one ? [one] : v.rows).some(tvLong));
   if (box.dataset.is !== `${!!one}` || !box.firstChild) { box.dataset.is = `${!!one}`; box.innerHTML = `<div class="tvtop"></div><div class="tvtopv"></div><div class="tvtools"><button data-tv="light" aria-label="Light or dark">${icon('<circle cx="12" cy="12" r="8.5"/><path fill="currentColor" d="M12 3.5a8.5 8.5 0 0 1 0 17z"/>')}</button><button data-tv="leave" aria-label="Leave the TV view">${icon('<path d="M6 6l12 12M18 6 6 18"/>')}</button></div><p class="tvwarn" role="alert"></p>${one ? `<div class="tvone"></div>` : `<div class="tvcols"></div><div class="tvrows"></div>`}`; tvEls.clear(); }
   const q = s => box.querySelector(s);
-  morph(q(".tvtop"), `${document.querySelector(".brand .gig").outerHTML}<div>${one ? `<h1>${chip(one.p.seat, one.p.mhz)}${esc(one.p.name)}</h1>` : `<h1>${v.title}</h1><p>${v.sub ? esc(v.sub) : ""}</p>`}</div><div class="tvtime"><b class="t">${clockParts(v.clock)[0]}</b><span class="${cls}"><i></i>${word}</span></div>`);
+  morph(q(".tvtop"), `${document.querySelector(".brand .gig").outerHTML}<div>${one ? `<h1>${chip(one.p.seat, one.p.mhz)}${given(one.p) || UNKNOWN_CUT}</h1>` : `<h1>${v.title}</h1><p>${v.sub ? esc(v.sub) : ""}</p>`}</div><div class="tvtime"><b class="t">${clockParts(v.clock)[0]}</b><span class="${cls}"><i></i>${word}</span></div>`);
   morph(q(".tvwarn"), tvWarn ? `<b>${tvWarn.title}</b> ${String(tvWarn.text || "").replace(/<[^>]+>/g, "")}` : flying() ? "New laps show here when the simulator is off." : "");
   drawTvTop(q(".tvtopv"));
   if (one) return drawTvOne(q(".tvone"), one, race);
@@ -6187,7 +6187,7 @@ function drawTv() {
     const els = v.rows.map(r => {
       let el = tvEls.get(r.p.key); if (!el) { el = Object.assign(document.createElement("button"), {className: "tvrow"}); el.dataset.tv = "one"; el.dataset.key = r.p.key; tvEls.set(r.p.key, el); }
       if (el.dataset.hue !== `${r.p.seat}`) { el.dataset.hue = r.p.seat; el.style.cssText = hue(r.p.seat); }
-      morph(el, `<span class="tvpos">${r.pos || "–"}</span><span class="tvwho">${chip(r.p.seat, r.p.mhz)}<b>${esc(r.p.name)}</b></span><b class="tvlast">${sec(r.last)}</b>${tvSay(r)}<span class="${r.isFast ? "fast" : ""}">${sec(r.best)}</span><span>${sec(r.avg)}</span>${race ? `<span>${r.gap}</span>` : ""}<span>${race?.end_by === "laps" ? `${r.n}/${race.laps}` : r.n}</span>${tvPace(r)}`);
+      morph(el, `<span class="tvpos">${r.pos || "–"}</span><span class="tvwho">${chip(r.p.seat, r.p.mhz)}<b>${given(r.p) || UNKNOWN_CUT}</b></span><b class="tvlast">${sec(r.last)}</b>${tvSay(r)}<span class="${r.isFast ? "fast" : ""}">${sec(r.best)}</span><span>${sec(r.avg)}</span>${race ? `<span>${r.gap}</span>` : ""}<span>${race?.end_by === "laps" ? `${r.n}/${race.laps}` : r.n}</span>${tvPace(r)}`);
       tvHit(el, r); return el;
     });
     if (rows.childElementCount !== els.length || els.some((e, i) => rows.children[i] !== e)) rows.replaceChildren(...els);

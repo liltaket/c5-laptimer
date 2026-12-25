@@ -2221,6 +2221,7 @@ const TESTS = {
     for (const [w, row] of [[600, "Unknown pilot"], [441, "Unknown pilot"], [390, "Unknown"], [375, "Unknown"], [360, "Unknown"], [320, "Unknown"]]) { await t.phone(w, 800); await seen("rows", w, ".prow .who b", row, 8); same(`the latest pass at ${w}`, await cut(), []); }
     same("a row shows it can be pressed", await arrows(".prow .who"), 8); await t.js(`document.querySelector(".prow").click()`); await until("the choice", () => t.js(`document.querySelector("#psheet .sh-head b")?.textContent === "Unknown pilot"`));
     await t.js(`document.querySelector("#pickform input").value = "Ann"; document.querySelector("#pickform button").click()`); await until("Ann", () => t.js(`[...document.querySelectorAll(".prow .who b")].filter(e => e.textContent === "Ann").length === 1`)); same("seven are left unknown", await arrows(".prow .who"), 7);
+    await t.phone(1300, 900); await t.js(`document.querySelector("[data-tv]").click()`); await until("on a TV too, and not its channel twice", () => t.js(`[...document.querySelectorAll("#tv .tvwho b")].map(e => e.textContent).sort().join() === ["Ann", ...Array(7).fill("Unknown pilot")].join()`)); await t.js(`tvTap("leave"); 0`);
     await t.js(`setMode("race")`); await until("the heat", () => t.js(`[...document.querySelectorAll(".heat li b span")].filter(e => e.textContent === "Unknown pilot").length === 7`)); same("no fault", t.errors, []);
   },
   async "people: the picker proposes who flew the channel last, and seats nobody by itself"() {
