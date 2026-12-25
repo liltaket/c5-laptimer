@@ -215,7 +215,12 @@ export function randomPresses({open, serve, until, sleep, lost, MOCK, PUB, chrom
       else if (what === "switch") await switchTo(x);
       else if (what === "dark") {   // the dongle is gone for longer than any command is waited for: nothing may still be on its way, or look live
         const how = x < .5 ? "refused" : "silent"; for (const t of tabs) net[t.no] = how; await sleep(16000);
-        for (const t of tabs) tellOf((await t.js("[...waits().filter(w => /onWay|start|race|seats|goggles|past|clock/.test(w)), ...online() ? [`still online, ${Math.round((performance.now() - gotAt) / 1000)} s after the last answer${updating() ? `, an update runs: ${JSON.stringify([ota?.step, ota?.active, ota?.resumable, upBusy?.what, stBusy, fwChain, Math.round(performance.now() - upSeen)])}` : ''}`] : []]")).map(w => `16 s without the dongle: ${w}`), t, step);
+        // While an update runs the page holds on to the link for 20 s, and for 90 s when the dongle is about to start its own new firmware. Then it is said to be gone.
+        const live = t => t.js("online() ? [performance.now() - gotAt, !updating() ? 0 : stBusy || fwChain?.beside || stn?.firmware?.waits ? 90000 : 20000, JSON.stringify([ota?.step, ota?.active, ota?.resumable, upBusy?.what, stBusy, fwChain?.step])] : null");
+        for (const t of tabs) {
+          let on; for (; (on = await live(t)) && on[0] < on[1] + 4000 && on[1]; ) await sleep(500);
+          tellOf([...await t.js("waits().filter(w => /onWay|start|race|seats|goggles|past|clock/.test(w))"), ...on ? [`still online, ${Math.round(on[0] / 1000)} s after the last answer${on[1] ? `, an update runs: ${on[2]}` : ""}`] : []].map(w => `16 s without the dongle: ${w}`), t, step);
+        }
         for (const t of tabs) net[t.no] = 0;
       }
       else if (what === "clock") await t.js(`OFF = ${value}; 0`);

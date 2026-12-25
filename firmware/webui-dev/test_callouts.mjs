@@ -737,6 +737,11 @@ const TESTS = {
     await until("said there too", () => t.js("renderBattery(), $('pwsending').textContent === 'Sending the power settings…'")); same("no fault in the page", t.errors, []);
   },
   // Another page chooses another timer while the package is on its way: from GitHub, or while the dongle's image goes first.
+  async "firmware: a dongle that goes away is gone after 20 s while the timer alone is updated, and after 90 s when it starts its own"() {
+    const i = serve("--gate", "--published", PUB), t = await open("awayup", {mock: i}); await until("the dongle read", () => t.js("online() && !!ota && !!stn?.firmware?.beside"));
+    lost[i] = req => req.socket.destroy(); const after = (s, waits) => t.js(`{ reachable = true; ota = {...ota, active: true, step: "confirm"}; upSeen = performance.now(); stn = {...stn, firmware: {...stn.firmware, waits: ${waits}}}; gotAt = performance.now() - ${s * 1000}; } refresh().then(() => online())`);
+    same("one slow answer is no loss", await after(10, false), true); same("gone", await after(21, false), false); same("it starts its new firmware", await after(21, true), true); same("that took too long", await after(91, true), false);
+  },
   async "firmware: an update is only for the timer it was pressed for"() {
     const [A, B] = ["1A2B3C4D", "5D5D5D5D"], use = u => u.t.js(`fetch("/api/pair", {method: "POST", body: "do=use&id=${B}"}).then(r => r.status)`), none = async u => { same("no update has begun", [(await u.ota()).active, await u.t.js("window.BEGUN")], [false, []]); same("no fault", u.t.errors, []); };
     const two = async name => { const u = await updater(name); await u.mock("pair?scene=two&hear_s=0"); await until("the first timer", () => u.t.js(`ota?.timer_id === "${A}" && !!ota.timer`)); await u.t.js(`{ const get = getPackage, post = api; window.HOLD = new Promise(go => window.GIVE = go); getPackage = async x => { window.ASKED = 1; await HOLD; return get(x); };

@@ -163,7 +163,7 @@ async function refresh() {
     if (back || older && !st.older_coming) { if (view === "timing") renderTiming(); else if (view === "settings") renderRaceLocks(); }
     if (fresh.length) { announce(fresh); onPasses(); }
     syncRaceFlow(); sayResult(fresh); fault = "";
-  } catch (e) { if (heard) ownFault(e); else if (e.sim) { reachable = true; simTold(); } else if (e.reading) { reachable = stale = true; reading = !st?.race; joinAt = performance.now(); } else if (!updating() || performance.now() - gotAt > (stBusy || stn?.firmware?.beside && UP_LATE.includes(ota?.step) ? ST_BACK_MS : 20000)) { reachable = false; if (sim?.on) sim.state = ""; } }   // one slow answer during an update is no loss
+  } catch (e) { if (heard) ownFault(e); else if (e.sim) { reachable = true; simTold(); } else if (e.reading) { reachable = stale = true; reading = !st?.race; joinAt = performance.now(); } else if (!updating() || performance.now() - gotAt > (stBusy || fwChain?.beside || stn?.firmware?.waits ? ST_BACK_MS : 20000)) { reachable = false; if (sim?.on) sim.state = ""; } }   // one slow answer during an update is no loss, and the dongle is away for longer only when it starts its own new firmware
   if (startWait && performance.now() - startWait.at > START_WAIT_MS) dropStart("The timer took too long. Press Start again.");
   if (st && !heard) checkSent();   // what was sent ends, also when nothing answers any more
   if (raceSent && performance.now() - raceSent.at > RACE_SENT_MS) {   // sent, but the timer's state never changed
