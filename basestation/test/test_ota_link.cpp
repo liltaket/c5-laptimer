@@ -1085,7 +1085,7 @@ static void testCrowded() {
 // until that is done, however long it takes, and is in use again then. So it is
 // after a start of the base station at any step, and when the update fails.
 static void testPairAside() {
-    static const char kWaits[] = "\"aside\":{\"id\":", kPaired[] = "\"state\":\"paired\"", kNone[] = "\"aside\":null}";
+    static const char kWaits[] = "\"aside\":{\"id\":", kPaired[] = "\"state\":\"paired\"", kNone[] = "\"aside\":null,";
     const bool was = paired;
     const auto withPair = [](Timer& t, uint32_t now) {   // the pair is at this end only
         paired = true;

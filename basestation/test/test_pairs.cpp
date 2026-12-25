@@ -919,9 +919,9 @@ static void doneLost() {
     for (const char* f : {"do=blink&id=00000008", "do=blink&id=00000007"}) CHECK(has(w.api(s, "POST", f, 400), "add it again or give it up first"));
     t.deafUntil = 0;
     w.post(s, "do=find");
-    CHECK(w.until(s, "\"state\":\"busy\"", pairing::kFindMs));   // its own, though it does not know
+    CHECK(w.until(s, "\"state\":\"alone\"", pairing::kFindMs));   // its own, though it does not know
     w.post(s, "do=cancel");
-    CHECK(has(w.api(s, "POST", "do=blink&id=00000007", 400), "add it again or give it up first"));
+    for (const char* f : {"do=blink&id=00000007", "do=guest&id=00000007"}) CHECK(has(w.api(s, "POST", f, 400), "add it again or give it up first"));
     CHECK(same(s.store.pending, t.store.record));
     w.post(s, "do=add");
     CHECK(w.until(s, "\"step\":\"added\"", 20000) && w.linked(s, t, 20000) && s.store.pending.empty());
@@ -1216,7 +1216,7 @@ static void olderTimer() {
 // The one in use waits while a timer from before pairing is updated: that one is
 // heard then, and each way out of it leads back to the pair, which is not lost.
 static void setAside() {
-    static const char kWaits[] = "\"aside\":{\"id\":\"00000007\"", kNone[] = "\"aside\":null}", kPaired[] = "\"state\":\"paired\",\"id\":\"00000007\"";
+    static const char kWaits[] = "\"aside\":{\"id\":\"00000007\"", kNone[] = "\"aside\":null,", kPaired[] = "\"state\":\"paired\",\"id\":\"00000007\"";
     const uint32_t kAside = 5 * 60000;
     Timer t(7), old(8), third(9);
     World w;
@@ -1229,7 +1229,7 @@ static void setAside() {
     const Bytes ours = s.store.pair, theirs = t.store.record;
     const auto aside = [&] {
         w.post(s, "do=aside");
-        CHECK(has(w.get(s), "\"state\":\"unpaired\",\"id\":null,\"khz\":2482000") && has(w.get(s), kWaits) && has(w.get(s), "\"left_s\":300}}"));
+        CHECK(has(w.get(s), "\"state\":\"unpaired\",\"id\":null,\"khz\":2482000") && has(w.get(s), kWaits) && has(w.get(s), "\"left_s\":300},"));
         CHECK(has(w.get(s), "\"timers\":[{\"id\":\"00000007\",\"name\":\"\",\"use\":false") && s.store.use == 0);
         CHECK(w.linked(s, old, 30000));
     };
@@ -1278,7 +1278,7 @@ static void setAside() {
     aside();
     s.sim = true;
     w.run(kAside + 10000);
-    CHECK(has(w.get(s), "\"left_s\":0}}"));
+    CHECK(has(w.get(s), "\"left_s\":0},"));
     s.sim = false;
     w.run(100);
     back();
@@ -2881,7 +2881,7 @@ static void addedBeside() {
         w.lossPct = i % 2 * 10;
         Set& s = w.add();
         const auto uses = [&](int place) {
-            return s.store.use == place && has(w.get(s), place ? "\"state\":\"paired\",\"id\":\"00000008\"" : "\"state\":\"paired\",\"id\":\"00000007\"") && has(w.get(s), "\"aside\":null}");
+            return s.store.use == place && has(w.get(s), place ? "\"state\":\"paired\",\"id\":\"00000008\"" : "\"state\":\"paired\",\"id\":\"00000007\"") && has(w.get(s), "\"aside\":null,");
         };
         const auto beside = [&](Timer& other) {
             for (const uint32_t end = w.now + 40000; w.now < end; w.step())
@@ -3042,8 +3042,10 @@ static void roles() {
     b.start(w.now);
     CHECK(has(w.get(b), "\"mine\":true") && w.linked(b, t, 20000) && w.until(b, "\"mine\":false", 1000) && b.store.places[0].empty());
     // Its owner is removed on its page just as a friend asks for it: nobody's, and not that friend's without the colours.
-    w.takes(a);
-    CHECK(w.linked(a, t, 60000) && w.until(b, "\"timers\":[]", 60000));
+    a.sim = false;
+    CHECK(w.shows(a, "\"guest\":{\"by\":", 60000));   // the button is there then
+    w.post(a, "do=take");
+    CHECK(w.until(b, "\"timers\":[]", 60000) && w.linked(a, t, 60000));
     w.leaves(a);
     w.run(62000);
     w.post(b, "do=find");
