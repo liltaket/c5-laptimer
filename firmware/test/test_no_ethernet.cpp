@@ -127,7 +127,7 @@ namespace lora { bool lent() { return false; } }
 namespace otaesp { bool linkConfirmed() { return false; } }
 namespace laplog {
 laps::Saved saved() { return {}; }
-bool before(laps::Place*, laps::Record*) { return false; }
+int before(laps::Place*, laps::Record*) { return 0; }
 void clear(laps::Place) {}
 void told(const laps::Record&) {}
 }
