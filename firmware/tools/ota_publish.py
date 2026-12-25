@@ -63,7 +63,7 @@ HISTORY = 20
 # release in each image's version (the base station's: tools/station_build.py).
 TIMER = (HERE.parent, "c5laptimer", "c5laptimer")
 STATION = (HERE.parent.parent / "basestation" / "station", "s3", "gate")
-# Where the base station's page reads it (web/index.html: kPublished); the
+# Where the base station's page reads it (web/js/update.js: PUBLISHED); the
 # page runs on the base station, another origin.
 RAW = "https://raw.githubusercontent.com/liltaket/c5-laptimer/" + BRANCH + "/"
 ORIGIN = "http://192.168.7.1"
