@@ -47,6 +47,7 @@ public:
         connectedAtMs_ = nowMs;
         back_ = mark_.client;
         mark_.client = connected_ = true;
+        chosen_ = 0;
     }
     void disconnected() { connected_ = false; }
     // After a restart of the base station: where its client was.
@@ -62,10 +63,12 @@ public:
     // clock.
     template <class Take>
     void feed(const base::Link& link, uint32_t nowMs, bool clockSet, Take take) {
-        if (!connected_ || !link.boot()) return;
-        if (mark_.timer != timerOf(link)) {   // another timer: its passes are the client's from now on
-            if (mark_.timer) connectedAtMs_ = nowMs, back_ = false, mark_.boot = mark_.id = 0;
-            mark_.timer = timerOf(link);
+        if (!connected_) return;
+        if (chosen_ != timerOf(link)) chosen_ = timerOf(link), chosenAtMs_ = nowMs;
+        if (!link.boot()) return;   // one left again before it answered changes nothing
+        if (mark_.timer != chosen_) {   // another timer: its passes are the client's since it was chosen
+            if (mark_.timer) connectedAtMs_ = chosenAtMs_, back_ = false, mark_.boot = mark_.id = 0;
+            mark_.timer = chosen_;
         }
         if (run_ != link.passRun()) {   // the link gets the timer's passes from the start again
             run_ = link.passRun();
@@ -133,6 +136,7 @@ private:
     uint32_t next_ = 1;   // the link's number of the next pass to look at
     uint32_t run_ = 0;    // of these numbers (Link::passRun)
     uint32_t connectedAtMs_ = 0;
+    uint32_t chosen_ = 0, chosenAtMs_ = 0;   // the link's timer, heard or not, and since when for this client
     uint32_t skipped_ = 0, lost_ = 0;
     Mark mark_{};
     Mark before_[kQueue] = {};   // the mark as each of the last ones was queued
