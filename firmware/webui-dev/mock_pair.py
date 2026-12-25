@@ -24,12 +24,13 @@ class Dongle:
     def __init__(self, other):
         self.other = other     # called when another timer is followed
         self.linked = lambda: True   # whether the one in use is heard: mock_server.py knows
-        self.old = False       # firmware without pairing
         self.picture = True    # the files of web/timer/ are served
         self.older = False     # a timer with firmware from before pairing is near: known after a search
         self.heard_older = False
         self.ota = self.waits = None           # mock_server.py gives it the update
         self.aside, self.aside_s = None, 300   # {id, until, sent}: the timer in use waits, so that the older one can be heard and updated
+        self.same_boot = False   # the next timer's start has the same number as this one's: each counts its own
+        self.no_id = False       # /api/state does not name the timer
         self.no_age = False    # firmware that does not say how long the timer has shown its row
         self.find_s, self.key_s, self.row_s, self.add_s, self.take_s, self.hear_s = 6, 1.2, 20, 1.5, 3, 2
         self.fail = None       # {step: why}: the next exchanging, adding, taking or forgetting ends so
@@ -123,7 +124,7 @@ class Dongle:
     def follow_timer(self, id):
         if self.use != id:
             was, self.use = self.use, id
-            self.other(was is None)   # the one that was heard all along, but for the first moments
+            self.other(was is None, was)   # the one that was heard all along, but for the first moments
 
     def back(self):
         """The timer that waited is in use again."""
@@ -194,7 +195,7 @@ class Dongle:
             if was:
                 self.waits = dict(self.ota.timer)   # what /api/ota says of it: the older one is another
                 self.use = None
-                self.other(False)
+                self.other(False, was)
         elif do == "add":
             if self.step == "row":
                 self.pending = self.target
@@ -254,7 +255,7 @@ class Timer:
     OPEN_S, ROW_S = 600, 60
 
     def __init__(self):
-        self.old, self.state, self.owner, self.kept, self.lent = False, "unpaired", "", False, None
+        self.state, self.owner, self.kept, self.lent = "unpaired", "", False, None
         self.open_at = self.row_at = self.tried_at = None
         self.by, self.row, self.made, self.erased = "", None, 0, False
         self.asked = []

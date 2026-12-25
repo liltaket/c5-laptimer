@@ -153,7 +153,7 @@ class Course:
         return {"ok": True, "rev": self.rev, "max": MAX, "timers": [{**t, "heard": None if self.deaf and i else max(self.now - 1500, 0)} for i, t in enumerate(self.timers)],
                 **({"no_room": True} if stored and not self.timers else {})}
 
-    def followed(self, held, use):
+    def followed(self, held, use, starts):
         """/api/timers: which of the timers it holds a base station follows."""
         out, alone = [], (self.timers if len(self.timers) > 1 else held)[1:2]
         for t in held:
@@ -162,6 +162,7 @@ class Course:
             why = self.follow if self.follow == "channel" and apart or self.follow == "room" and second else None
             if second and self.follow == "gone":
                 continue
+            boot, run = starts.get(t["id"], (2395, 91823))
             row = {"id": t["id"], "name": t["name"], "use": t["id"] == use, "why": why}
             if not why:
                 it = {"up": True, "bat_pct": 81, "battery": True, "source": "battery", "low": False, "turning_off": False, "resting": False, "charge": "none", "snr": 6.0, "loss": 0, **self.beside.get(t["id"], {})}
@@ -169,7 +170,7 @@ class Course:
                 if not self.bare:
                     way = {"loss": it["loss"], "snr": it["snr"]}   # not heard any more: all of it stays as it was told last
                     row |= {"age": 180 if up else 200000, **{k: it[k] for k in ("bat_pct", "battery", "source", "low", "turning_off", "resting", "charge")}, "to_timer": way, "from_timer": way}
-                row |= {"up": up, "boot": 2395 if up else 0, "run": 91823, "next": 57 if up else 1, "sent_to": self.now if up else None, "race": 0}
+                row |= {"up": up, "boot": boot if up else 0, "run": run, "next": 57 if up else 1, "sent_to": self.now if up else None, "race": 0}
             out.append(row)
         return {"ok": True, "max": 4, "near": False, **({} if self.bare else {"snr_floor": -15.0}), "timers": out}
 
