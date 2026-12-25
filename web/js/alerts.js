@@ -69,7 +69,7 @@ function alerts() {
     if (ltGone()) add("lt", "bad", "LiveTime is gone", `Reconnect it within ${direct() ? "30 s" : "1 min"}.`);
     if (dropped.n && performance.now() - dropped.at < DROPPED_MS) add("dropped", "warn", `${dropped.n} ${dropped.n > 1 ? "passes were" : "pass was"} lost`, "", {float: performance.now() - dropped.at < 60000});
     if (online() && pw) {
-      const low = crew()?.filter(t => { const x = tiePower(t); return x.low && !x.turning_off; }).map(tieName) ?? [];
+      const low = crew()?.filter(t => { const x = tiePower(t); return x.low && !x.turning_off; }).map(t => tieName(t)) ?? [];
       if (low.length || pw.low && !pw.turning_off) add("low", "bad", low.length ? `${esc(andList(low))}: battery low` : "Timer battery low", "Plug in power, or timing stops.");
       if (pw.faults) { const [f, ...more] = chargerFaults(pw.faults); add("fault", "bad", "Charger fault", `${cap(f)}${more.length ? `, and ${more.length} more` : ""}.`); }
       if (tempHeld(pw) && pw.cold) add("cold", "warn", "Too cold to charge", "", {float: true, brief: true});
