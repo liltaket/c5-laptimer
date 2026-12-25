@@ -131,7 +131,7 @@ function nameWorker() {
     const r = await fetch(url, {credentials: "omit", referrerPolicy: "no-referrer", signal: stop.signal}); if (!r.ok) throw Error(`${what}: HTTP ${r.status}`);
     const bytes = new Uint8Array(size), from = r.body.getReader(); let got = 0;
     for (let x; !(x = await from.read()).done; got += x.value.length, tell(x.value.length), heard()) { if (got + x.value.length > size) throw Object.assign(Error(`${what} is not the file we know`), {why: "changed"}); bytes.set(x.value, got); }
-    clearTimeout(late); if (got !== size || sha256(bytes) !== sum) throw Object.assign(Error(`${what} is not the file we know`), {why: "changed"});
+    clearTimeout(late); tell(0); if (got !== size || sha256(bytes) !== sum) throw Object.assign(Error(`${what} is not the file we know`), {why: "changed"});
     return bytes;
   };
   const say = async (names, tell) => {
@@ -156,7 +156,7 @@ function nameWorker() {
     try {
       if (files) {
         const all = [];
-        for (const f of files) all.push([f[0], await file(f[0], f, n => { got += n; if (performance.now() - told > 200) { told = performance.now(); postMessage({got}); } })]);
+        for (const f of files) all.push([f[0], await file(f[0], f, n => { got += n; if (!n || performance.now() - told > 200) { told = performance.now(); postMessage({got}); } })]);
         await nameStore("readwrite", s => { s.clear(); for (const [k, bytes] of all) s.put(bytes, k); s.put(files.map(f => f[3]).join(" "), "is"); });
       } else await say(make, postMessage);
       postMessage({end: true});
