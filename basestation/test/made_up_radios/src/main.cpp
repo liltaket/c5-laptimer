@@ -8,19 +8,26 @@
 //   broken <the same four>   one byte of each message is wrong
 //   busy <the same four>     R1 also says 50 other things a second, as a radio
 //          with telemetry or head tracking does
+//   goggles <radio> <seconds>   sends nothing: is that radio's pilot's goggles,
+//          so the chip answers what is sent to them
 //   stop
 //   state
 //
-// It answers with a line each. Nothing is sent before a "send", a "broken" or a
-// "busy", and it stops by itself when the time is over: the Wi-Fi radio is on
-// only in between. Each packet has a line, "packet <ms> R<n> <news> <1-3>", and
+// It answers with a line each. The Wi-Fi radio is off before a "send", a
+// "broken", a "busy" or a "goggles", and again by itself when the time is over. Each packet has a line, "packet <ms> R<n> <news> <1-3>", and
 // at the end each radio one with what it has sent. The other things of a
 // "busy" have only that. The addresses are never printed. Nothing is written
 // to the flash.
 //
-// Nobody answers these addresses, so the chip sends each packet several times
-// by itself. A pilot's goggles do answer, and then it is sent once: that is
-// what "first" of the base station's count is for.
+// Nobody should answer these addresses, so the chip sends each packet several
+// times by itself. A pilot's goggles do answer, and then it is sent once: that
+// is what "first" of the base station's count is for. "answered" at the end is
+// how many somebody did answer: more than 0 beside a listening base station
+// means that it answers in the goggles' place, and it must not.
+//
+// "goggles" is for the other way: the base station's radio.answered must grow
+// by what this got, as much when it listens as when it does not, and by nothing
+// once this is off. The pilot there needs the radio's UID meanwhile.
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -51,25 +58,26 @@ constexpr uint32_t kSentMs = 100;
 constexpr gpio_num_t kAntenna = GPIO_NUM_26;
 
 struct Order {
-    bool broken, busy;
+    bool broken, busy, goggles;
     unsigned radios, perMinute, gapMs, seconds;
 };
 
 SemaphoreHandle_t done;
-std::atomic<bool> stopping, sending;
+std::atomic<bool> stopping, running, answered;   // answered: the last packet
+std::atomic<uint32_t> got;                       // as goggles
 QueueHandle_t orders;
 
 uint32_t nowMs() { return (uint32_t)(esp_timer_get_time() / 1000); }
 
 // Why not, or null. The antenna is read back: it is wrong once, not each time.
-const char* start() {
+const char* start(unsigned radio) {
     if (gpio_get_level(kAntenna)) return "the antenna switch is on the connector";
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     cfg.nvs_enable = 0;
-    uint8_t first[6];
-    madeUp::uid(0, first);
+    uint8_t uid[6];
+    madeUp::uid(radio, uid);
     if (esp_wifi_init(&cfg) != ESP_OK || esp_wifi_set_storage(WIFI_STORAGE_RAM) != ESP_OK || esp_wifi_set_mode(WIFI_MODE_STA) != ESP_OK ||
-        esp_wifi_set_mac(WIFI_IF_STA, first) != ESP_OK || esp_wifi_start() != ESP_OK)
+        esp_wifi_set_mac(WIFI_IF_STA, uid) != ESP_OK || esp_wifi_start() != ESP_OK)
         return "the Wi-Fi radio did not start";
     int8_t power;
     if (esp_wifi_set_max_tx_power(kMaxPower) != ESP_OK || esp_wifi_get_max_tx_power(&power) != ESP_OK || power > kMaxPower)
@@ -79,7 +87,14 @@ const char* start() {
     if (esp_wifi_set_band_mode(WIFI_BAND_MODE_2G_ONLY) != ESP_OK || esp_wifi_set_channel(kChannel, WIFI_SECOND_CHAN_NONE) != ESP_OK ||
         esp_wifi_get_channel(&channel, &second) != ESP_OK || channel != kChannel)
         return "the channel could not be set";
-    if (esp_now_init() != ESP_OK || esp_now_register_send_cb([](const esp_now_send_info_t*, esp_now_send_status_t) { xSemaphoreGive(done); }) != ESP_OK)
+    auto onSent = [](const esp_now_send_info_t*, esp_now_send_status_t status) {
+        answered = status == ESP_NOW_SEND_SUCCESS;
+        xSemaphoreGive(done);
+    };
+    auto onGot = [](const esp_now_recv_info_t* from, const uint8_t*, int) {
+        if (!memcmp(from->src_addr, from->des_addr, 6)) got = got + 1;   // as everything for a pilot's goggles
+    };
+    if (esp_now_init() != ESP_OK || esp_now_register_send_cb(onSent) != ESP_OK || esp_now_register_recv_cb(onGot) != ESP_OK)
         return "ESP-NOW did not start";
     printf("on: channel %u, at most %d.%02u dBm, ceramic antenna\n", channel, power / 4, (unsigned)(power % 4) * 25);
     return nullptr;
@@ -116,9 +131,23 @@ const char* tell(unsigned radio, uint16_t number, bool broken) {
     return sendAs(radio, message);
 }
 
+void off(const char* why) {
+    printf("off at %lu: %s\n", (unsigned long)nowMs(), why ? why : stopping ? "stopped" : "the time is over");
+}
+
+void beGoggles(const Order& o) {
+    got = 0;
+    const char* why = start(o.radios - 1);
+    const int64_t until = esp_timer_get_time() + (int64_t)o.seconds * 1000000;
+    while (!why && !stopping && esp_timer_get_time() < until) vTaskDelay(1);
+    end();
+    printf("goggles of R%u: got %lu packets\n", o.radios, (unsigned long)got.load());
+    off(why);
+}
+
 void run(const Order& o) {
-    uint32_t packets[madeUp::kRadios] = {}, news[madeUp::kRadios] = {}, said = 0;
-    const char* why = start();
+    uint32_t packets[madeUp::kRadios] = {}, news[madeUp::kRadios] = {}, replies[madeUp::kRadios] = {}, said = 0, saidReplies = 0;
+    const char* why = start(0);
     const int64_t from = esp_timer_get_time(), until = from + (int64_t)o.seconds * 1000000;
     int64_t talkAt = from;
     // Until then, or the end. What is late is not made up for: no bursts.
@@ -131,7 +160,7 @@ void run(const Order& o) {
             uint8_t message[madeUp::kMessage];
             madeUp::talk(said, message);
             why = sendAs(madeUp::kTalker, message);
-            if (!why) ++said;
+            if (!why) ++said, saidReplies += answered;
             talkAt = now + madeUp::kTalkEveryMs * 1000;
         }
     };
@@ -148,37 +177,44 @@ void run(const Order& o) {
             why = tell(radio, number, o.broken);
             if (why) break;
             ++packets[radio];
+            replies[radio] += answered;
             printf("packet %lu R%u %u %u\n", (unsigned long)ms, radio + 1, number, t + 1);
         }
     }
     end();
-    for (unsigned r = 0; r < o.radios; ++r) printf("sent R%u: packets %lu, news %lu\n", r + 1, (unsigned long)packets[r], (unsigned long)news[r]);
-    if (o.busy) printf("sent R%u: %lu other things\n", madeUp::kTalker + 1, (unsigned long)said);
-    printf("off at %lu: %s\n", (unsigned long)nowMs(), why ? why : stopping ? "stopped" : "the time is over");
+    for (unsigned r = 0; r < o.radios; ++r) printf("sent R%u: packets %lu, news %lu, answered %lu\n", r + 1, (unsigned long)packets[r], (unsigned long)news[r], (unsigned long)replies[r]);
+    if (o.busy) printf("sent R%u: %lu other things, answered %lu\n", madeUp::kTalker + 1, (unsigned long)said, (unsigned long)saidReplies);
+    off(why);
 }
 
 void sender(void*) {
     for (Order o;;) {
         xQueueReceive(orders, &o, portMAX_DELAY);
-        run(o);
-        sending = false;
+        if (o.goggles) beGoggles(o);
+        else run(o);
+        running = false;
     }
 }
 
 void obey(const char* line) {
     Order o = {};
     char what[8], more;
+    auto begin = [&] {
+        stopping = false;
+        running = true;
+        xQueueSend(orders, &o, portMAX_DELAY);
+    };
     if (!strcmp(line, "stop")) {
         stopping = true;
-        printf(sending ? "stopping\n" : "nothing is being sent\n");
+        printf(running ? "stopping\n" : "already off\n");
     } else if (!strcmp(line, "state")) {
-        printf("%s, %lu ms since the start, antenna %s\n", sending ? "sending" : "off", (unsigned long)nowMs(),
+        printf("%s, %lu ms since the start, antenna %s\n", running ? "on" : "off", (unsigned long)nowMs(),
                gpio_get_level(kAntenna) ? "CONNECTOR" : "ceramic");
     } else if (sscanf(line, "%7s %u %u %u %u %c", what, &o.radios, &o.perMinute, &o.gapMs, &o.seconds, &more) == 5 &&
                (!strcmp(what, "send") || !strcmp(what, "broken") || !strcmp(what, "busy")) && o.radios >= 1 && o.radios <= madeUp::kRadios && o.perMinute >= 1 &&
                o.perMinute <= 600 && o.gapMs <= 1000 && o.seconds >= 1 && o.seconds <= 1800) {
-        if (sending) {
-            printf("already sending: stop first\n");
+        if (running) {
+            printf("already on: stop first\n");
             return;
         }
         if ((madeUp::kTimes - 1) * o.gapMs * o.perMinute > 60000) {
@@ -187,12 +223,19 @@ void obey(const char* line) {
         }
         o.broken = !strcmp(what, "broken");
         o.busy = !strcmp(what, "busy");
-        stopping = false;
-        sending = true;
         printf("%s: %u radios, %u news a minute, %u ms between, %u s\n", what, o.radios, o.perMinute, o.gapMs, o.seconds);
-        xQueueSend(orders, &o, portMAX_DELAY);
+        begin();
+    } else if (sscanf(line, "%7s %u %u %c", what, &o.radios, &o.seconds, &more) == 3 && !strcmp(what, "goggles") && o.radios >= 1 && o.radios <= madeUp::kRadios &&
+               o.seconds >= 1 && o.seconds <= 1800) {
+        if (running) {
+            printf("already on: stop first\n");
+            return;
+        }
+        o.goggles = true;
+        printf("goggles of R%u, %u s\n", o.radios, o.seconds);
+        begin();
     } else {
-        printf("not an order: send|broken|busy <radios 1-8> <news a minute 1-600> <gap ms 0-1000> <seconds 1-1800>, stop, state\n");
+        printf("not an order: send|broken|busy <radios 1-8> <news a minute 1-600> <gap ms 0-1000> <seconds 1-1800>, goggles <radio 1-8> <seconds 1-1800>, stop, state\n");
     }
 }
 

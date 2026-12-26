@@ -43,7 +43,8 @@ What read(const uint8_t* f, size_t n, Heard* out) {
         size_t size = msp::take(p, n, &packet);
         if (!size) return What::Damaged;
         if (packet.function == kSetChannel) {
-            if (told || !packet.n || packet.payload[0] >= kChannels) return What::Damaged;
+            // A number of two bytes. One above the channels, as a frequency is, must not look like a channel.
+            if (told || packet.n < 2 || packet.payload[1] || packet.payload[0] >= kChannels) return What::Damaged;
             told = true;
             out->channel = packet.payload[0];
         }
