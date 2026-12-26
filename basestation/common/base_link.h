@@ -462,6 +462,11 @@ public:
     // The timer's pass detection, or null: not read yet, changed since it was,
     // or an older timer.
     const gate::Detect* detect() const { return detectSum_ && detectSum_ == detectRead_ ? &detect_ : nullptr; }
+    // Who the timer hears, as read at readMs. Null: not read, or it cannot listen.
+    const who::View* heard(uint32_t* readMs) const {
+        *readMs = heardReadMs_;
+        return listens_ && heardRead_ ? &heard_ : nullptr;
+    }
     // The timer's seats once all have been read back, else null.
     const gate::Slot* slots() const { return slotPages_ == kAllPages ? slots_ : nullptr; }
     // A time on the timer's clock (a pass's ms) on this clock (nowMs), false

@@ -66,10 +66,12 @@
 #include "esp_rom_md5.h"
 
 #include "base_link.h"
+#include "ear_radio.h"
 #include "goggle_radio.h"
 #include "goggles.h"
 #include "closed_ports.h"
 #include "course_board.h"
+#include "radio_turns.h"
 #include "kept.h"
 #include "lap_part.h"
 #include "last_start.h"
@@ -237,6 +239,7 @@ bool passthroughDue = false;   // once the simulator is off
 constexpr char kLogKey[] = "otalog";   // the last update's log, kept across restarts
 constexpr char kGogglesKey[] = "goggles";   // goggles::Settings
 constexpr char kShowsKey[] = "goggles_show";   // goggles::Shows
+constexpr char kNoEarKey[] = "ear_off";   // true: do not listen to pilots' radios
 uint32_t logSaved = 0;   // the logSerial() that is stored
 uint32_t logTriedAt = 0;
 constexpr uint32_t kLogAgainMs = 1000;
@@ -407,14 +410,23 @@ String form() {
     return f;
 }
 
-// The radio on once a pilot has goggles; not beside the sticks, which come on the same band.
+bool noEar = false;   // kNoEarKey's, loop()'s
+
+// The Wi-Fi radio, for the pilots' goggles and to hear their radios (common/radio_turns.h).
 void followGoggles() {
-    bool want;
+    struct {
+        void turn(bool wanted) { goggleRadio::turn(wanted); }
+        bool on() { return goggleRadio::state().on; }
+    } radio;
+    struct {
+        void turn(bool wanted) { earRadio::turn(wanted); }
+    } ear;
+    bool any;
     {
         Shared shared;
-        want = goggleLaps.settings().any() && !simWanted && !simUsb::on();
+        any = goggleLaps.settings().any();
     }
-    goggleRadio::turn(want);
+    followRadio(any, simWanted || simUsb::on(), !noEar, radio, ear);
 }
 
 void md5(const uint8_t* data, size_t n, uint8_t* out) {
@@ -766,6 +778,22 @@ void servePage() {
     web.send_P(200, "text/html", (const char*)kPage, kPageSize);
 }
 
+// /api/ear: what pilots' radios said of their channel (ear_radio.h). POST on=0 or on=1, kept over a restart.
+void serveEar() {
+    if (!ownPage()) return web.send(403, "application/json", origin::kRefused);
+    if (web.method() == HTTP_POST) {
+        const String on = web.arg("on");
+        if (on != "0" && on != "1") return web.send(400, "application/json", "{\"error\":\"on must be 0 or 1\"}");
+        if (!prefs.putBool(kNoEarKey, on == "0")) return web.send(500, "application/json", "{\"error\":\"the base station could not keep it\"}");
+        noEar = on == "0";
+        followGoggles();
+    }
+    const size_t n = earRadio::json(answer, sizeof answer);
+    if (!n) return web.send(500, "application/json", "{\"error\":\"the answer did not fit\"}");
+    web.sendHeader("Cache-Control", "no-store");
+    web.send_P(200, "application/json", answer, n);
+}
+
 // What the page loads when it needs it (firmware/tools/page_files.py). Its path changes with what is in it, so the
 // browser keeps it and does not ask again.
 void servePageFile(const PageFile& f) {
@@ -1001,6 +1029,7 @@ void radioStep() {
     }
     laprfGate::loop(now, pairs.forgetting());
     goggleLaps.follow(station, now);
+    earRadio::follow(goggleLaps.settings(), station, now);
     courseBoard.follow(station, pairs.inUse(), goggleLaps.settings().minLapMs, goggleLaps.settings().maxLapMs, now);
     for (unsigned i = 0; i < base::Crew::kOthers; ++i)
         if (const base::Link* other = crew.link(i)) courseBoard.followOther(*other, crew.id(i), now);
@@ -1105,6 +1134,7 @@ void setup() {
     if (prefs.isKey(kGogglesKey) && !goggleLaps.restore(&kept, keptSize)) Serial.printf("# the goggles' settings could not be read\n");
     goggles::Shows shows;
     if (prefs.isKey(kShowsKey)) goggleLaps.restoreShows(&shows, prefs.getBytes(kShowsKey, &shows, sizeof shows));
+    noEar = prefs.getBool(kNoEarKey, false);
     pairs.begin(millis());
     lastStart::begin();
     goggleRadio::begin(nextForGoggles, toldOfGoggles);
@@ -1141,6 +1171,7 @@ void setup() {
     web.on("/api/modes", serveApi);
     web.on("/api/station", serveApi);
     web.on("/api/goggles", serveApi);
+    web.on("/api/ear", serveEar);
     web.on("/api/kept", serveKept);
     web.on("/api/course", serveApi);
     web.on("/api/timers", serveApi);

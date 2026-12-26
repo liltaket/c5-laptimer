@@ -1,3 +1,4 @@
 .pio/
 station/src/page.h
 station/src/page_files.h
+test/made_up_radios/sdkconfig.madeup
