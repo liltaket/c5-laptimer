@@ -59,6 +59,9 @@ fi
 "$CXX" "${flags[@]}" common/goggles.cpp common/base_link.cpp common/base_api.cpp "${laps[@]}" common/turns.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp "${seal[@]}" ../firmware/src/lora_air.cpp \
     ../firmware/src/ota_proto.cpp ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/race_json.cpp ../firmware/src/form.cpp ../firmware/src/channel_finder.cpp ../firmware/src/who_flies.cpp ../firmware/src/detect.cpp ../firmware/src/auto_finder.cpp ../firmware/src/pass_shape.cpp ../firmware/src/detect_json.cpp ../firmware/src/wall_time.cpp \
     ../firmware/src/laprf_usb.cpp test/test_goggles.cpp -o "$out/test_goggles"
+"$CXX" "${flags[@]}" common/goggles.cpp common/base_link.cpp common/base_api.cpp "${laps[@]}" common/turns.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp "${seal[@]}" ../firmware/src/lora_air.cpp \
+    ../firmware/src/ota_proto.cpp ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/race_json.cpp ../firmware/src/form.cpp ../firmware/src/channel_finder.cpp ../firmware/src/who_flies.cpp ../firmware/src/detect.cpp ../firmware/src/auto_finder.cpp ../firmware/src/pass_shape.cpp ../firmware/src/detect_json.cpp ../firmware/src/wall_time.cpp \
+    ../firmware/src/laprf_usb.cpp test/test_goggles_page.cpp -o "$out/test_goggles_page"
 "$CXX" "${flags[@]}" common/splits.cpp test/test_rough_course.cpp -o "$out/test_rough_course"
 "$CXX" "${flags[@]}" common/splits.cpp test/test_splits.cpp -o "$out/test_splits"
 "$CXX" "${flags[@]}" common/course_board.cpp common/splits.cpp "${pair[@]}" common/base_link.cpp common/base_api.cpp "${laps[@]}" common/turns.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp "${seal[@]}" ../firmware/src/lora_air.cpp \
@@ -95,6 +98,7 @@ fi
 "$out/test_lap_copy"
 "$out/test_erase_ahead"
 "$out/test_goggles"
+node --expose-internals test/test_goggles_page.mjs "$out/test_goggles_page"
 "$out/test_splits"
 "$out/test_course"
 "$out/test_rough_course"
