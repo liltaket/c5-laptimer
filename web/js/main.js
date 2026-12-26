@@ -247,8 +247,8 @@ document.addEventListener("click", e => {
   if ((el = d("[data-cut],[data-putback],[data-keep]"))) return markLap(el);
   if (d("[data-pact=rules]")) { rulesOpen = !rulesOpen; document.querySelector(".rulespop").hidden = !rulesOpen; d("[data-pact=rules]").setAttribute("aria-expanded", rulesOpen); return; }
   if ((el = d("[data-pick]"))) { if (el.dataset.at) pick = {seat: +el.dataset.at}; return choose(el.dataset.pick); }
-  if ((el = d("[data-pickhow]"))) return choose(pick.id, el.dataset.pickhow === "back");
-  if ((el = d("[data-who]"))) return openPick({seat: +el.dataset.who});
+  if ((el = d("[data-pickhow]"))) { pick.how = el.dataset.pickhow; return renderSheet(); }
+  if ((el = d("[data-who]"))) return openPick({seat: +el.dataset.who, key: el.dataset.of});
   if ((el = d("[data-spotadd]"))) return openPick({h: +el.dataset.spotadd});
   if ((el = d("[data-pseat]")) && mode === "practice") return zoomPilot(el.dataset.pseat);
   if (el) { sheetSeat = el.dataset.pseat; renderSheet(); return; }

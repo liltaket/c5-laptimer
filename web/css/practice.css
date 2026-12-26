@@ -50,7 +50,7 @@
 .t-ch{position:relative;z-index:2;display:flex;align-items:center;gap:10px;min-width:0;height:100%;font:inherit;color:inherit;text-align:left} .t-ch::before{content:"";position:absolute;inset:-10px -8px}
 .t-head > b,.t-ch > b{font-size:17px;font-weight:600;letter-spacing:-.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .t-ch::after,.prow.open .who::after,.mini.open .t-head > b::after{content:"";flex:none;width:5px;height:5px;margin:-3px 2px 0 -2px;border-right:1.5px solid;border-bottom:1.5px solid;transform:rotate(45deg);opacity:.45} .mini.open .t-head > b::after{display:inline-block;margin:0 0 3px 8px}
 .t-ask{position:relative;z-index:2;display:flex;flex-wrap:wrap;gap:8px;min-height:38px} .t-ask .btn{flex:0 1 auto;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis} .t-ask .more{color:var(--ink-2)}
-.tile.open,.mini.open{border-color:color-mix(in srgb,var(--c) 55%,var(--line))} .away > :not(.t-open,.t-ask,.t-head),.away > .t-head > *{opacity:.5}
+.tile.open,.mini.open{border-color:color-mix(in srgb,var(--c) 55%,var(--line))} .away > :not(.t-open,.t-ask,.t-head,.pwho),.away > :is(.t-head,.pwho) > *{opacity:.5}
 b > i{font-style:normal;font-weight:450;color:var(--ink-3)}
 @container (max-width:220px){.tile .t-head{gap:7px}} @container (max-width:210px){.tile .t-head b{font-size:15px}}
 :is(.tile,.mini).off > :not(.t-open,.t-head),.prow.off > :not(.pos,.pwho){opacity:.6} .prow.off .lst .dl{display:none}
@@ -126,14 +126,15 @@ li.struck b,.lapl li.struck .t{color:var(--ink-3);text-decoration:line-through}
 .prow{width:100%;height:68px;text-align:left;border-bottom:1px solid var(--line-2);border-radius:0;position:relative;background:var(--bg)}
 .prow .pos{font-size:14px}
 .pwho{display:flex;flex-direction:column;gap:6px;min-width:0}
-.pwho .who b{font-size:16px}
+.pwho .who b,.pwho .t-ch b{font-size:16px;font-weight:550} .pwho .t-ch{align-self:flex-start;max-width:100%;height:auto}
 .prow .n{text-align:right;font-size:15px}
 .lst{display:flex;flex-direction:column;align-items:flex-end;gap:1px}
 .lst b{font-size:16px;font-weight:600}
 .lst .dl{height:15px}
 /* one pilot's laps */
 .psheet{position:fixed;inset:0;z-index:50;display:flex;align-items:flex-end;justify-content:center;background:rgba(0,0,0,.45)}
-.picks{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin:14px 0 0} .picks:empty{display:none} .picks .btn{display:flex;align-items:center;justify-content:space-between;gap:8px;height:46px;font-size:15.5px;min-width:0} .picks .btn > span{overflow:hidden;text-overflow:ellipsis} .picks small:not(.chip){color:var(--ink-3);font-size:12.5px;font-weight:450}
+.whow{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);margin:16px 0 14px} .seg.sm.whow button{padding:9px 2px} @media (max-width:360px){.seg.sm.whow button{font-size:13.5px}} .whow button[aria-pressed=true]{background:var(--bg);box-shadow:0 1px 2px rgba(0,0,0,.08),0 0 0 1px var(--line)}
+.picks{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin:14px 0 0} .picks:empty{display:none} .picks .btn > :not(span:first-child){flex:none} .picks .btn{display:flex;align-items:center;justify-content:space-between;gap:8px;height:46px;font-size:15.5px;min-width:0} .picks .btn > span{overflow:hidden;text-overflow:ellipsis} .picks small:not(.chip){color:var(--ink-3);font-size:12.5px;font-weight:450}
 .sh .who-add{padding:14px 0 0;box-shadow:none} .sh .who-add .inp{flex:1;height:46px} .sh .who-add .btn{height:46px} .sh .wide{width:100%;margin-top:14px;height:46px}
 .psheet.in{animation:fade .2s}
 .psheet.in .sh{animation:rise .25s var(--ease)}
@@ -145,7 +146,7 @@ li.struck b,.lapl li.struck .t{color:var(--ink-3);text-decoration:line-through}
 .sh-head b{font-size:22px;font-weight:600;letter-spacing:-.02em}
 .sh-head small:not(.chip){color:var(--ink-3);white-space:nowrap}
 .sh-head .x{flex:none}
-.sh-head + p{margin:10px 0 16px;color:var(--ink-2)}
+.sh-head + p,.whow + p{margin:10px 0 16px;color:var(--ink-2)}
 .joins{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:10px} .joins .btn{height:auto;min-height:76px;padding:12px 14px;white-space:normal;display:grid;gap:3px;align-content:center} .joins b{font-size:15px;font-weight:600} .joins span{font-size:14px;color:var(--ink-3)}
 .sh-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:16px 0 10px}
 .sh-stats span{font-size:12px;color:var(--ink-3)}
