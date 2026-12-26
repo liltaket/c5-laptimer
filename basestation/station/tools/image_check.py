@@ -17,12 +17,13 @@ ROOM = 64 * 1024
 # library: its object files that are not to be there (None: any)
 LEFT_OUT = {
     "wpa_supplicant": {"sae", "sae_pk", "dragonfly", "comeback_token", "esp_wpa3", "esp_owe", "crypto_mbedtls-ec",
-                       "crypto_mbedtls-bignum"},
+                       "crypto_mbedtls-bignum", "esp_hostap", "wpa_auth", "wpa_auth_ie", "ap_config"},
+    "net80211": {"ieee80211_ftm"},
     "mbedcrypto": {"ecp", "ecp_curves", "ecdh", "ecdsa", "rsa", "bignum", "pk", "aria", "camellia"},
     "arduino_tinyusb": {"usbh", "hub", "hcd_dwc2", "hid_host", "msc_host", "cdc_host", "msc_device", "midi_device",
                         "video_device", "vendor_device", "dfu_device", "dfu_rt_device"},
     "esp_netif": {"esp_netif_lwip_ppp"},
-    "lwip": {"ppp", "pppos", "lcp", "ipcp"},
+    "lwip": {"ip4_napt", "ppp", "pppos", "lcp", "ipcp"},
     "smartconfig": None,
     "protocomm": None,
     "espressif__network_provisioning": None,
