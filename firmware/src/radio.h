@@ -6,14 +6,6 @@
 
 namespace radio {
 
-// After a reset that is not an esp_restart(), such as the brownout detector's
-// or the USB port's, the Wi-Fi receiver still has the list of its buffers from
-// before. It writes what it hears there once esp_wifi_start() has turned the
-// PHY on, and that memory is somebody else's now. The same resets as ESP-IDF
-// does before a restart (esp_system_reset_modules_on_exit()). Only while
-// nothing uses the ADC, which has a clock in the modem.
-void resetModem();
-
 // Wi-Fi up (promiscuous, which keeps the PHY receiving), then the 5 GHz
 // band setup. Returns false if Wi-Fi fails. step is told each part that is done.
 bool begin(int bwMode, void (*step)(const char*));

@@ -8,6 +8,7 @@
 
 #include "esp_event.h"
 #include "esp_phy_init.h"
+#include "esp_private/startup_internal.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "hal/modem_lpcon_ll.h"
@@ -60,7 +61,13 @@ bool txForcedOff = false, rxForcedOn = false;
 bool asleep = false;
 }  // namespace
 
-void resetModem() {
+// After a reset that is not an esp_restart(), such as the brownout detector's
+// or the USB port's, the Wi-Fi receiver still has the list of its buffers from
+// before and can write what it hears there. So this runs before the heap
+// (init_heap, 100) hands that memory out. The same resets as ESP-IDF does
+// before a restart (esp_system_reset_modules_on_exit()). ESP-IDF has its own
+// since espressif/esp-idf ba78c33b6 (issue 19223): this can go with that version.
+ESP_SYSTEM_INIT_FN(reset_modem, CORE, BIT(0), 2) {
     modem_syscon_ll_reset_all(&MODEM_SYSCON);
     modem_lpcon_ll_reset_all(&MODEM_LPCON);
     SET_PERI_REG_MASK(PCR_MODEM_CONF_REG, PCR_MODEM_RST_EN);
@@ -68,6 +75,7 @@ void resetModem() {
     // The clock of the bus to the analog parts, which only the bootloader sets
     // and the last of the three clears: the PHY is calibrated over that bus.
     regi2c_ctrl_ll_master_configure_clock();
+    return ESP_OK;
 }
 
 bool begin(int bwMode, void (*step)(const char*)) {
