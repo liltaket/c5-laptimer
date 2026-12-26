@@ -1397,6 +1397,21 @@ void hiddenJustAfterAPass() {
     }
 }
 
+// Two passes very close to the timer, then laps 10 dB weaker at an uneven
+// pace: from the third on they count, and those before it too. The strengths
+// and the pace are like in a real flight.
+void unevenAfterTwoCloseOnes() {
+    for (detect::Mode m : {detect::Mode::Auto, detect::Mode::Tuned}) {
+        detect::Detector d;
+        d.begin();
+        d.setMode(m);
+        const std::vector<Gate> all = {{4, 41},    {13, 39},   {27, 40},   {33, 52},   {42, 50},  {62, 39},
+                                       {80, 40.5}, {86, 38.5}, {104, 39.5}, {111, 40}, {128, 39}, {135, 40}};
+        CHECK(sameTimes(timesOf(d, all, 0, 138), all));
+        CHECK(d.view(0).state == detect::SeatState::Ok && d.view(0).held == 0);
+    }
+}
+
 // A weak pilot goes through the gate while a stronger one, 24 dB over them,
 // comes to it, leaves it or waits by it: every pass counts.
 void besideAStrongerOne() {
@@ -2035,6 +2050,7 @@ int main() {
     longBeforeTheFlight();
     leakInARoom();
     hiddenJustAfterAPass();
+    unevenAfterTwoCloseOnes();
     besideAStrongerOne();
     breakWhileOthersFly();
     weakPass();

@@ -62,6 +62,7 @@ constexpr float kWeak = 14 * kDb;         // a pass handed over late is at most 
 constexpr float kDueFrom = 0.6f, kDueTo = 1.4f;   // laps after the last pass
 constexpr float kEven = 1.5f;             // laps that differ less are alike
 constexpr float kNear = 10 * kDb;         // passes under a given top by more are learned more slowly
+constexpr float kDown = 12 * kDb;         // passes under the known top by less need no even pace
 
 // Whether they came about a lap apart.
 bool even(const AutoFinder::Hump* h, unsigned n) {
@@ -326,7 +327,8 @@ void AutoFinder::fill(const Hump& h) {
 // Two or more humps as strong as the strongest are the passes. It takes three
 // at an even pace when another top was known, or when something stronger came
 // before them: a lone pass before the VTX was set down. And four far under a
-// given top.
+// given top. A known top that is not far too high goes down at any pace: no
+// pass has counted for a while, and not every pilot flies even laps.
 bool AutoFinder::learn(bool again) {
     for (unsigned from = 0; count_ - from >= 2; again = true) {
         unsigned best = from;
@@ -342,7 +344,8 @@ bool AutoFinder::learn(bool again) {
             sum += h.top;
         }
         const uint8_t need = given_ > 0 && sum / n < given_ - kNear ? 4 : again ? 3 : 2;
-        if (n < need || !even(passes + n - need, need)) {
+        const bool down = learned_ && sum / n > usual_ - kDown;
+        if (n < need || (!down && !even(passes + n - need, need))) {
             from = best + 1;
             continue;
         }
