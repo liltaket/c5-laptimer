@@ -265,6 +265,7 @@ private:
         enum class Is : uint8_t { Empty, Good, Damaged } is = Is::Empty;
         bool mine = true;     // else a friend's: never stored
         bool heard = false;   // since this one started, the last time at heardMs
+        bool met = false;     // it has answered since it is held
         uint32_t heardMs = 0;
         uint8_t to = 0;   // the channel it was told to go to, or is about to be: it may be there. 0: none
         pairing::Record record;
@@ -312,7 +313,7 @@ private:
     pairing::Base around_;        // looks for them, from aroundMs_ on
     uint8_t lookOn_ = 0;
     bool looks_ = false;          // and what it found is still to be read
-    uint32_t aroundMs_ = 0, answeredMs_ = 0;   // the last answer of any held here
+    uint32_t aroundMs_ = 0, answeredMs_ = 0;   // the last answer of any held here, or that one was added
     uint32_t wantedMs_ = 0;
     bool wants_ = false, updates_ = false;     // somebody asks; an update runs
     struct Near {

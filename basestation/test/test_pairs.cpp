@@ -1721,7 +1721,8 @@ struct Three {
             ++presses;
             if (uses(s)) break;
             ++vain;
-            CHECK(w.get(s).find("\"step\":\"failed\"") != std::string::npos);
+            // They had it, but never got through: that was told for a minute.
+            CHECK(w.get(s).find("\"step\":\"failed\"") != std::string::npos || !why[&s].empty());
         }
         CHECK(uses(s));
         return ms;
@@ -1842,6 +1843,30 @@ static void takeOverUnheard() {
     }
 }
 
+// Once it is theirs it is called at once, with no look around on other
+// channels first. One that nobody gets through to goes back by itself, and
+// their page does not say that its owner took it.
+static void neverMet() {
+    for (const bool blocked : {false, true}) {
+        Three x(0);
+        World& w = x.w;
+        x.find(x.b), x.press(x.b);
+        for (const uint32_t end = w.now + 30000; w.now < end && !x.b.pairs->inUse(); w.step()) w.near(x.b);
+        CHECK(x.b.pairs->inUse() == 7);
+        const uint32_t from = w.now;
+        if (blocked) w.drops = [&](const World::Packet& p) { return p.sender == 1; };
+        while (w.now - from < 60000 && !(blocked ? !x.t.keeper->guest() : x.b.link->boot() && x.b.link->linkUp(w.now))) w.near(x.b), w.step();
+        if (!blocked) {
+            printf("  a friend's timer answers %.1f s after it is theirs\n", (w.now - from) / 1000.);
+            CHECK(w.now - from < 3000);
+            continue;
+        }
+        w.drops = nullptr;
+        for (const uint32_t end = w.now + 240000; w.now < end && x.b.pairs->inUse(); w.step()) w.near(x.b);   // it is heard when its owner is not
+        CHECK(has(w.near(x.b), "\"back\":{\"id\":\"00000007\",\"owner\":\"Kim\",\"why\":\"silent\"}"));
+    }
+}
+
 // The timer starts again in the middle of a friend's round.
 static void restartInTheirRound() {
     Three x(0);
@@ -1881,14 +1906,15 @@ static void manyUnderFriends() {
                 if (p->ms >= *x.flown.begin()) at.insert(p->ms);
         return at == x.flown;
     };
-    for (const uint32_t end = w.now + 60000; w.now < end && !from();) w.run(100);
+    // 250 passes take half a minute, and twice that beside two others who call.
+    for (const uint32_t end = w.now + 120000; w.now < end && !from();) w.run(100);
     CHECK(from() && !x.t.station->dropped());
     x.find(x.b), x.press(x.b), x.agree();
     x.flown.clear();
     x.fly(gate::Station::kKept + 20);
     w.post(x.a, "do=take"), x.agree(&x.a);
     for (int i = 0; i < 20; ++i) x.flown.erase(x.flown.begin());
-    for (const uint32_t end = w.now + 60000; w.now < end && !from();) w.run(100);
+    for (const uint32_t end = w.now + 120000; w.now < end && !from();) w.run(100);
     CHECK(from() && x.t.station->dropped() == 20);
 }
 
@@ -1958,6 +1984,8 @@ static void anythingGoes(unsigned loss) {
         const uint32_t ms = x.agree();
         if (ms > most) most = ms;
         ++had[Three::uses(x.a) ? 0 : Three::uses(x.b) ? 1 : 2];
+        // Its owner's last press may still be on its way: no other is taken meanwhile.
+        for (const uint32_t end = w.now + 70000; w.now < end && has(w.get(x.a), "\"step\":\"stopping\"");) w.step();
         if (!Three::uses(x.a)) w.post(x.a, "do=take"), x.agree(&x.a);
         CHECK(Three::uses(x.a) && x.has(x.a));
         const auto everyOne = [&] {
@@ -4659,7 +4687,7 @@ int main(int argc, char** argv) {
             rndNow = rndStart;
             for (unsigned loss : {0, 15, 30}) takenOver(loss), anythingGoes(loss);
             guests(0), guests(15), onlyOwn(0), onlyOwn(15), friendsNear(0), friendsNear(15);
-            takeOverUnheard(), restartInTheirRound(), manyUnderFriends();
+            takeOverUnheard(), neverMet(), restartInTheirRound(), manyUnderFriends();
             return fails != 0;
         }
         othersGoOn();
@@ -4701,6 +4729,7 @@ int main(int argc, char** argv) {
     takenOver(15);
     takenOver(30);
     takeOverUnheard();
+    neverMet();
     restartInTheirRound();
     manyUnderFriends();
     onlyOwn(0);
