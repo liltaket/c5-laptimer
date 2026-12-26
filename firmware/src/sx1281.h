@@ -116,6 +116,7 @@ public:
     };
     bool state(State* out);
     uint32_t crcErrors() const { return crcErrors_; }
+    uint32_t headerErrors() const { return headerErrors_; }
     uint32_t badPackets() const { return crcErrors_ + headerErrors_; }
     bool ready() const { return ready_; }
     void standby();

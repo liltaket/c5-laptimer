@@ -577,6 +577,23 @@ static void hello(seal::Base& end) {
     CHECK(end.open(back.data(), back.size(), out, &n) == seal::Base::Got::Session && chip.mode == Chip::kRx);
 }
 
+// Packets the radio could not read are told apart in the status.
+static void badPackets() {
+    const auto status = [] {
+        gate::Reply r = ask();
+        for (int i = 0; i < 20 && r.type != lorapkt::kTypeGateStatus; ++i) r = ask();
+        CHECK(r.type == lorapkt::kTypeGateStatus && r.haveBad);
+        return r;
+    };
+    const gate::Reply before = status();
+    chip.irq |= 0x0020;   // a broken header
+    run(100);
+    CHECK(!chip.irq);
+    for (int i = 0; i < 2; ++i) chip.irq |= 0x0042, run(100);   // a bad CRC
+    const gate::Reply after = status();
+    CHECK((uint8_t)(after.badHeader - before.badHeader) == 1 && (uint8_t)(after.badCrc - before.badCrc) == 2);
+}
+
 // The faster speed: from the moment named, for as long as polls come.
 static void near() {
     const auto go = [](uint32_t from, uint16_t hold) {
@@ -771,6 +788,7 @@ static void paired() {
     pairedBase = &sealed;
     hello(sealed);
     CHECK(ask(gate::kCmdTake).cmdAck == seq);   // once more: nothing to do
+    badPackets();
     near();
 
     // The page removes its owner.

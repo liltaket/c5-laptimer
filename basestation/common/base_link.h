@@ -578,6 +578,7 @@ private:
     bool haveLatest_ = false;
     void storePasses(const gate::Reply& r);
     void countDirections(const gate::Reply& r);
+    void countBad(const gate::Reply& r);
     int state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* len) const;
     void timerId(TextOut& j) const;
     void age(TextOut& j, uint32_t nowMs) const;
@@ -704,6 +705,10 @@ private:
     bool haveHeard_ = false;
     uint8_t lastHeard_ = 0;
     uint32_t sentAtStatus_ = 0, repliesAtStatus_ = 0;
+    // Bad packets the timer's radio has heard since its first status after its start.
+    bool haveBad_ = false;
+    uint8_t lastBadCrc_ = 0, lastBadHeader_ = 0;
+    uint32_t badCrc_ = 0, badHeader_ = 0;
     uint16_t seq_ = 0;
     char modem_[64] = "";
     // commands, oldest first

@@ -39,8 +39,11 @@
 //                may go deaf by it), bit 4 kCmdListen; with it bit 5,
 //                it listens, and bits 6-7 who::View::changes; then
 //                the low byte of the place of its newest saved record: a
-//                change means there is more to ask for; then, only from one that
-//                takes kCmdNear, a byte with bit 0 set. Older timers stop
+//                change means there is more to ask for; then a byte with bit 0 set
+//                by one that takes kCmdNear, and how many packets with a bad CRC
+//                and with a bad header its radio has heard since it started
+//                (the low byte of each; noise can look like either). Without the
+//                counts the byte before them comes only with bit 0 set. Older timers stop
 //                before any of these, and newer timers may append more bytes
 //                after it (ignored by older base stations that accept longer
 //                status packets).
@@ -150,11 +153,11 @@ constexpr uint32_t kNtpErrorMs = 150;
 constexpr uint8_t kRaceHeader = 0xFF;   // kCmdGetRace: the session, not rounds
 constexpr size_t kMaxArgs = lorapkt::kMaxBody - 8 - 4;   // 4: a sealed packet's tag (seal.h)
 constexpr size_t kPollBytes = lorapkt::kHeader + 8;   // a poll without a command, on the air
-constexpr size_t kStatusBytes = lorapkt::kHeader + 55;   // a status, on the air; one more from a timer that takes kCmdNear
+constexpr size_t kStatusBytes = lorapkt::kHeader + 55;   // a status, on the air; three more with kCmdNear and the bad packets
 constexpr size_t kSlotsBytes = lorapkt::kHeader + 23;   // seats, on the air
 // The longest reply, on the air: what the base station waits for. Polls
 // may be longer (an update's manifest), replies never.
-constexpr size_t kLongestReply = 62;
+constexpr size_t kLongestReply = 64;
 
 enum Cmd : uint8_t {
     kCmdNone = 0,
@@ -332,6 +335,8 @@ struct State {
     int8_t pollRssi = 0;
     int8_t pollSnrQ = 0;     // the poll's SNR in quarter dB
     uint8_t pollsHeard = 0;  // polls for this timer heard since it started, the low byte
+    bool countsBad = false;               // the two below are known
+    uint8_t badCrc = 0, badHeader = 0;    // packets heard with one since it started, the low byte
     uint16_t levels[kSeats] = {};   // each seat's signal now, in LapRF units (0-4095)
     // False while the seats are unknown or a change to them is not applied
     // yet: a seat request is then left unanswered, and the base asks again.
@@ -373,6 +378,8 @@ struct Reply {
     bool havePollLink = false;      // the two below; not from an older timer
     int8_t pollSnrQ = 0;
     uint8_t pollsHeard = 0;
+    bool haveBad = false;           // the two below; not from an older timer
+    uint8_t badCrc = 0, badHeader = 0;
     bool havePower = false;         // power and GPS; not from an older timer
     hw::Power power;                // what the status carries; mains voltages unknown
     hw::GpsBrief gps;

@@ -35,6 +35,7 @@ constexpr uint32_t kHeardSinceMs = 2000;
 static_assert(channels::kMinMhz >= kHeardMhz && channels::kMaxMhz < kHeardMhz + 0x400);
 constexpr size_t kCanBytes = 1;
 constexpr size_t kSavedAtBytes = 1;
+constexpr size_t kNearByte = 1, kBadBytes = 2;   // after kStatusBody
 constexpr size_t kStatusBody =
     kCommon + 11 + kSeats + 3 + kPowerBytes + kGpsBytes + kSavingArgs + kRaceStatusBytes + kBatPctBytes +
     kRefusedBytes + kDetectSumBytes + kCanBytes + kSavedAtBytes;
@@ -69,9 +70,9 @@ static_assert(racelogic::kRounds <= 255, "round indexes fit a byte");
 static_assert(kCommon + 1 + kPassesPerReply * kPassBytes <= lorapkt::kMaxBody, "passes fit one packet");
 static_assert(kCommon + 1 + kSlotsPerReply * kSlotBytes <= lorapkt::kMaxBody, "slots fit one packet");
 static_assert(lorapkt::kHeader + kCommon + 1 + kSlotsPerReply * kSlotBytes == kSlotsBytes);
-static_assert(kStatusBody + 1 <= lorapkt::kMaxBody, "status fits one packet");
+static_assert(kStatusBody + kNearByte + kBadBytes <= lorapkt::kMaxBody, "status fits one packet");
 static_assert(lorapkt::kHeader + kCommon + 1 + kPassesPerReply * kPassBytes <= kLongestReply &&
-                  lorapkt::kHeader + kStatusBody + 1 <= kLongestReply &&
+                  lorapkt::kHeader + kStatusBody + kNearByte + kBadBytes <= kLongestReply &&
                   lorapkt::kHeader + kCommon + ota::kInfoBytes <= kLongestReply,
               "every reply within kLongestReply");
 static_assert(lorapkt::kHeader + kSavedBody + kSavedPerReply * kSavedBytes <= kLongestReply, "a page of saved laps too");
@@ -531,7 +532,9 @@ bool decodeReply(const lorapkt::Packet& in, Reply& out) {
             readHeard(can, out.heard);
         }
         if (in.len >= kStatusBody) out.savedAt = i.u8();
-        if (in.len > kStatusBody) out.goesNear = i.u8() & kGoesNear;   // trailing bytes from newer timers are ignored
+        if (in.len > kStatusBody) out.goesNear = i.u8() & kGoesNear;
+        out.haveBad = in.len >= kStatusBody + kNearByte + kBadBytes;   // trailing bytes from newer timers are ignored
+        if (out.haveBad) out.badCrc = i.u8(), out.badHeader = i.u8();
         return true;
     case lorapkt::kTypeGateRace:
         if (in.len < kCommon + 2) return false;
@@ -1054,7 +1057,8 @@ size_t Station::reply(const Poll& p, const State& s, uint16_t seq, uint8_t* out,
         o.u8((uint8_t)(kGivesOlder | (s.givesSaved ? kGivesSaved : 0) | (s.givesModes ? kGivesModes : 0) |
                        (s.heard.works ? kListens : 0) | now.heard));
         o.u8(s.savedAt);
-        if (s.goesNear) o.u8(kGoesNear);
+        if (s.goesNear || s.countsBad) o.u8(s.goesNear ? kGoesNear : 0);
+        if (s.countsBad) o.u8(s.badCrc), o.u8(s.badHeader);
     } else {
         type = lorapkt::kTypeGateIdle;
     }

@@ -334,6 +334,8 @@ gate::State gateState() {
     float q = heard->snrDb * 4;
     s.pollSnrQ = (int8_t)(q < -128 ? -128 : q > 127 ? 127 : q);
     s.pollsHeard = (uint8_t)shown.gatePolls;
+    s.countsBad = true;
+    s.badCrc = (uint8_t)radio.crcErrors(), s.badHeader = (uint8_t)radio.headerErrors();
     power::snapshot(s.power);
     s.saving = saving::get();
     s.resting = rest::active();

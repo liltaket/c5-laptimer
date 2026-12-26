@@ -412,6 +412,23 @@ static void testLossEachWay() {
     CHECK(has(s, "\"snr\":1.5}") && has(s, "\"sf\":7,\"bw_khz\":812,\"snr_floor\":-7.5,\"poll_ms\":"));
 }
 
+// What the timer's radio could not read, counted from the first status after
+// the timer's start: the timer says the low byte.
+static void testTimerBad() {
+    Timer t(9);
+    Air a(&t);
+    a.run(1000);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"timer_bad\":null"));   // an older timer
+    t.state.countsBad = true, t.state.badCrc = 250, t.state.badHeader = 3;
+    a.run(3000);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"timer_bad\":{\"crc\":0,\"header\":0}"));
+    t.state.badCrc = 4, t.state.badHeader = 5;   // 260 and 5
+    a.run(3000);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"timer_bad\":{\"crc\":10,\"header\":2}"));
+    a.run(3000);
+    CHECK(has(a.api("GET", "/api/state", ""), "\"timer_bad\":{\"crc\":10,\"header\":2}"));
+}
+
 // The modem's noise readings show with the replies, until they go stale.
 static void testNoise() {
     Timer t(9);
@@ -2428,6 +2445,7 @@ int main() {
     testUtcMovesNoPass();
     testSeatChangedAtTimer();
     testLossEachWay();
+    testTimerBad();
     testNoise();
     testDefaultModulation();
     testStartBurst();

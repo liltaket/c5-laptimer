@@ -23,7 +23,7 @@ MOCK = os.path.join(HERE, "../../firmware/webui-dev/mock_server.py")
 G, O = "GET", "POST"
 MAY = [   # (address, field or "error", why)
     ("", r"\.mock(\b.*)?$", "the mock's own, for the page's tests"),
-    ("/api/state", r"\.link\.(foreign|gaps|lost|send_fails|rtt_max_ms)$", "for a person who looks for a fault: the page does not read them"),
+    ("/api/state", r"\.link\.(foreign|gaps|lost|send_fails|rtt_max_ms|timer_bad(\..*)?)$", "for a person who looks for a fault: the page does not read them"),
     ("/api/timers", r"\.(from|to)_timer\.rssi$", "the page does not read it"),
     ("/api/station", r"\.(laprf|radio|start|usb_net|usb_repairs)$", "the page does not read them"),
     ("/api/pair", r"^error$", "the list of what it takes, in another order"),

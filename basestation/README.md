@@ -33,6 +33,10 @@ The modem also reports its receiver's noise every half second while it only
 listens; `/api/state` shows it as `link.from_timer.noise` (mean) and
 `noise_peak` (highest reading). A computer's USB 3 port or Wi-Fi next to the
 modem shows up there, and costs the timer's packets that much margin.
+`link.timer_bad` counts what the timer's own radio could not read since the
+base station first heard it after its start, packets with a bad CRC and with
+a bad header: noise or another
+transmitter at the timer's end shows there.
 
 ## How the link works
 

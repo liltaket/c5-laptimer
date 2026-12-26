@@ -405,6 +405,8 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
                         (unsigned long)rttMs_, (unsigned long)rttMaxMs_);
     else j.add("\"rssi\":null,\"snr\":null,\"rtt_ms\":null,\"rtt_max_ms\":null,");
     toTimer(j);
+    if (haveBad_) j.add(",\"timer_bad\":{\"crc\":%lu,\"header\":%lu}", (unsigned long)badCrc_, (unsigned long)badHeader_);
+    else j.add("%s", ",\"timer_bad\":null");
     j.add(",\"from_timer\":{");
     fromTimer(j);
     j.add(",");

@@ -112,11 +112,13 @@ static void testRoundTrip() {
     longer.body[longer.len++] = 0x07;
     CHECK(decodeReply(longer, r) && r.havePower && r.haveSaving && r.haveRace &&
           r.power.batPct.value == state.power.batPct.value);
-    CHECK(r.givesOlder && r.goesNear);
+    CHECK(r.givesOlder && r.goesNear && r.haveBad && r.badCrc == 0x55 && r.badHeader == 0x07);
     longer.body[pkt.len] = 0xAA;   // bit 0: takes kCmdNear
     CHECK(decodeReply(longer, r) && r.givesOlder && !r.goesNear);
     // What firmware up to alpha.25 says of kCmdNear does not count.
-    CHECK(decodeReply(pkt, r) && !r.goesNear);
+    CHECK(decodeReply(pkt, r) && !r.goesNear && !r.haveBad);
+    longer.len -= 1;   // one count alone is none
+    CHECK(decodeReply(longer, r) && !r.haveBad);
     lorapkt::Packet before = pkt;
     before.body[before.len - 2] |= 0x08;
     CHECK(decodeReply(before, r) && r.givesOlder && !r.goesNear);
@@ -591,6 +593,8 @@ static Reply nextStatusAfter(Station& st, uint16_t ack) {
     return r;
 }
 
+constexpr size_t kFullPage = lorapkt::kHeader + 56;   // four records, on the air
+
 // The laps saved on the timer's flash: what the status says of them, and a
 // page of them, which waits for everything else.
 static void testSavedLaps() {
@@ -628,7 +632,7 @@ static void testSavedLaps() {
     CHECK(st.answers(p, s));
     size_t size;
     r = reply(&size);
-    CHECK(r.type == lorapkt::kTypeGateSaved && size == kLongestReply && r.saved.before == page.before && r.saved.area == laps::kAreas && r.saved.first == page.first);
+    CHECK(r.type == lorapkt::kTypeGateSaved && size == kFullPage && r.saved.before == page.before && r.saved.area == laps::kAreas && r.saved.first == page.first);
     CHECK(r.saved.clearing && !r.saved.missing && r.saved.count == 4);
     for (unsigned i = 0; i < 4; ++i) CHECK(r.saved.records[i] == page.records[i]);
     // The others are as long.
@@ -637,7 +641,7 @@ static void testSavedLaps() {
     page.clearing = false, page.missing = true;
     page.records[1] = laps::roundRecord(4242, round, false), page.records[2] = laps::loanRecord(4242, 5, true);
     r = reply(&size);
-    CHECK(r.saved.count == 4 && size == kLongestReply && !r.saved.clearing && r.saved.missing);
+    CHECK(r.saved.count == 4 && size == kFullPage && !r.saved.clearing && r.saved.missing);
     for (unsigned i = 0; i < 4; ++i) CHECK(r.saved.records[i] == page.records[i]);
     // Far below the place asked for, from further than can be said (its laps
     // began anew: never the place asked for), and the newest.
@@ -726,7 +730,7 @@ static void testModes() {
     s.givesModes = true;
     reply();
     CHECK(r.type == lorapkt::kTypeGateStatus && r.givesModes && !r.givesSaved && r.givesOlder && !r.goesNear);
-    CHECK(st.answers(p, s) && reply() == kLongestReply);
+    CHECK(st.answers(p, s) && reply() == kFullPage);
     CHECK(r.type == lorapkt::kTypeGateModes && r.saved.before == 600 && r.saved.first == 599 && r.saved.area == 9 && r.saved.missing && r.saved.count == 4);
     for (unsigned i = 0; i < 4; ++i) CHECK(r.saved.records[i] == page.records[i]);
     // Neither has a record of the other's.
@@ -1088,7 +1092,17 @@ static void testNear() {
     lorapkt::Packet pkt;
     Reply r;
     size_t n = st.reply(poll(77, 0), s, 1, air, sizeof air);
-    CHECK(n && lorapkt::decode(air, n, pkt) && decodeReply(pkt, r) && r.goesNear && !r.givesModes && r.givesOlder);
+    CHECK(n && lorapkt::decode(air, n, pkt) && decodeReply(pkt, r) && r.goesNear && !r.givesModes && r.givesOlder && !r.haveBad);
+    // The packets its radio could not read go along, with or without it.
+    s.countsBad = true, s.badCrc = 200, s.badHeader = 255;
+    for (bool goes : {true, false}) {
+        Station other(77, 4242);
+        other.accept(poll(77, 0));
+        s.goesNear = goes;
+        n = other.reply(poll(77, 0), s, 1, air, sizeof air);
+        CHECK(n == kLongestReply && lorapkt::decode(air, n, pkt) && decodeReply(pkt, r));
+        CHECK(r.goesNear == goes && r.haveBad && r.badCrc == 200 && r.badHeader == 255);
+    }
     Poll p = poll(77, 4242, 0, kCmdNear), q;
     uint8_t args[kNearArgs];
     nearArgs(0xFEDCBA98, 2100, args);

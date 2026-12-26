@@ -68,7 +68,7 @@ void Link::forgetStart() {
     givesSaved_ = modes_.gives = modes_.changed = false;
     savedAnew();
     told_ = laps::Record();
-    haveStatus_ = haveLevels_ = havePower_ = haveSaving_ = haveOffset_ = haveEmpty_ = haveHeard_ = haveUpSnr_ = false;
+    haveStatus_ = haveLevels_ = havePower_ = haveSaving_ = haveOffset_ = haveEmpty_ = haveHeard_ = haveUpSnr_ = haveBad_ = false;
     nearKnown_ = false;
     haveRace_ = haveFormat_ = needHeader_ = false;
     raceSum_ = syncedSum_ = fetchingSum_ = 0;
@@ -223,6 +223,14 @@ void Link::countDirections(const gate::Reply& r) {
     upSnr_ = r.pollSnrQ / 4.0f;
     meanUp_.add(upSnr_, 1 / 4.f);
     haveUpSnr_ = true;
+}
+
+void Link::countBad(const gate::Reply& r) {
+    if (!r.haveBad) return;
+    if (!haveBad_) badCrc_ = badHeader_ = 0;   // from here on: those before it are of no time that is known
+    else badCrc_ += (uint8_t)(r.badCrc - lastBadCrc_), badHeader_ += (uint8_t)(r.badHeader - lastBadHeader_);
+    haveBad_ = true;
+    lastBadCrc_ = r.badCrc, lastBadHeader_ = r.badHeader;
 }
 
 void Link::lostPoll(uint32_t nowMs) {
@@ -919,6 +927,7 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
         seatsOn_ = r.seatsOn;
         upRssi_ = r.pollRssi;
         countDirections(r);
+        countBad(r);
         waiting_ = r.waiting;
         noteRefusal(r);
         receiverStopped_ = r.receiverStopped;
