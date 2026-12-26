@@ -506,7 +506,8 @@ long the drone takes to follow.
 Tried with made-up radios on a loose board (`test/made_up_radios/`): all of 150
 channels were heard, 90 % of the packets the first time they were sent, and the
 link lost no poll of 1,649. All of it lay close together. Not tried: a real
-radio, and goggles that answer while it listens.
+radio, and goggles that answer while it listens. Until then `radio.answered` in
+`/api/goggles` is not known to be right while it listens.
 
 ## Flying a simulator
 

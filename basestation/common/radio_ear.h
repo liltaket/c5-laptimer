@@ -1,13 +1,13 @@
 // What pilots' radios say of their video channel. With VTX Admin on, an
 // ExpressLRS radio tells it when the drone connects: an unencrypted ESP-NOW
 // message on Wi-Fi channel 1 with one MSP v2 packet, function kSetChannel,
-// whose payload begins with the channel. Sender and receiver address are both
+// whose payload begins with the channel, a number of two bytes. Sender and receiver address are both
 // the pilot's UID, so it tells who as well.
 //
 // When: 1000 ms after the drone connects, and twice more with 500 ms between.
 // A drone that connects again within 10 s gives nothing. One alone can come at
 // any time, when goggles ask for it at their start. The payload is two bytes or
-// four. The same radio may send many other messages from the same address.
+// more. The same radio may send many other messages from the same address.
 //
 // Listening only: nothing here writes a message, and nothing may ask for one.
 // The answer to a question reaches the pilot's goggles too, and can move them

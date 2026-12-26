@@ -1,7 +1,10 @@
 // Listens to pilots' radios (common/radio_ear.h) with the base station's own
 // Wi-Fi radio, and counts what they say of their channel (common/ear_news.h).
-// It sends nothing, and answers no frame: the interface keeps its own address,
-// and what is heard is addressed to others.
+// It sends nothing. What it hears is addressed to others, but the chip answers
+// for the address that the interface has: while goggle_radio.cpp sends, that is
+// a pilot's, and it may answer that pilot's radio then. Whether it answers for
+// others while it listens, and whether "answered" for the goggles is still
+// right, is not in ESP-IDF's guides. To be measured: test/made_up_radios.
 //
 // The Wi-Fi radio itself is goggle_radio.cpp's, on the channel this needs.
 // When it listens: common/radio_turns.h.

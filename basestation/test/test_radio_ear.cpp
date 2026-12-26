@@ -57,8 +57,8 @@ static What hear(const Bytes& f) {
 
 static void whole() {
     CHECK(msp::crc((const uint8_t*)"123456789", 9) == 0xBC);   // the published check value of CRC-8/DVB-S2
-    const Bytes r3 = {'$', 'X', '<', 0, 89, 0, 1, 0, 34, 0xB0};
-    Bytes made = packet(kSetChannel, {34});
+    const Bytes r3 = {'$', 'X', '<', 0, 89, 0, 2, 0, 34, 0, 0xD6};
+    Bytes made = packet(kSetChannel, {34, 0});
     CHECK(made == r3);
     Heard h;
     for (uint8_t version : {1, 2}) {
@@ -67,17 +67,19 @@ static void whole() {
     }
     CHECK(hear(frame(made, kPilot, 7, true), &h) == What::Channel && h.again);
     // More after the channel, and other packets around it.
-    Bytes f = frame(packet(0x0301, {}) + packet(kSetChannel, {7, 1, 2, 3}) + packet(0xB6, {4}));
+    Bytes f = frame(packet(0x0301, {}) + packet(kSetChannel, {7, 0, 2, 3}) + packet(0xB6, {4}));
     CHECK(hear(f, &h) == What::Channel && h.channel == 7);
     for (unsigned c = 0; c < 256; ++c) {
-        What w = hear(frame(packet(kSetChannel, {(uint8_t)c})), &h);
+        What w = hear(frame(packet(kSetChannel, {(uint8_t)c, 0})), &h);
         CHECK(w == (c < kChannels ? What::Channel : What::Damaged));
         CHECK(c >= kChannels || h.channel == c);
     }
+    // Any greater number, as a frequency would be, is no channel.
+    for (unsigned number = kChannels; number < 65536; ++number) CHECK(hear(frame(packet(kSetChannel, {(uint8_t)number, (uint8_t)(number >> 8)}))) == What::Damaged);
 }
 
 static void others() {
-    const Bytes good = frame(packet(kSetChannel, {34}));
+    const Bytes good = frame(packet(kSetChannel, {34, 0}));
     auto with = [&](size_t at, uint8_t value) { Bytes f = good; f[at] = value; return f; };
     CHECK(hear(with(0, 0x80)) == What::NotEspNow);                    // a beacon
     CHECK(hear(with(24, 4)) == What::NotEspNow);                      // another action
@@ -90,7 +92,7 @@ static void others() {
     memset(&all[10], 0xFF, 6);
     CHECK(hear(all) == What::Other);                                  // from everybody
     CHECK(hear(frame(packet(0xB6, {4}))) == What::Other);             // lap times for goggles
-    CHECK(hear(frame(packet(kSetChannel + 256, {34}))) == What::Other);
+    CHECK(hear(frame(packet(kSetChannel + 256, {34, 0}))) == What::Other);
     CHECK(hear({}) == What::NotEspNow);
 }
 
@@ -99,6 +101,7 @@ static void damaged() {
     auto with = [&](size_t at, uint8_t value) { Bytes f = good; f[at] = value; return f; };
     CHECK(hear(frame({})) == What::Damaged);
     CHECK(hear(frame(packet(kSetChannel, {}))) == What::Damaged);     // no channel in it
+    CHECK(hear(frame(packet(kSetChannel, {34}))) == What::Damaged);   // half of one
     CHECK(hear(frame(body + body)) == What::Damaged);                 // two at once
     CHECK(hear(frame(body + Bytes{0})) == What::Damaged);             // something after it
     CHECK(hear(frame(Bytes{'$'} + body)) == What::Damaged);
@@ -141,7 +144,7 @@ static void anything() {
         Bytes body;
         for (unsigned k = random() % 3; k; --k) {
             Bytes payload(random() % 12);
-            for (uint8_t& b : payload) b = (uint8_t)(random() % 64);
+            for (uint8_t& b : payload) b = (uint8_t)(random() % 3 ? 0 : random() % 64);
             body = body + packet(random() % 2 ? kSetChannel : (uint16_t)random(), payload);
         }
         Bytes f = frame(body);
