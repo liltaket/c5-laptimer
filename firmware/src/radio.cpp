@@ -12,6 +12,7 @@
 #include "esp_wifi.h"
 #include "hal/modem_lpcon_ll.h"
 #include "hal/modem_syscon_ll.h"
+#include "hal/regi2c_ctrl_ll.h"
 #include "soc/pcr_reg.h"
 #include "soc/soc.h"
 
@@ -64,6 +65,9 @@ void resetModem() {
     modem_lpcon_ll_reset_all(&MODEM_LPCON);
     SET_PERI_REG_MASK(PCR_MODEM_CONF_REG, PCR_MODEM_RST_EN);
     CLEAR_PERI_REG_MASK(PCR_MODEM_CONF_REG, PCR_MODEM_RST_EN);
+    // The clock of the bus to the analog parts, which only the bootloader sets
+    // and the last of the three clears: the PHY is calibrated over that bus.
+    regi2c_ctrl_ll_master_configure_clock();
 }
 
 bool begin(int bwMode, void (*step)(const char*)) {
