@@ -4,12 +4,14 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <algorithm>
 #include <map>
 #include <set>
 #include <string>
 #include <vector>
 
 #include "goggles.h"
+#include "laprf_usb.h"
 #include "link_air.h"
 
 static int checks = 0, fails = 0;
@@ -100,8 +102,8 @@ struct Base {
     }
     uint32_t timerNow() const { return a.now + 50000; }
     // A pass now, and what the pilot at the UID 2,0,0,0,0,<k> then sees.
-    void pass(unsigned seat) {
-        t.station.addPass((uint8_t)seat, timerNow(), 900);
+    void pass(unsigned seat, bool doubt = false) {
+        t.station.addPass((uint8_t)seat, timerNow(), (uint16_t)(900 | (doubt ? laprf::kDoubt : 0)));
         t.session.pass(seat, timerNow());
     }
     std::string seen(uint8_t k) {
@@ -156,13 +158,40 @@ static void testFrame() {
 
 static void testText() {
     char out[kTextLen + 1];
-    auto text = [&](uint32_t lap, uint32_t best) { lapText(lap, best, out); return std::string(out); };
+    auto line = [&](unsigned show, const Line& l) { memset(out, 'x', sizeof out); lineText((uint8_t)show, l, out); return std::string(out); };
+    auto text = [&](uint32_t lap, uint32_t best) { return line(kShowAtFirst, {1, lap, best, 0, 0}); };
     SAME(text(12340, 0), "12.34");
     SAME(text(12340, 11990), "12.34 +0.35");
     SAME(text(11990, 12340), "11.99 -0.35");
     SAME(text(12340, 12340), "12.34 +0.00");
     SAME(text(75004, 74996), "75.00 +0.00");   // the numbers shown add up
-    SAME(text(0xFFFFFFFF, 1), "4294967.29 +4294967.29");   // the longest, and as toFixed(2) rounds it
+    // Each choice alone, all three at a time, and none.
+    SAME(line(0, kExample), "");
+    SAME(line(1, kExample), "LAP 7");
+    SAME(line(2, kExample), "12.34");
+    SAME(line(4, kExample), "+0.35");
+    SAME(line(8, kExample), "BEST 11.99");
+    SAME(line(16, kExample), "3 IN ROW 36.90");
+    SAME(line(6, kExample), "12.34 +0.35");
+    SAME(line(7, kExample), "LAP 7  12.34  +0.35");
+    SAME(line(14, kExample), "12.34  +0.35  BEST 11.99");
+    SAME(line(28, kExample), "+0.35  BEST 11.99  3 IN ROW 36.90");
+    SAME(line(3, kExample), "LAP 7  12.34");
+    // What there is none of is left out, with its spaces.
+    const Line first = {1, 12340, 0, 12340, 0};
+    SAME(line(7, first), "LAP 1  12.34");
+    SAME(line(14, first), "12.34  BEST 12.34");
+    SAME(line(25, first), "LAP 1  BEST 12.34");
+    SAME(line(4, first) + line(20, first), "");
+    SAME(line(14, {3, 12340, 12540, 12340, 0}), "12.34  -0.20  BEST 12.34");
+    // The longest there is, and one that cannot be: nothing, never a number cut short.
+    unsigned most = 0;
+    for (unsigned show = 0; show < 32; ++show)
+        if (validShow(show)) most = std::max(most, (unsigned)line(show, {65535, 3600000, 1, 3600000, 10800000}).size());
+    SAME(line(25, {65535, 3600000, 1, 3600000, 10800000}), "LAP 65535  BEST 3600.00  3 IN ROW 10800.00");
+    CHECK(most == kTextLen && kTextLen <= kCols && kTextLen + 4 <= kMaxPayload);
+    SAME(line(28, {65535, 1, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF}), "");
+    CHECK(validShow(0) && validShow(28) && !validShow(15) && !validShow(31) && !validShow(32) && !validShow(-1) && !validShow(1L << 20));
     // As JavaScript's toFixed(2): on each side of a half, and on one.
     CHECK(hundredths(1005) == 100 && hundredths(1015) == 101 && hundredths(1025) == 102 && hundredths(1125) == 113 && hundredths(1625) == 163);
     CHECK(hundredths(9) == 1 && hundredths(4) == 0);
@@ -220,18 +249,6 @@ static void testPractice() {
     b.pass(0);                      // the first of the session: no lap
     b.run(600);
     SAME(b.seen(1), "");
-    b.run(9400);
-    b.pass(0);
-    b.run(600);
-    SAME(b.seen(1), "4:10.00");
-    // A lap was taken out, and the best is another.
-    b.api("POST", "pilot=anna&best=12000");
-    CHECK(!b.saved);
-    b.run(9400);
-    b.pass(0);
-    b.run(600);
-    SAME(b.seen(1), "4:10.00 -2.00");
-    b.api("POST", "pilot=anna&best=0");
     b.run(9400);
     b.pass(0);
     b.run(600);
@@ -636,11 +653,11 @@ static void testMove() {
 static void testApi() {
     Base b;
     SAME(b.api("GET", ""), "{\"row\":4,\"min_lap\":4000,\"max_lap\":60000,\"pilots\":[],\"seats\":[null,null,null,null,null,null,null,null],"
-                           "\"silent\":[],\"radio\":{\"on\":false,\"sent\":0,\"answered\":0,\"error\":null}}");
+                           "\"show\":[],\"lines\":[],\"silent\":[],\"radio\":{\"on\":false,\"sent\":0,\"answered\":0,\"error\":null}}");
     CHECK(!b.g.settings().any());
     for (const char* bad : {"", "row=18", "row=-1", "pilot=anna", "pilot=an na&uid=2,0,0,0,0,1", "pilot=&uid=2,0,0,0,0,1", "pilot=anna&uid=2,0,0",
                             "pilot=anna&phrase=zz", "pilot=anna&test=1", "min_lap=0&max_lap=5", "min_lap=9&max_lap=5", "min_lap=9", "seats=a,b",
-                            "seats=,,,,,,,,", "seats=,,,,,,,a\"b", "pilot=0123456789012345678901234&uid=2,0,0,0,0,1", "nonsense=1", "pilot=anna&best=5", "fresh=", "fresh=a,,b", "fresh=a b", "seats=*,*", "seats=**,,,,,,,"}) {
+                            "seats=,,,,,,,,", "seats=,,,,,,,a\"b", "pilot=0123456789012345678901234&uid=2,0,0,0,0,1", "nonsense=1", "pilot=anna&show=2", "pilot=anna&so_far=7,0,0,0,0,0,0,0,0", "fresh=", "fresh=a,,b", "fresh=a b", "seats=*,*", "seats=**,,,,,,,"}) {
         std::string s = b.api("POST", bad, 400);
         CHECK(s.find("\"ok\":false") != std::string::npos && !b.saved);
     }
@@ -676,7 +693,7 @@ static void testApi() {
     }
     w.api("POST", all.c_str());
     s = w.api("GET", "");
-    CHECK(s.size() > 700 && s.back() == '}' && s.find("null") == s.rfind("null"));
+    CHECK(s.size() > 700 && s.back() == '}' && s.find("\"error\":null") != std::string::npos);
     CHECK(strlen("POST /api/goggles ") + all.size() < 256);   // the base station's USB line
     // Kept settings that are not these are not taken.
     Settings k = w.g.settings();
@@ -687,6 +704,228 @@ static void testApi() {
     k = Settings{};
     k.seats[0].pilot = 3;
     CHECK(!g.restore(&k, sizeof k));
+}
+
+// What each pilot has chosen, and what is kept of it.
+static void testShow() {
+    Base b;
+    b.run(500);
+    for (const char* f : {"pilot=anna&uid=2,0,0,0,0,1", "pilot=bo&uid=2,0,0,0,0,2", "seats=anna,bo,,,,,,"}) b.api("POST", f);
+    auto has = [&](const char* part) { std::string j = b.api("GET", ""); ++checks; if (j.find(part) == std::string::npos) ++fails, printf("FAIL no %s in %s\n", part, j.c_str()); };
+    has("\"show\":[6,6],\"lines\":[[\"12.34 +0.35\",null],[\"12.34 +0.35\",null]],");
+    for (const char* bad : {"-1", "15", "31", "32", "64", "x", "", "99999999999"}) {
+        SAME(b.api("POST", (std::string("pilot=anna&show=") + bad).c_str(), 400), "{\"ok\":false,\"error\":\"show is at most three of 1, 2, 4, 8 and 16\"}");
+        CHECK(!b.saved && b.g.shows().show[0] == 6);
+    }
+    b.api("POST", "pilot=cleo&show=2", 400);
+    b.api("POST", "pilot=anna&show=25");
+    CHECK(b.saved);
+    b.api("POST", "pilot=anna&show=25");
+    CHECK(!b.saved);
+    has("\"show\":[25,6],\"lines\":[[\"LAP 7  BEST 11.99  3 IN ROW 36.90\",null],[\"12.34 +0.35\",null]],");
+    // The test is the example, and does not stand in for a lap.
+    b.api("POST", "pilot=anna&test=1"), b.run(1000);
+    SAME(b.seen(1), "4:LAP 7  BEST 11.99  3 IN ROW 36.90");
+    has("36.90\",null]");
+    b.run(kShowMs);
+    SAME(b.seen(1), "");
+    // A lap: said once it is sent, with how long ago, also after it is cleared.
+    b.pass(0), b.pass(1), b.run(7000);
+    b.pass(0), b.pass(1), b.run(3500);
+    has("\"lines\":[[\"LAP 1  BEST 7.00\",3],[\"7.00\",3]],");
+    b.run(6000);
+    b.api("POST", "pilot=anna&test=1"), b.run(1000);
+    has("\"lines\":[[\"LAP 1  BEST 7.00\",10],[\"7.00\",10]],");
+    // Not before it is sent.
+    b.off = {};
+    b.run(5000);
+    b.pass(1);
+    for (int i = 0; i < 1000; ++i) b.a.run(1), b.g.follow(b.a.link, b.a.now);
+    has("\"7.00\",");
+    // Another choice: an example again. With nothing chosen nothing is sent, and there is no test.
+    b.api("POST", "pilot=anna&show=0");
+    has("\"lines\":[[\"\",null],");
+    SAME(b.api("POST", "pilot=anna&test=1", 400), "{\"ok\":false,\"error\":\"nothing is chosen for these goggles\"}");
+    b.run(kShowMs + 2000);
+    const std::string anna("\2\0\0\0\0\1", 6);
+    int packets = b.screens[anna].packets;
+    b.pass(0), b.run(7000), b.pass(0), b.run(7000);
+    CHECK(b.screens[anna].packets == packets);
+    CHECK(b.g.settings().find("anna") == 0);   // the UID stays
+    // Only the gap, on a first lap: nothing sent and nothing cleared.
+    b.api("POST", "pilot=anna&show=4");
+    b.api("POST", "fresh=anna");
+    b.pass(0), b.run(7000), b.pass(0), b.run(7000);
+    CHECK(b.screens[anna].packets == packets);
+    b.pass(0), b.run(600);
+    SAME(b.seen(1), "4:+0.00");
+
+    // Kept beside the settings, which are as they were before there was a choice.
+    static_assert(sizeof(Settings) == 572 && Settings::kVersion == 1, "an older version reads this block, or the UIDs are lost");
+    b.api("POST", "pilot=anna&show=25"), b.api("POST", "pilot=bo&show=0");
+    const Settings kept = b.g.settings();
+    const Shows shows = b.g.shows();
+    auto after = [&](const Settings& s, const Shows& c, size_t n = sizeof(Shows)) {
+        Goggles g;
+        CHECK(g.restore(&s, sizeof s));
+        g.restoreShows(&c, n);
+        return std::to_string(g.shows().show[0]) + "," + std::to_string(g.shows().show[1]);
+    };
+    SAME(after(kept, shows), "25,0");
+    SAME(after(kept, shows, sizeof(Shows) - 1), "6,6");
+    Shows other = shows;
+    other.version = 2;
+    SAME(after(kept, other), "6,6");
+    other = shows, ++other.whose[0];               // another pilot's
+    SAME(after(kept, other), "6,0");
+    other = shows, other.show[0] = 31, other.show[1] = 32;
+    SAME(after(kept, other), "6,6");
+    Settings swapped = kept;                       // as an older version can have left it
+    std::swap(swapped.pilots[0], swapped.pilots[1]);
+    SAME(after(swapped, shows), "6,6");
+    // It goes with the goggles, stays with a new UID, and is gone with them.
+    b.api("POST", "pilot=anna&uid=2,0,0,0,0,7");
+    has("\"show\":[25,0]");
+    b.api("POST", "pilot=anna&to=dora");
+    has("\"pilots\":[\"dora\",\"bo\"]"), has("\"show\":[25,0]");
+    SAME(after(b.g.settings(), b.g.shows()), "25,0");
+    b.api("POST", "pilot=dora&forget=1"), b.api("POST", "pilot=eve&uid=2,0,0,0,0,1");
+    has("\"pilots\":[\"eve\",\"bo\"]"), has("\"show\":[6,0]");
+    b.api("POST", "pilot=anna&uid=2,0,0,0,0,7&row=99", 400);
+    has("\"show\":[6,0]");
+}
+
+// Lap number, best and three in a row, as the page has them.
+static void testCounting() {
+    Base b;
+    b.run(500);
+    for (const char* f : {"pilot=anna&uid=2,0,0,0,0,1", "pilot=bo&uid=2,0,0,0,0,2", "pilot=anna&show=25", "pilot=bo&show=7", "seats=anna,bo,,,,,,"}) b.api("POST", f);
+    auto lap = [&](uint32_t ms, bool doubt = false) {   // a pass that long after the last, and what is seen
+        b.run(ms - 600);
+        b.pass(0, doubt), b.pass(1, doubt);
+        b.run(600);
+        return b.seen(1) + "|" + b.seen(2);
+    };
+    b.pass(0), b.pass(1), b.run(600);
+    SAME(lap(10000), "4:LAP 1  BEST 10.00|4:LAP 1  10.00");
+    SAME(lap(9000), "4:LAP 2  BEST 9.00|4:LAP 2  9.00  -1.00");
+    SAME(lap(11000), "4:LAP 3  BEST 9.00  3 IN ROW 30.00|4:LAP 3  11.00  +2.00");
+    SAME(lap(9500), "4:LAP 4  BEST 9.00  3 IN ROW 29.50|4:LAP 4  9.50  +0.50");
+    // A pass the timer doubts: the lap it ends and the one it begins have numbers, are no best and break the row.
+    SAME(lap(7000, true), "4:LAP 5  BEST 9.00  3 IN ROW 29.50|4:LAP 5  7.00");
+    SAME(lap(7000), "4:LAP 6  BEST 9.00  3 IN ROW 29.50|4:LAP 6  7.00");
+    SAME(lap(8000), "4:LAP 7  BEST 8.00  3 IN ROW 29.50|4:LAP 7  8.00  -1.00");
+    SAME(lap(8000), "4:LAP 8  BEST 8.00  3 IN ROW 29.50|4:LAP 8  8.00  +0.00");
+    SAME(lap(8000), "4:LAP 9  BEST 8.00  3 IN ROW 24.00|4:LAP 9  8.00  +0.00");
+    // Longer than the longest lap: the number goes on, the row does not.
+    SAME(lap(61000), "|");
+    SAME(lap(6000), "4:LAP 10  BEST 6.00  3 IN ROW 24.00|4:LAP 10  6.00  -2.00");
+    SAME(lap(6000), "4:LAP 11  BEST 6.00  3 IN ROW 24.00|4:LAP 11  6.00  +0.00");
+    // Practice is stopped and goes on, as the page says it: with nobody on the channels between.
+    b.api("POST", "seats=,,,,,,,"), b.run(1000), b.api("POST", "seats=anna,bo,,,,,,");
+    lap(6000);
+    SAME(b.seen(1), "");
+    SAME(lap(7000), "4:LAP 12  BEST 6.00  3 IN ROW 24.00|4:LAP 12  7.00  +1.00");
+    // To another channel: the same.
+    b.run(6000), b.api("POST", "seats=bo,anna,,,,,,"), b.run(1000);
+    SAME(lap(6000), "|");
+    SAME(lap(6500), "4:LAP 13  BEST 6.00  3 IN ROW 24.00|4:LAP 13  6.50  +0.50");
+    // A new session: from nothing.
+    b.api("POST", "fresh=1");
+    SAME(lap(6000), "|");
+    SAME(lap(6500), "4:LAP 1  BEST 6.50|4:LAP 1  6.50");
+    // A round has its own five, and the ones outside go on beside it.
+    racelogic::Format f;
+    f.laps = 4, f.holeshot = false, f.minLapDs = 60;
+    CHECK(b.t.session.setFormat(f) && b.t.session.start(b.timerNow(), 0));
+    SAME(lap(8100), "4:LAP 1  BEST 7.50|4:LAP 1  7.50");   // from the start, 600 ms after the last pass
+    b.run(6000), b.api("POST", "fresh=1");       // it goes on in a new session
+    SAME(lap(2000), "4:LAP 2  BEST 7.50|4:LAP 2  8.00  +0.50");
+    SAME(lap(7000), "4:LAP 3  BEST 7.00  3 IN ROW 22.50|4:LAP 3  7.00  -0.50");
+    SAME(lap(6500, true), "4:LAP 4  BEST 7.00  3 IN ROW 22.50|4:LAP 4  6.50");
+    b.run(3000);
+    CHECK(b.t.session.state() == racelogic::State::Idle);
+    SAME(lap(4000), "4:LAP 3  BEST 7.00|4:LAP 3  7.00");   // the pass before was doubted
+    // The holeshot ends no lap; a doubted one makes the first lap doubted.
+    f.holeshot = true;
+    CHECK(b.t.session.setFormat(f) && b.t.session.start(b.timerNow(), 0));
+    SAME(lap(7000, true), "|");
+    SAME(lap(7000), "4:LAP 1|4:LAP 1  7.00");
+    SAME(lap(8000), "4:LAP 2  BEST 8.00|4:LAP 2  8.00");
+}
+
+// The page knows of laps taken away, kept or given to another: it goes on from there.
+static void testSoFar() {
+    Base b;
+    b.run(500);
+    for (const char* f : {"pilot=anna&uid=2,0,0,0,0,1", "pilot=bo&uid=2,0,0,0,0,2", "pilot=anna&show=25", "seats=anna,,,,,,,"}) b.api("POST", f);
+    auto say = [&](const std::string& rest, int want = 200, unsigned boot = 7, int32_t upto = 0) {
+        const std::string f = "pilot=anna&so_far=" + std::to_string(boot) + "," + std::to_string(b.timerNow() + (uint32_t)upto) + "," + rest;
+        const std::string said = b.api("POST", f.c_str(), want);
+        CHECK(!b.saved);
+        return said;
+    };
+    auto lap = [&](uint32_t ms) { b.run(ms - 600), b.pass(0), b.run(600); return b.seen(1); };
+    auto at = [&](uint32_t ago) { return std::to_string(b.timerNow() - ago); };
+    b.pass(0), b.run(600);
+    lap(8000), lap(8000);
+    SAME(lap(5000), "4:LAP 3  BEST 5.00  3 IN ROW 21.00");
+    // That last pass is taken away: the next lap runs from the one before.
+    say("2,8000,0,8000,8000," + at(5600) + ",0");
+    SAME(lap(4400), "4:LAP 3  BEST 8.00  3 IN ROW 25.40");
+    // One before it: the lap that goes on is as it was, with the row broken.
+    say("1,9400,0,0,9400," + at(600) + ",0");
+    SAME(lap(6000), "4:LAP 2  BEST 6.00");
+    // It is doubted; it begins a run.
+    say("1,9400,0,0,0," + at(600) + ",1");
+    SAME(lap(6000), "4:LAP 2  BEST 9.40");
+    say("7,9000,30000,0,0,0,0"), b.run(kShowMs);
+    SAME(lap(5000), "");
+    SAME(lap(5000), "4:LAP 8  BEST 5.00  3 IN ROW 30.00");
+    // Twice the same does nothing more.
+    for (int i = 0; i < 2; ++i) say("8,5000,30000,0,5000," + at(600) + ",0");
+    SAME(lap(6000), "4:LAP 9  BEST 5.00  3 IN ROW 30.00");
+    // Refused, with nothing changed: a pass the page has not seen, also one that was too soon to count, and another start.
+    const std::string rest = "1,1000,0,0,1000," + at(600) + ",0";
+    SAME(say(rest, 409, 7, -1000), "{\"ok\":false,\"error\":\"a newer pass has come\"}");
+    SAME(say(rest, 409, 8), "{\"ok\":false,\"error\":\"another start of the timer\"}");
+    b.run(1000), b.pass(0), b.run(600);
+    say(rest, 409, 7, -1000);
+    SAME(lap(5000), "4:LAP 10  BEST 5.00  3 IN ROW 17.60");
+    for (const char* bad : {"", "1", "1,2,3,4,5,6", "65536,0,0,0,0,0,0", "1,3600001,0,0,0,0,0", "1,1,10800001,0,0,0,0", "1,1,1,5,0,0,0", "1,1,1,0,0,0,2",
+                            "1,1,1,0,0,4294967296,0", "1,1,1,0,0,0,0,0", "-1,1,1,0,0,0,0", "1,1,1,,0,0,0", "1,1,1,0,0,0,0 "}) say(bad, 400);
+    SAME(b.api("POST", "pilot=anna&so_far=", 400).substr(0, 41), "{\"ok\":false,\"error\":\"so_far is nine whole");
+    // No channel now: the numbers are there once there is one.
+    b.api("POST", "seats=,,,,,,,");
+    say("20,4000,13000,4000,4000,0,0");
+    say("20,4000,13000,4000,4000,0,0&round=5", 409);
+    b.api("POST", "seats=anna,,,,,,,"), b.run(1000);
+    lap(5000);
+    SAME(lap(4500), "4:LAP 21  BEST 4.00  3 IN ROW 13.00");
+    // In a round: only what is counted in it.
+    racelogic::Format f;
+    f.laps = 10, f.holeshot = true, f.minLapDs = 30;
+    CHECK(b.t.session.setFormat(f) && b.t.session.start(b.timerNow(), 0));
+    const std::string round = "&round=" + at(0);
+    b.run(1000);
+    SAME(say("0,0,0,0,0,0,0&round=5", 409), "{\"ok\":false,\"error\":\"no such round\"}");
+    lap(4000), lap(5000);
+    SAME(lap(5000), "4:LAP 2  BEST 5.00");
+    say("1,5000,0,0,5000," + at(5600) + ",0" + round);
+    SAME(lap(5000), "4:LAP 2  BEST 5.00");
+    say("0,0,0,0,0,0,0" + round), b.run(kShowMs);     // the holeshot was the false one
+    SAME(lap(5000), "");
+    SAME(lap(4000), "4:LAP 1  BEST 4.00");
+    say("10,4000,13000,4000,4000," + at(600) + ",0" + round), b.run(kShowMs);   // done
+    SAME(lap(5000), "");
+    b.t.session.stop(b.timerNow()), b.run(1000);
+    say("0,0,0,0,0,0,0" + round, 409);                // over
+    // A pass that waits for its round to be known would count twice.
+    b.run(5000);
+    b.pass(0);
+    const uint32_t count = b.a.link.passCount();
+    while (b.a.link.passCount() == count) b.a.run(1);
+    say("1,5000,0,0,5000," + at(0) + ",0", 409);
 }
 
 int main() {
@@ -704,6 +943,9 @@ int main() {
     testRoomInPoll();
     testClock();
     testApi();
+    testShow();
+    testCounting();
+    testSoFar();
     testMove();
     printf("test_goggles: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

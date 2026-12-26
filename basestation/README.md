@@ -448,7 +448,9 @@ length.
 ## Lap times in goggles
 
 HDZero goggles with an ExpressLRS Backpack (1.3.0 or newer) can show a pilot's
-last lap and its difference to their best, for five seconds after each pass.
+laps for five seconds after each one. Each pilot chooses up to three of: lap
+number, last lap, gap to the best, best lap, best three in a row. At first it
+is the last lap and the gap, `12.34 +0.35`.
 The base station sends them with its own Wi-Fi radio, which has no network. It
 works out the laps itself, so no page has to be open.
 
@@ -459,7 +461,12 @@ Until a pilot has one, nothing is sent and this part of the radio is off.
 
 - `/api/goggles` sets it (`common/goggles.h`): a UID or phrase for a pilot,
   who flies on which seat, the row the text is on, and the shortest and
-  longest lap outside rounds. A seat without a named pilot gets nothing.
+  longest lap outside rounds, and what a pilot sees. A seat without a named
+  pilot gets nothing. The answer has the line last sent to each pilot, or an
+  example.
+- A lap the timer doubts has a number but is no best. The base station cannot
+  know of laps taken away, put back or given to another pilot: the page tells
+  it how the pilot stands then (`so_far`).
 - The goggles' clock is set too, for the dates of their recordings. Backpack
   1.5.9 and older ignore this. It needs one with ExpressLRS/Backpack#231,
   which is not merged.
@@ -474,7 +481,8 @@ Until a pilot has one, nothing is sent and this part of the radio is off.
 Tried on the base station without goggles: with 20 packets a second offered
 for half a minute, one went out in each poll, and the link lost none of 113
 polls. It lost none either with packets at any time, but the timer was close
-by, with 23 dB of margin. Not tried yet: goggles, and a weak link.
+by, with 23 dB of margin. Not tried yet: a weak link, and more than 14
+characters in real goggles.
 
 ## Flying a simulator
 

@@ -235,6 +235,7 @@ volatile bool passthrough = false;
 bool passthroughDue = false;   // once the simulator is off
 constexpr char kLogKey[] = "otalog";   // the last update's log, kept across restarts
 constexpr char kGogglesKey[] = "goggles";   // goggles::Settings
+constexpr char kShowsKey[] = "goggles_show";   // goggles::Shows
 uint32_t logSaved = 0;   // the logSerial() that is stored
 uint32_t logTriedAt = 0;
 constexpr uint32_t kLogAgainMs = 1000;
@@ -426,7 +427,9 @@ void md5(const uint8_t* data, size_t n, uint8_t* out) {
 int gogglesApi(const char* method, const char* form, char* out, size_t cap, size_t* len) {
     bool save;
     int status = goggleLaps.api(method, form, station, millis(), md5, goggleRadio::state(), &save, out, cap, len);
-    if (save && prefs.putBytes(kGogglesKey, &goggleLaps.settings(), sizeof(goggles::Settings)) != sizeof(goggles::Settings)) {
+    const goggles::Shows shows = goggleLaps.shows();
+    if (save && (prefs.putBytes(kGogglesKey, &goggleLaps.settings(), sizeof(goggles::Settings)) != sizeof(goggles::Settings) ||
+                 prefs.putBytes(kShowsKey, &shows, sizeof shows) != sizeof shows)) {
         return base::reply(500, "{\"ok\":false,\"error\":\"the base station could not keep it: gone after a restart\"}", out, cap, len);
     }
     return status;
@@ -1099,6 +1102,8 @@ void setup() {
     goggles::Settings kept;
     size_t keptSize = prefs.isKey(kGogglesKey) ? prefs.getBytes(kGogglesKey, &kept, sizeof kept) : 0;
     if (prefs.isKey(kGogglesKey) && !goggleLaps.restore(&kept, keptSize)) Serial.printf("# the goggles' settings could not be read\n");
+    goggles::Shows shows;
+    if (prefs.isKey(kShowsKey)) goggleLaps.restoreShows(&shows, prefs.getBytes(kShowsKey, &shows, sizeof shows));
     pairs.begin(millis());
     lastStart::begin();
     goggleRadio::begin(nextForGoggles, toldOfGoggles);
