@@ -374,9 +374,23 @@ def timer_restarts():
     return p
 
 
+def doubted():
+    """A pass that the timer is not sure of, and one that it is."""
+    with Pair(1) as p:
+        told = lambda port: ask(port, G, "/api/state?since=0")[1]
+        real, mock = p.ports
+        p.real("pass=0&timer=0", "run=5000", "pass=0&timer=0&doubt=1", "run=5000")
+        now = told(mock)["timer"]["now"]
+        p.mock("pass?forget=1", f"pass?seat=0&ms={now - 9000}", f"pass?seat=0&ms={now - 1000}&doubt=1")
+        said = [[{k: v for k, v in x.items() if k in ("seat", "peak", "doubt")} for x in told(port)["passes"] if x["ms"] in (now - 9000, now - 1000) or port == real] for port in p.ports]
+        p.asked += 1
+        p.bad += [] if said[0] == said[1] and len(said[0]) == 2 else [f"a doubted pass: {said[0]}, in the mock {said[1]}"]
+    return p
+
+
 if __name__ == "__main__":
     bad, asked = [], 0
-    for run in (two_timers, commands, searching, unpaired, simulator, number, a_friend_uses_mine, a_friends_timer, reading, timer_restarts):
+    for run in (two_timers, commands, searching, unpaired, simulator, number, a_friend_uses_mine, a_friends_timer, reading, timer_restarts, doubted):
         try:
             p = run()
             bad, asked = bad + p.bad, asked + p.asked

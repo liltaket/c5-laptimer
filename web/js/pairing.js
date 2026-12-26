@@ -53,9 +53,9 @@ async function openPair(id) {
   pairTend(o); if (id) { pairAsk(); pairBlink(); } else pairSeek();
   o.querySelector(".go").focus({preventScroll: true});
 }
-function closePair() {   // a pair being added goes on without the page
+function closePair(seeks) {   // a pair being added goes on without the page. seeks: and so does a search
   ++pairRun; const o = $("pair"); if (!o) return; o.remove(); if (o.sent || ties?.pending || o.timer && tieOf(o.timer)) tieSub = ""; drawTies();   // what became of it stands with the timers, not in the search
-  if (!o.sent && (o.asking || /finding|exchanging|row/.test(tieStep()))) pairSent = Promise.resolve(pairSent).then(() => tieDo("do=cancel"));   // also what was asked for a moment ago
+  if (!seeks && !o.sent && (o.asking || /finding|exchanging|row/.test(tieStep()))) pairSent = Promise.resolve(pairSent).then(() => tieDo("do=cancel"));   // also what was asked for a moment ago
 }
 // What stays stays where it is, and what is between grows or shrinks. no: [text, what it does].
 function pairSay(title, go, act, {mid = "", no, off} = {}) {
@@ -91,7 +91,7 @@ async function pairBlink() {   // step 2: the keys are exchanged, then both ends
   const good = await pairTold(`do=blink&id=${o.timer}`, () => /exchanging|row/.test(tieStep())); if (good === null) return;
   if (!good) {
     if (!tieOf(o.timer) && !ties.pending) return pairAsk();
-    closePair(); await toTimers(); if (tieOf(o.timer) && !ties.pending) tieSub = "search"; return drawTies();   // held already, or another one pending: the way on is there
+    const held = tieOf(o.timer) && !ties.pending; closePair(held); await toTimers(); if (held) tieSub = "search"; return drawTies();   // held already, or another one pending: the way on is there
   }
   for (const t0 = performance.now(); pairLive(r) && tieStep() !== "row"; await pause(250), await askTies()) {
     if (tieStep() !== "exchanging") return pairLost() ? pairBlink() : pairAsk(pairWhy());
@@ -241,7 +241,7 @@ async function pairLand() {   // the plate becomes the timer's card in Settings
 let landing = false;   // the page behind it changes, and it stays
 const TIE = {
   first: () => openPair(), blink: id => { if ($("pair")) return pairBlink(); openPair(id).then(() => { if ($("pair")) $("pair").listed = true; }); }, seek: () => { if (!$("pair").listed) return pairSeek(); closePair(); toTimers().then(seekTimers); },   // from the list: back to it
-  add: pairAdd, no: () => pairNo(), giveup: () => $("pair") ? pairNo(true) : tieGo("giveup", ""), shut: closePair, land: pairLand,
+  add: pairAdd, no: () => pairNo(), giveup: () => $("pair") ? pairNo(true) : tieGo("giveup", ""), shut: () => closePair(), land: pairLand,
   search: seekTimers, home: endSeek, aside: async () => { setAsideUp(null); if (await tieDo("do=aside")) { tieSub = ""; drawTies(); } }, again: () => tieDo("do=add"), guest: id => tieGo("guest", id), stop: id => tieGo("stop", id), take: id => tieGo("take", id), only: () => tieDo(`do=only&on=${+!ties.only_own}`),
   row: id => { tieOpen = tieOpen === id ? null : id; tieEdit = null; if (tieSure?.act === "extra") tieSure = null; drawTies(); }, use: id => tieGo("use", id), forget: id => tieGo("forget", id), damaged: () => tieGo("damaged", ""), anew: id => tieGo("anew", id),
   edit: id => { tieEdit = tieEdit === id ? null : id; ownNew = ownClub = false; if (tieSure?.act === "extra") tieSure = null; drawTies(); document.querySelector("#tieform input, #ownform input")?.focus(); },

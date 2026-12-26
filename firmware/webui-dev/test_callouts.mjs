@@ -138,9 +138,9 @@ function published() {
 }
 published();
 async function until(what, f, ms = 15000) {
-  let why = "";
-  for (const t = Date.now(); Date.now() - t < ms; await sleep(100)) { const v = await Promise.resolve().then(f).catch(e => { why = e.message; }); if (v) return v; }
-  throw Error(`Timed out: ${what} ${why}`.trim());
+  let why = "", asked = 0, longest = 0;
+  for (const t = Date.now(); Date.now() - t < ms; await sleep(100)) { const from = Date.now(), v = await Promise.resolve().then(f).catch(e => { why = e.message; }); asked++; longest = Math.max(longest, Date.now() - from); if (v) return v; }
+  throw Error(`Timed out: ${what} ${why}`.trim() + (longest > 1000 ? ` (asked ${asked} times, one answer took ${(longest / 1000).toFixed(1)} s)` : ""));
 }
 
 // kind: ok, silent (no event at all), noend (starts, never ends), cut (fails after its start), fails (at once),
@@ -267,7 +267,7 @@ async function open(host, {kind = "ok", local = false, mock = 0, voice = true, p
   await until("the mock", () => fetch(`http://127.0.0.1:${MOCK + mock}/`).then(r => r.ok));
   await tab.go(url);
   if (!ready) { opened.getStore().push(tab); return {...tab, js, url, port: PORT + mock, put: (k, v) => tab.raw(`localStorage.setItem(${JSON.stringify(k)}, ${JSON.stringify(v)})`)}; }
-  await until("the page", () => js("!!st?.slots")).catch(e => { throw Error(`${e.message} ${errors}`); });
+  await until("the page", () => js("!!st?.slots")).catch(async e => { throw Error(`${e.message} ${errors} ${await Promise.race([js("JSON.stringify([document.readyState, Math.round(performance.now()), reachable, stale, refreshing, uploading, fault, loopSaid, !!st])").catch(e => e.message), sleep(5000).then(() => "the page is silent")])}`); });
   await js(LISTEN); await js("initialAudio.then(() => 1)");
   const page = {js, errors, stop: async () => { await js("window.loopWas ??= loop; loop = () => {}; 0"); await until("no question on its way", () => js("!refreshing")); await js("clearTimeout(loopT); 0"); }, go: () => js("loop = loopWas; loop(); 0"),   // it asks the timer nothing meanwhile
     heard: () => js("HEARD"), clear: () => js("HEARD.length = 0"),
@@ -1722,12 +1722,13 @@ const TESTS = {
   },
   async "reading: what waits at the server is asked for at once, and only while it comes"() {
     const t = await open("behind"); await sleep(400);
+    // READS: when each question was asked and when it was answered. Only the page's own rest between them counts, not how quick the mock is.
     // PLAN: what the next answers bring: 32 new passes of another start of the timer, the same ones again, or no answer at all; after that none.
     await t.js(`{ window.READS = []; window.PLAN = []; const real = fetch; window.fetch = async (u, o) => {
-      if (!/api.state/.test(u)) return real(u, o); const what = PLAN.shift(), since = +/since=(\\d+)/.exec(u)[1]; READS.push(performance.now()); if (what === "gone") throw Error("gone");
+      if (!/api.state/.test(u)) return real(u, o); const what = PLAN.shift(), since = +/since=(\\d+)/.exec(u)[1]; one = [performance.now()]; READS.push(one); if (what === "gone") { one[1] = performance.now(); throw Error("gone"); }
       const r = await real(u, o), s = await r.json(), from = what === "same" ? since - 32 : since; s.passes = Array.from({length: what ? 32 : 0}, (_, i) => ({n: from + i + 1, boot: 1, id: from + i + 1, seat: 0, ms: 1000 * (from + i), peak: 1})); s.next = from + s.passes.length;
-      return new Response(JSON.stringify(s), {status: r.status, headers: r.headers}); }; }`);
-    const rests = async plan => { await t.js(`READS.length = 0; PLAN = ${JSON.stringify(plan)}; 0`); await until("all of it asked", () => t.js(`READS.length > ${plan.length + 2}`)); const at = await t.js("READS"); return at.slice(1).map((x, i) => x - at[i]); };
+      one[1] = performance.now(); return new Response(JSON.stringify(s), {status: r.status, headers: r.headers}); }; }`);
+    const rests = async plan => { await t.js(`READS.length = 0; PLAN = ${JSON.stringify(plan)}; 0`); await until("all of it asked", () => t.js(`READS.length > ${plan.length + 2}`)); return t.js("READS.slice(1).map((x, i) => x[0] - READS[i][1])"); };
     const all = await rests(Array(10).fill("new")), quick = all.slice(0, 10).sort((a, b) => a - b); if (quick[5] > 200 || Math.min(...all.slice(10)) < 240) throw Error(`ten answers, then the usual pace: ${all.map(Math.round)}`);
     for (const what of ["same", "gone"]) { const slow = (await rests(["new", what, what, what])).slice(1); if (Math.min(...slow) < 240) throw Error(`new ones, then ${what}: ${slow.map(Math.round)}`); }
     same("no fault in the page", t.errors, []);
@@ -2502,7 +2503,7 @@ const TESTS = {
     const last = await t.js(`passId(flown().get(people()[0].id).findLast(x => x.lap))`); await until("told of", () => t.js(`splits.ends.has("${last}")`));
     await t.js(`{ window.had = splits.ends.get("${last}"); splits.ends.delete("${last}"); openLap("${last}"); }`); same("opened before its stretches are told", await t.js(`document.querySelectorAll(".leglist li").length`), 0); same("there as soon as they are", await t.js(`{ splits.ends.set("${last}", had); tickPractice(); document.querySelectorAll(".leglist li").length; }`), 2); same("no finger meant what moved there", await t.js("performance.now() - lapTurnAt < 2000"), true);
     same("a lap's stretches: tenths, and a speed with its length", await t.js(`[...document.querySelectorAll(".leglist li")].map(e => e.textContent.replace(/\\d+/g, "0"))`), ["Start gate to Tunnel0 ± 0 km/h over 0 m0.0", "Tunnel to Start gate0.0"]); await t.js("closeSheets()");
-    await until("no stretches on their way", () => t.js("!splitsBusy")); same("and a pilot's laps in a race are drawn anew with them", await t.js(`(async () => { const real = renderSheet, was = mode; let n = 0; renderSheet = () => { n++; }; mode = "race"; sheetSeat = 2; splits.next = 0; await syncSplits("another"); mode = was; sheetSeat = null; renderSheet = real; return n > 0; })()`), true);
+    let drawn; await until("no stretches on their way", async () => (drawn = await t.js(`(async () => { if (splitsBusy) return null; const real = renderSheet, was = mode; let n = 0; renderSheet = () => { n++; }; mode = "race"; sheetSeat = 2; splits.next = 0; await syncSplits("another"); mode = was; sheetSeat = null; renderSheet = real; return n > 0; })()`)) !== null); same("and a pilot's laps in a race are drawn anew with them", drawn, true);
     // On the TV: a speed that beats another, on a lap that ended just now, and as another number.
     same("a new top speed", await t.js(`(() => { showTv("dark"); topWas = topNow = null; const say = (mps, ago) => { topNow = null; noteTop([{i: 0, fast: true, rows: [{l: {seat: 2, key: people()[0].id, mhz: 5732, end: timerNow() - ago}, top: {mps, mps_err: 1.2}}]}, {i: 1, fast: false, rows: []}]); return topNow?.top.mps ?? null; };
       const all = [say(30, 500), say(35, 500), say(35.05, 500), say(40, 20000), say(45, 500)]; drawTv(); const el = document.querySelector(".tvtopv"), on = [el.classList.contains("on"), el.textContent]; topNow.at -= 7000; drawTv(); all.push(...on, el.classList.contains("on")); topWas = topNow = null; showTv(null); return all; })()`), [null, 35, null, null, 45, true, "AnnaTop speed, Start gate to Tunnel, 60 m162 ± 4 km/h", false]);
@@ -2691,7 +2692,7 @@ const TESTS = {
   },
   async "Auto: a first pass that comes late counts, and is not read out as if it were new"() {
     const i = serve(), t = await open("late", {mock: i, path: "?mode=practice"}); await t.tap(); await until("the timer", () => t.js("online() && !!st.detect")); await t.js(SEAT("Anna"));
-    await t.js(`command("cmd=detect&mode=auto")`); await until("Auto", () => t.js(`st.detect.mode === "auto"`)); await t.js("window.SEEN = passes.length; window.SINCE = timerNow()"); await t.clear();
+    await t.js(`window.SINCE = timerNow(); command("cmd=detect&mode=auto")`); await until("Auto", () => t.js(`st.detect.mode === "auto"`)); await t.clear();   // from when it was asked for: the first pass can come before the page has heard of Auto
     await until("a pass held back", () => t.js("st.detect.seats.some(s => s.held === 1)"), 25000); await until("the first channel known", () => t.js(`st.detect.seats[0].state === "ok"`), 40000);
     await fetch(`http://127.0.0.1:${MOCK + i}/mock/detect?weak=0`, {method: "POST"}); await until("a weak pass is told of", () => t.js(`(v => v.word === "Ready" && /may still count/.test(v.say))(verdict(0, trigOf(0)))`));
     const at = await t.js("passes.filter(p => p.seat === 0 && p.ms > SINCE).map(p => p.ms)"); if (at.length < 2 || at[1] - at[0] < 5000) throw Error(`the passes: ${at}`);
