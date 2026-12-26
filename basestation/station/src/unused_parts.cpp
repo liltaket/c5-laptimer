@@ -10,17 +10,18 @@
 // (unused_parts.h).
 //
 // The build checks the result (tools/image_check.py): that no part is back,
-// and that the libraries are the ones this file was read against. A new
-// function that the libraries need of a part brings the part back, and the
-// link fails on what is then there twice.
+// that no library calls a function that went out with one, and that the
+// libraries are the ones this file was read against. A new function that the
+// libraries need of a part brings the part back, and the link fails on what is
+// then there twice.
 //
 // Left out: WPA3 and "enhanced open" Wi-Fi (the base station has no network
-// and joins none), being an access point with a password, measuring distance
-// over Wi-Fi (FTM), the ciphers ARIA and Camellia, which no Wi-Fi uses,
-// passing packets on between networks under another address (NAPT), dial-up
-// networking (PPP), USB as a host, the USB classes other than serial port,
-// network and HID, the names of ESP-IDF's errors, the Arduino core's report
-// about the chip, and a second copy of printf.
+// and joins none), being an access point with a password, the ciphers ARIA and
+// Camellia, which no Wi-Fi uses, passing packets on between networks under
+// another address (NAPT), dial-up networking (PPP), USB as a host, the USB
+// classes other than serial port, network and HID, the names of ESP-IDF's
+// errors, the Arduino core's report about the chip, and a second copy of
+// printf.
 #include "unused_parts.h"
 
 #include <Arduino.h>
@@ -98,21 +99,6 @@ bool wpa_ap_remove(uint8_t*) { refuse(__func__); return false; }
 int esp_send_assoc_resp(void) { refuse(__func__); return 1; }   // "unspecified failure"
 void wpa_receive(void) { refuse(__func__); }
 void wpa_auth_sta_deinit(void*) { refuse(__func__); }
-
-// ---------- distance over Wi-Fi (net80211, CONFIG_ESP_WIFI_FTM_ENABLE) ----------
-bool ftm_is_initiator_supported(void) { return false; }   // what the frames say that this end can do
-bool ftm_is_responder_supported(void) { return false; }
-void ftm_responder_cleanup(void) {}
-int ieee80211_ftm_detach(void) { return 0; }   // each time Wi-Fi is turned off, and all the library's own does
-int ftm_start_initiator_local(void) { refuse(__func__); return ESP_FAIL; }
-int ftm_initiator_get_report_local(void) { refuse(__func__); return ESP_FAIL; }
-int ftm_initiator_end_session_local(void) { refuse(__func__); return ESP_FAIL; }
-int ftm_responder_set_offset(void) { refuse(__func__); return ESP_FAIL; }
-int ftm_validate_initiator_config(void) { refuse(__func__); return ESP_FAIL; }
-void ieee80211_send_ftmr_process(void) { refuse(__func__); }
-void ieee80211_ftm_req_timeout_process(void) { refuse(__func__); }
-void ieee80211_tx_ftm_msmt_process(void) { refuse(__func__); }
-void ieee80211_ftm_sess_timeout_process(void) { refuse(__func__); }
 
 // ---------- ciphers (mbedtls, CONFIG_MBEDTLS_ARIA_C and _CAMELLIA_C) ----------
 // Its table of ciphers names them. init and free have nothing to do then.
