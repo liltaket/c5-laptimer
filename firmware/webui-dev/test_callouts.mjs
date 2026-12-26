@@ -369,7 +369,7 @@ async function several(name, scene) {
 // how: "up", "off" (no coverage), "busy" (503) or "slow" (no answer at all). code: what opens a link there. line: what is pasted in Settings, the whole of it when nothing else is said.
 const clouds = new Map();
 // A made-up Spotify for one person beside mock i, and the page that brings people back from it. Its state follows a command after 100 ms. no: the answer at the sign-in is no; barred: signed in, but not added to the app.
-const spotifies = new Map(), SPOT_ID = "0123456789abcdef0123456789abcdef";
+const spotifies = new Map(), SPOT_ID = "0123456789abcdef0123456789abcdef", IN_FRONT = `Object.defineProperty(document, "hidden", {value: false, configurable: true});`;   // a hidden tab asks Spotify nothing, and Firefox has the tests' tabs behind each other
 function tunes(i) {
   const s = {playing: true, vol: 60, at: 0, commands: [], signin: null, signedIn: 0, no: false, barred: false, slow: 0}, later = f => setTimeout(f, 100); spotifies.set(i, s);
   s.answer = async (req, res) => {
@@ -2609,7 +2609,7 @@ const TESTS = {
     await t.js(`document.querySelector('#pair [data-su="skip"]').click(); 0`); await until("Practice", () => t.js(`!$("pair") && view === "timing"`)); same("nobody was put anywhere", await t.js("prefs.seated.filter(Boolean)"), []); same("no fault", t.errors, []);
   },
   async "setup: Spotify comes last, says what is wrong at the way back, and ends in Practice with the music"() {
-    const {t, i, said} = await tied("spot", "one"), s = tunes(i), alert = () => t.js(`(e => e && !e.hidden && e.textContent)(document.querySelector("#setspot [role=alert]"))`), press = act => t.js(`document.querySelector('#pair [data-su="${act}"]').click(); 0`), type = v => t.js(`{ $("setspot").querySelector("input").value = "${v}"; $("setspot").requestSubmit(); 0 }`), here = () => until("the page", () => t.js(`performance.now() < 20000 && ties !== null && online() && !!$("finish")`), 20000);
+    const {t, i, said} = await tied("spot", "one", "", false, {first: IN_FRONT}), s = tunes(i), alert = () => t.js(`(e => e && !e.hidden && e.textContent)(document.querySelector("#setspot [role=alert]"))`), press = act => t.js(`document.querySelector('#pair [data-su="${act}"]').click(); 0`), type = v => t.js(`{ $("setspot").querySelector("input").value = "${v}"; $("setspot").requestSubmit(); 0 }`), here = () => until("the page", () => t.js(`performance.now() < 20000 && ties !== null && online() && !!$("finish")`), 20000);
     await t.js("location.reload()").catch(() => {}); await here(); await t.js(`addPerson("Bruno"); keepWrite("c5setup", "spotify"); 0`); await until("the line", () => t.js(`$("finish").textContent === "Finish setupSpotify"`)); await t.js(`document.querySelector("#finish button").click(); 0`); await said("Connect Spotify?"); await press("spot"); await said("Connect Spotify");
     same("the address to paste, and where it says what is kept", await t.js(`[document.querySelector(".spsteps li:nth-child(3) small").textContent === SPOT_RETURN, document.querySelector("#setspot .note a").textContent, $("setspot").querySelector("input").value]`), [true, "Privacy", ""]); same("no complaint yet", await alert(), false);
     await type("abc"); await until("no Client ID", async () => /32 letters/.test(await alert())); same("nothing asked", s.signin, null);
@@ -2625,7 +2625,7 @@ const TESTS = {
     await until("the same in Settings", () => t.js(`document.querySelector("#musbox .note a")?.href === "${there}" && !$("muscid")`)); same("nor by hand", await t.js(`(() => { try { spotConnect("${SPOT_ID}"); } catch (e) { return /only be connected at/.test(e.message); } })()`), true); same("nothing asked", s.signin, null); same("no fault", t.errors, []);
   },
   async "music: its buttons, and softer at a race start but not for a lap"() {
-    const i = serve(), s = tunes(i), t = await open("tunes", {mock: i, path: "?mode=race&quiet"}), text = x => t.js(`$("${x}").textContent`); await t.js(`musId = SPOT_ID_; spotConnect(musId)`.replace("SPOT_ID_", `"${SPOT_ID}"`)).catch(() => {});
+    const i = serve(), s = tunes(i), t = await open("tunes", {mock: i, path: "?mode=race&quiet", first: IN_FRONT}), text = x => t.js(`$("${x}").textContent`); await t.js(`musId = SPOT_ID_; spotConnect(musId)`.replace("SPOT_ID_", `"${SPOT_ID}"`)).catch(() => {});
     await until("connected", () => t.js(`!!$("music") && !$("music").hidden && $("mustitle").textContent === "One <b>bold</b>"`).catch(() => false), 20000); same("Settings, Music", await t.js(`[location.hash, !$("s-music").hidden]`), ["#settings", true]);
     await t.js(`$("musplay").click(); 0`); await until("paused", () => !s.playing); await t.js(`$("musplay").click(); 0`); await until("plays", () => s.playing); await t.js(`$("musnext").click(); 0`); await until("the next", async () => await text("mustitle") === "Two"); same("each once", s.commands.splice(0), ["pause", "play", "next"]);
     await t.js(`location.hash = ""; goTo("race"); 0`); await until("Start", () => t.js(`!!document.querySelector("[data-act=start]:enabled")`), 20000); await sleep(800); await t.js(`document.querySelector("[data-act=start]").click(); 0`); await until("down by 30 %", () => s.vol === 42, 20000); await until("back", () => s.vol === 60, 20000);
