@@ -2,7 +2,8 @@
 # Builds and runs the PC tests of the base station: its link logic against
 # the timer's own gate link code, paired and not, and many of them on one
 # channel, a scoring program with everything on the way going wrong, the modem's UART frames, its own update, lap times for goggles,
-# splits and speeds on a course, the web server's silent connections and its
+# what pilots' radios say of their channel, splits and speeds on a course,
+# the web server's silent connections and its
 # held answers, how a stuck USB endpoint looks, what the USB
 # network adapter answers, its number and address, and the simulator receiver:
 # its radio protocol against the vectors in elrs_vectors/, its clock, the game
@@ -62,6 +63,7 @@ fi
 "$CXX" "${flags[@]}" common/goggles.cpp common/base_link.cpp common/base_api.cpp "${laps[@]}" common/turns.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp "${seal[@]}" ../firmware/src/lora_air.cpp \
     ../firmware/src/ota_proto.cpp ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/race_json.cpp ../firmware/src/form.cpp ../firmware/src/channel_finder.cpp ../firmware/src/who_flies.cpp ../firmware/src/detect.cpp ../firmware/src/auto_finder.cpp ../firmware/src/pass_shape.cpp ../firmware/src/detect_json.cpp ../firmware/src/wall_time.cpp \
     ../firmware/src/laprf_usb.cpp test/test_goggles_page.cpp -o "$out/test_goggles_page"
+"$CXX" "${flags[@]}" common/radio_ear.cpp common/ear_news.cpp test/test_radio_ear.cpp -o "$out/test_radio_ear"
 "$CXX" "${flags[@]}" common/splits.cpp test/test_rough_course.cpp -o "$out/test_rough_course"
 "$CXX" "${flags[@]}" common/splits.cpp test/test_splits.cpp -o "$out/test_splits"
 "$CXX" "${flags[@]}" common/course_board.cpp common/splits.cpp "${pair[@]}" common/base_link.cpp common/base_api.cpp "${laps[@]}" common/turns.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp "${seal[@]}" ../firmware/src/lora_air.cpp \
@@ -99,6 +101,7 @@ fi
 "$out/test_erase_ahead"
 "$out/test_goggles"
 node --expose-internals test/test_goggles_page.mjs "$out/test_goggles_page"
+"$out/test_radio_ear"
 "$out/test_splits"
 "$out/test_course"
 "$out/test_rough_course"

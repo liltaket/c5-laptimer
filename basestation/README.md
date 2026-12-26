@@ -484,6 +484,30 @@ polls. It lost none either with packets at any time, but the timer was close
 by, with 23 dB of margin. Not tried yet: a weak link, and more than 14
 characters in real goggles.
 
+### Which channel a pilot is on
+
+A pilot's ExpressLRS radio with VTX Admin on tells their goggles which channel
+it has set, when the drone connects. The base station hears that with the same
+Wi-Fi radio (`common/radio_ear.h`) and only counts it: nobody is moved, and the
+page shows nothing of it. It is there to learn how much of it is heard, and how
+long the drone takes to follow.
+
+- It listens while a pilot has goggles, but not while the simulator is on. It
+  sends nothing and never asks: a question could change somebody's channel.
+- `/api/ear` has the count (`common/ear_news.h`) and the last eight channels:
+  the frequency, how often it was heard, how strong and when, by the base
+  station's clock and by the timer's. Beside that stands when the timer began
+  to hear somebody on the new channel, and when it last did on the old one.
+- Neither the answer nor the log says whose radio it was. Of radios that no
+  pilot here has there is one number for all, and never their channel.
+- POST `on=0` to `/api/ear` turns it off, `on=1` on again. That is kept over a
+  restart.
+
+Tried with made-up radios on a loose board (`test/made_up_radios/`): all of 150
+channels were heard, 90 % of the packets the first time they were sent, and the
+link lost no poll of 1,649. All of it lay close together. Not tried: a real
+radio, and goggles that answer while it listens.
+
 ## Flying a simulator
 
 **On trial.** What has run on the hardware is an earlier build of it, where each
@@ -750,11 +774,12 @@ that is not free.
 ## Building and flashing
 
 ```sh
-bash test/run.sh                    # PC tests: link logic, pairing and updates against the timer's code, UART frames, lap times in goggles, the simulator receiver, gate_bridge.py's check of a page
+bash test/run.sh                    # PC tests: link logic, pairing and updates against the timer's code, UART frames, lap times in goggles, what radios say of their channel, the simulator receiver, gate_bridge.py's check of a page
 bash test/run.sh sets 32            # the middle and the worst of what several timers on one channel take, over so many sets of random numbers
 bash test/run.sh takeovers 32       # who has the timer, whoever presses when: must hold with every set of random numbers
 cd station && pio run               # ESP32-S3; PlatformIO as in ../firmware/requirements-build.txt
 cd modem && pio run                 # ESP8285: the modem, which can also follow a handset
+cd test/made_up_radios && pio run   # ESP32-C5: a loose board that tells channels as pilots' radios do, for measuring; never for a timer
 ```
 
 The S3 is flashed over its USB port as usual (`pio run -t upload`). After an
