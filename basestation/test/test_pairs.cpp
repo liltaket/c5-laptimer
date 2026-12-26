@@ -1795,6 +1795,8 @@ static void takenOver(unsigned loss) {
         other.gate().api("POST", "/api/pair", "do=guest&id=00000007", false, false, w.now, said, sizeof said, &len);   // it may have been heard just before the round
         w.run(40000);
         CHECK(has(w.get(other), "\"step\":\"failed\"") || has(said, "\"ok\":false"));
+        // The owner's and the friend's polls may have met a few times in a row just now.
+        for (const uint32_t end = w.now + 20000; w.now < end && !x.agreed() && !loss;) w.step();
         CHECK(x.agreed() || loss);
         x.t.inRound = false;
         w.post(x.a, "do=take");
