@@ -35,10 +35,11 @@ struct Chip {
     bool deaf = false;   // says that it receives, and nothing gets through until it is reset
     std::vector<uint8_t> packet, buffer, sent;
     // What a reset the driver did not ask for does.
+    int deafFor = 1;   // resets that it takes
     void reset() {
         mode = kStandby;
         irq = 0;
-        deaf = false;
+        if (deaf && !--deafFor) deaf = false, deafFor = 1;
         memset(regs, 0, sizeof regs);
     }
     void transfer(const uint8_t* t, uint8_t* r, size_t n) {
@@ -441,7 +442,7 @@ static void startsInRace() {
 static void deafChip() {
     ask();
     int before = chip.resets;
-    run(9000);
+    run(2800);
     CHECK(chip.resets == before && chip.mode == Chip::kRx);
     chip.reset();
     run(4000);
@@ -460,13 +461,20 @@ static void deafInReceive() {
         lora::snapshot(l);
         return l;
     };
-    // Never while packets come, however seldom.
+    // Never at the pace of a base station, and with longer pauses each poll is
+    // answered all the same.
     int before = chip.resets;
+    for (int i = 0; i < 30; ++i) {
+        CHECK(ask().boot == 77);
+        run(2700);
+    }
+    CHECK(chip.resets == before);
     for (int i = 0; i < 30; ++i) {
         CHECK(ask().boot == 77);
         run(9000);
     }
-    CHECK(chip.resets == before);
+    CHECK(chip.resets == before + 60);
+    CHECK(ask().boot == 77);
 
     // In a round, with a pass that the base station has not had.
     CHECK(refusal(gate::kCmdRaceStart, {0, 0}) == gate::Refusal::None && race::active());
@@ -474,12 +482,10 @@ static void deafInReceive() {
     const uint16_t last = (uint16_t)(lora::nextPass() - 1);
     before = chip.resets;
     chip.deaf = true;
-    for (int i = 0; i < 4; ++i) {
-        CHECK(ask().boot != 77);
-        run(2000);
-    }
+    CHECK(ask().boot != 77);
+    run(2500);
     CHECK(chip.resets == before && chip.mode == Chip::kRx);
-    run(4000);
+    run(600);
     CHECK(chip.resets == before + 1 && !chip.deaf && chip.mode == Chip::kRx && chip.sf == 10 && chip.khz() == 2482000);
     CHECK(ask().boot == 77 && race::active() && !restarts);
     gate::Pass kept;
@@ -494,12 +500,23 @@ static void deafInReceive() {
     CHECK(ask().boot == 77);
     lineLost = false;
 
+    // One that the first reset does not cure: then after 5 s, and every 10 s.
+    chip.deafFor = 3;
+    chip.deaf = true;
+    before = chip.resets;
+    const int64_t from = nowUs;
+    std::vector<int> at;
+    for (int was = before; nowUs - from < 40000000; run(100))
+        if (chip.resets != was) was = chip.resets, at.push_back((int)((nowUs - from) / 1000000));
+    CHECK((at == std::vector<int>{2, 7, 17, 27, 37} || at == std::vector<int>{3, 8, 18, 28, 38}) && !chip.deaf);
+    CHECK(ask().boot == 77);
+
     // With no base station there: as often for as long as it is quiet, and it
     // receives and measures in between.
     before = chip.resets;
     int away = 0;
     for (int i = 0; i < 36000; ++i) run(100), away += chip.mode != Chip::kRx;
-    CHECK(chip.resets - before <= 360 && chip.resets - before >= 300 && !away);
+    CHECK(chip.resets - before <= 361 && chip.resets - before >= 300 && !away);
     CHECK(!strcmp(state().state, "rx") && !state().error && state().noiseDbm.known);
     CHECK(ask().boot == 77);
 

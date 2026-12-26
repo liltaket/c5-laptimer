@@ -210,6 +210,7 @@ const PRESS = {   // the first of them that is there: (its value, the element, t
     if (how !== "add") return setGog({pilot: pilotOpen, [how]: 1}, how === "test" ? "Sent. The goggles should show LAP TIMES HERE." : "Goggles removed");
     gogOpen = !gogOpen; phraseSeen = false; gogSaid = ""; renderPilots(); $("gogform")?.querySelector("input").focus();
   },
+  chanoff: v => chanOff(+v),
   hunt: v => v === "start" ? startHunt() : v === "end" ? endHunt() : takeFound(+v),
   eye(v, el) { phraseSeen = !phraseSeen; el.setAttribute("aria-pressed", phraseSeen); el.parentElement.classList.toggle("hid", !phraseSeen); },
   gogrow(v, el) { gog.row += +el.dataset.d; renderPilots(); setGog({row: gog.row}); },

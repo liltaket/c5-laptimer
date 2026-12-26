@@ -19,6 +19,7 @@ weak pass held back that may still count.
 The fly-through is waited for up to FLY_MS, then `cal` is "failed". A signal that stays up
 longer than FLY_LONG_MS (a drone held at the timer) is none.
 """
+import bisect
 
 DB = 64
 FLY_MS = 180000
@@ -44,7 +45,7 @@ class Detect:
         self.fly_ms = FLY_MS   # /mock/detect?fly_ms=
         self.seats = [{"own": False, "set": settings(), "floor": None, "peak": None, "held": [],
                        "cal": "idle", "cal_at": None, "since": 0} for _ in range(seats)]
-        self.recent = [[] for _ in range(seats)]
+        self.recent, self.ordered = [[] for _ in range(seats)], [[] for _ in range(seats)]   # the same readings as they came, and by size
 
     def use(self, i):
         s = self.seats[i]
@@ -89,11 +90,13 @@ class Detect:
 
     def sample(self, i, r, now_ms):
         """One reading of a seat that is on: the quiet level, and the end of the wait for a fly-through."""
-        s, rec = self.seats[i], self.recent[i]
+        s, rec, low = self.seats[i], self.recent[i], self.ordered[i]
         rec.append(r)
-        del rec[:-WINDOW]
+        bisect.insort(low, r)
+        if len(rec) > WINDOW:
+            del low[bisect.bisect_left(low, rec.pop(0))]
         if len(rec) >= 50:   # the low tenth of the last few seconds
-            low = sorted(rec)[len(rec) // 10]
+            low = low[len(low) // 10]
             s["floor"] = low if s["floor"] is None else round(0.95 * s["floor"] + 0.05 * low)
         if s["cal"] == "fly" and now_ms - s["since"] > self.fly_ms:
             s["cal"] = "failed"

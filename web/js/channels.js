@@ -23,12 +23,20 @@ function sendSeats(jobsNow) {
   } catch (e) { console.error(e); seatWay = null; return false; } });   // such as a timer that came back in safe mode: the next set still goes
 }
 function seatsMoved() { if (view === "timing") { if (mode === "race") renderPanel(); else tickPractice(); } else if (view === "settings") renderPilots(); }
+// One that is heard as one with another: whoever is heard on it does not turn it on again.
+async function chanOff(i) {
+  if (racing() || !slotsNow()[i]?.on) return;
+  if (prefs.seated[i]) sit("", i); else { noteFlew([Math.round(timerNow()), i, ""]); savePrefs(); }   // so that listen() leaves it off, on every page
+  await sendSeats(() => [{i, on: false, mhz: slotsNow()[i].mhz}]);
+}
 // Practice's: those with a pilot on, the rest as they are.
 async function toPractice() {
   if (!st?.slots || !online() || racing() || ties?.aside || seatsWait()) return;
   const good = await sendSeats(() => jobsFor([...new Set([...seatsOn(), ...prefs.seated.flatMap((id, i) => id ? [i] : [])])]));
   if (good && (prefs.raced || raceOwns())) { prefs.raced = false; if (raceOwns()) noteFlew([Math.round(timerNow()), -1, 0]); savePrefs(); seatsMoved(); }
 }
+// Off, and the one heard there is no news: its pilot has moved, or it was turned off beside another that is heard as one with it.
+const staysOff = (h, i) => !heardSince(h, leftAt(i)) || h.since <= leftAt(i) && slotsNow().some(s => s.on && Math.abs(s.mhz - slotsNow()[i].mhz) < NEAR_MHZ);
 // On every answer: the timer listens, and in Practice whoever it hears gets a seat. A page only opened leaves a race's channels alone between two rounds.
 let listenAt = -Infinity, noSeat = [];   // when this page last asked for something; who is heard when all eight are taken
 function listen() {
@@ -40,7 +48,7 @@ function listen() {
   if (mode === "race" || prefs.raced && last && timerNow() - (last.end_ms ?? 0) < 10 * 60000) return;
   const slots = slotsNow(), taken = new Set(slots.flatMap((s, i) => prefs.seated[i] || s.on && heardNow(i) ? [i] : [])), jobs = [];
   for (const h of a.heard) {   // as long as it is on the list: that counts the time the timer listened, and h.ago also a round
-    if (slots.some(s => s.on && sameAir(h, s.mhz))) continue;
+    if (slots.some((s, i) => sameAir(h, s.mhz) && (s.on || staysOff(h, i)))) continue;
     const host = hostSeats() || [], own = people().map(p => p.mhz).find(x => sameAir(h, x)) || h.mhz, all = slots.map((_, i) => i);   // of channels that sound the same, one somebody has flown on
     const i = all.find(i => slots[i].mhz === own) ?? all.filter(i => !taken.has(i)).sort((x, y) => host.includes(x) - host.includes(y) || slots[x].on - slots[y].on || y - x)[0];
     if (i == null) noSeat.push(h.mhz); else { taken.add(i); jobs.push({i, on: true, mhz: own}); }

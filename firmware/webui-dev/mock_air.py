@@ -13,10 +13,17 @@ class Air:
         self.on, self.drones, self.guest, self.gone_ms = False, [], None, GONE_MS
 
     def fly(self, mhz, now, lap_s=9.0):
-        self.land(mhz, now)
         p = self.pilot(lap_s)
         p.next_gate = now / 1000 + 7   # heard first, then through the gate
-        self.drones.append({"mhz": mhz, "since": now, "until": None, "pilot": p})
+        self.forget(now)
+        listed = next((d for d in self.drones if d["mhz"] == mhz), None)   # back while it is still on the list: the same one
+        if listed:
+            listed.update(until=None, pilot=p)
+        else:
+            self.drones.append({"mhz": mhz, "since": now, "until": None, "pilot": p})
+
+    def forget(self, now):
+        self.drones = [d for d in self.drones if d["until"] is None or now - d["until"] < self.gone_ms]
 
     def land(self, mhz, now):
         for d in self.drones:
@@ -38,7 +45,7 @@ class Air:
         return next((d["pilot"] for d in self.drones if d["until"] is None and abs(d["mhz"] - mhz) < 10), None)
 
     def json(self, now):
-        self.drones = [d for d in self.drones if d["until"] is None or now - d["until"] < self.gone_ms]
+        self.forget(now)
         heard = [d for d in self.drones if now - d["since"] >= HEARD_MS] if self.on else []
         return {"on": self.on, "heard": [
             {"mhz": channel_for(d["mhz"]), "db": 28, "ago": 0 if d["until"] is None else min(255, (now - d["until"]) // 1000),
