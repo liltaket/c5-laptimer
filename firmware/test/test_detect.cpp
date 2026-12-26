@@ -1363,6 +1363,26 @@ void longBeforeTheFlight() {
     }
 }
 
+// One drone in a room, tops and lap times as in a real flight there. The next
+// race channel heard it 25 dB weaker, at the same moments: no passes of its own.
+void leakInARoom() {
+    detect::Detector d;
+    d.begin();
+    d.setMode(detect::Mode::Auto);
+    Trace own;
+    own.points = {{0, -1}};
+    for (const Gate& g : {Gate{4, 42}, Gate{14.3, 42}, Gate{22.2, 41}, Gate{30.2, 41}, Gate{38, 42}}) own.pass(g.s, 3, g.db);
+    laprf::PassFinder::Pass p;
+    Random random;
+    unsigned found[2] = {};
+    for (uint64_t us = 0; us < 42000000; us += 2000) {
+        const double t = us / 1e6;
+        found[0] += d.sample(0, (uint16_t)(wireOf(own.at(t)) + 32 * random.gauss()), us, 2300, &p);
+        found[1] += d.sample(1, (uint16_t)(wireOf(std::max(-1.0, own.at(t + 0.001) - 25)) + 32 * random.gauss()), us + 1000, 2300, &p);
+    }
+    CHECK(found[0] == 5 && found[1] == 0);
+}
+
 // One pilot takes a break while another flies on.
 void breakWhileOthersFly() {
     detect::Detector d;
@@ -1977,6 +1997,7 @@ int main() {
     underNoise();
     breaks();
     longBeforeTheFlight();
+    leakInARoom();
     breakWhileOthersFly();
     weakPass();
     carriedAbout();
