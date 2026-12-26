@@ -26,3 +26,6 @@ target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=spi_device_polling_
 # names of 256 bytes, would take 1 kB of the static data below the dump bank.
 idf_component_get_property(lwip_lib lwip COMPONENT_LIB)
 target_compile_definitions(${lwip_lib} PRIVATE DNS_TABLE_SIZE=1 DNS_MAX_NAME_LENGTH=32)
+
+# The scan's code lies side by side in the flash, for the cache's sake.
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--section-ordering-file=${CMAKE_CURRENT_SOURCE_DIR}/hot_code.ld")
