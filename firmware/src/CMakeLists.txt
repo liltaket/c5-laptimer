@@ -9,6 +9,7 @@ idf_component_register(
          "ota_proto.cpp" "ota_manifest.cpp" "ota_key.cpp" "ota_unpack.cpp" "ota_device.cpp" "ota_esp.cpp"
          "third_party/monocypher/monocypher.c" "third_party/monocypher/monocypher-ed25519.c"
     INCLUDE_DIRS "."
+    LDFRAGMENTS "linker.lf"
     PRIV_REQUIRES esp_rom esp_wifi esp_phy nvs_flash esp_event esp_timer heap app_update esp_app_format
                   esp_driver_gpio esp_driver_spi esp_driver_i2c esp_driver_tsens esp_driver_uart esp_driver_parlio
                   esp_driver_ledc esp_adc esp_eth esp_netif esp_http_server lwip)
