@@ -1881,14 +1881,15 @@ static void manyUnderFriends() {
                 if (p->ms >= *x.flown.begin()) at.insert(p->ms);
         return at == x.flown;
     };
-    for (const uint32_t end = w.now + 60000; w.now < end && !from();) w.run(100);
+    // 250 passes take half a minute, and twice that beside two others who call.
+    for (const uint32_t end = w.now + 120000; w.now < end && !from();) w.run(100);
     CHECK(from() && !x.t.station->dropped());
     x.find(x.b), x.press(x.b), x.agree();
     x.flown.clear();
     x.fly(gate::Station::kKept + 20);
     w.post(x.a, "do=take"), x.agree(&x.a);
     for (int i = 0; i < 20; ++i) x.flown.erase(x.flown.begin());
-    for (const uint32_t end = w.now + 60000; w.now < end && !from();) w.run(100);
+    for (const uint32_t end = w.now + 120000; w.now < end && !from();) w.run(100);
     CHECK(from() && x.t.station->dropped() == 20);
 }
 
@@ -1958,6 +1959,8 @@ static void anythingGoes(unsigned loss) {
         const uint32_t ms = x.agree();
         if (ms > most) most = ms;
         ++had[Three::uses(x.a) ? 0 : Three::uses(x.b) ? 1 : 2];
+        // Its owner's last press may still be on its way: no other is taken meanwhile.
+        for (const uint32_t end = w.now + 70000; w.now < end && has(w.get(x.a), "\"step\":\"stopping\"");) w.step();
         if (!Three::uses(x.a)) w.post(x.a, "do=take"), x.agree(&x.a);
         CHECK(Three::uses(x.a) && x.has(x.a));
         const auto everyOne = [&] {
