@@ -158,9 +158,9 @@ const tieQuiet = (text, act, id, off) => `<button type="button" class="tq" data-
 function tieWhose(t, off) {
   const asks = tieStep() === "forgetting", gone = !asks && !linkUp(tieLink(t)) && (t.use || !!followed && !isApart(t.id));
   return !t.mine ? tieRow(SHUT, esc(t.owner || "Somebody else"), "Owner", tieBtn("Stop using it", "forget", t.id, {off}))
-    : tieRow(SHUT, `${esc(ties.owner || "This dongle")} <button type="button" class="edit" data-tie="edit" data-id="owner" aria-label="Change the owner">${PEN}</button>`, "Owner") + (tieEdit === "owner" ? ownEdit() + tieQuiet(asks ? "Asking…" : gone ? "Forget this timer" : "Remove owner", gone ? "alone" : "forget", t.id, off) : tieSure?.act === "extra" ? ownExtra() : "");
+    : tieRow(SHUT, `${esc(ties.owner || "This dongle")} <button type="button" class="pen" data-tie="edit" data-id="owner" aria-label="Change the owner">${PEN}</button>`, "Owner") + (tieEdit === "owner" ? ownEdit() + tieQuiet(asks ? "Asking…" : gone ? "Forget this timer" : "Remove owner", gone ? "alone" : "forget", t.id, off) : tieSure?.act === "extra" ? ownExtra() : "");
 }
-const tieFacts = () => `<div class="facts xp ${flying() ? "old" : ""}">${linkFacts}</div>`, tieNamed = t => tieEdit === t.id ? tieForm(t.id, t.name || "", "The timer's name") : "", tiePen = t => `<button type="button" class="edit" data-tie="edit" data-id="${t.id}" aria-label="Rename">${PEN}</button>`;
+const tieFacts = () => `<div class="facts xp ${flying() ? "old" : ""}">${linkFacts}</div>`, tieNamed = t => tieEdit === t.id ? tieForm(t.id, t.name || "", "The timer's name") : "", tiePen = t => `<button type="button" class="pen" data-tie="edit" data-id="${t.id}" aria-label="Rename">${PEN}</button>`;
 function tieHero(t) {   // the only timer, or the one that anybody can use
   const L = st?.link, q = linkQuality(L), off = tieHeld() || tieBusy();
   const head = `<div class="hero"><div class="pb-top"><span class="pown">${tieMark()}<span>${t ? esc(tieName(t)) : "Timer"}</span>${t?.mine ? tiePen(t) : ""}</span>${t?.guest ? "" : `<b class="${q.cls}">${barsIcon(L?.up ? Math.min(q.to, q.from) : 0)}${q.word}</b>`}</div></div>${t ? tieNamed(t) : ""}`;

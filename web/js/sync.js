@@ -8,7 +8,7 @@ const syncName = id => tieName(tieOf(id));
 const pairOf = (a, b) => [a, b].sort().join(" "), sameKind = (a, b) => { const x = nowOf(a)?.board, y = nowOf(b)?.board; return !x || !y ? null : x === y; };
 const withTrig = (a, b) => prefs.syncTrig[pairOf(a, b)] ?? sameKind(a, b) === true;
 const overQuiet = (id, i) => within(id, () => { const f = floorOf(i), t = trigOf(i); return f == null || t == null ? null : t - f; });
-const arrow = icon(`<path d="M4 12h15M13 6l6 6-6 6"/>`, 14, 2.2, "ar"), oldNew = (a, b) => `<span class="on"><s>${a}</s>${arrow}<b>${b}</b></span>`;
+const arrow = icon(`<path d="M4 12h15M13 6l6 6-6 6"/>`, 14, 2.2, "ar"), oldNew = (a, b) => `<span class="oldnew"><s>${a}</s>${arrow}<b>${b}</b></span>`;
 const setSlot = (id, i, to, has) => ({about: "seat", body: () => slotForm(i, {...stateOf(id).slots[i], ...to()}), has});
 // What has to change on a timer for it to be as another: [{seat or null, what, show: old and new in HTML, about, body(), has(its state)}], in the
 // order it is written, null while one of them is still read. trig: with the triggers; those it cannot tell yet are left as they are.

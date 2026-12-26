@@ -44,12 +44,13 @@
 @container (max-width:520px){.pgrid{--cols:1!important}}
 .tile{container-type:inline-size;position:relative;text-align:left;border:1px solid var(--line);border-radius:16px;padding:18px 20px 16px;display:flex;flex-direction:column;gap:14px;overflow:hidden;background:var(--bg)}
 .t-head{display:flex;align-items:center;gap:10px;min-width:0;height:24px}
-/* the whole tile is a button; the channel on it, and the list of laps, lie above it. Without a name it asks for one */
+/* the whole card is a button; the channel on it, and the list of laps, lie above it, so nothing around those may fade: what is
+   faded is a layer of its own, and they would be under the button. Without a name it asks for one */
 .t-open{position:absolute;inset:0;z-index:1;border-radius:inherit;cursor:zoom-in} .t-open[aria-expanded=true]{cursor:zoom-out}
 .t-ch{position:relative;z-index:2;display:flex;align-items:center;gap:10px;min-width:0;height:100%;font:inherit;color:inherit;text-align:left} .t-ch::before{content:"";position:absolute;inset:-10px -8px}
 .t-head > b,.t-ch > b{font-size:17px;font-weight:600;letter-spacing:-.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .t-ch::after,.prow.open .who::after,.mini.open .t-head > b::after{content:"";flex:none;width:5px;height:5px;margin:-3px 2px 0 -2px;border-right:1.5px solid;border-bottom:1.5px solid;transform:rotate(45deg);opacity:.45} .mini.open .t-head > b::after{display:inline-block;margin:0 0 3px 8px}
 .t-ask{position:relative;z-index:2;display:flex;flex-wrap:wrap;gap:8px;min-height:38px} .t-ask .btn{flex:0 1 auto;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis} .t-ask .more{color:var(--ink-2)}
-.tile.open,.mini.open{border-color:color-mix(in srgb,var(--c) 55%,var(--line))} .away > :not(.t-open,.t-ask){opacity:.5}
+.tile.open,.mini.open{border-color:color-mix(in srgb,var(--c) 55%,var(--line))} .away > :not(.t-open,.t-ask,.t-head),.away > .t-head > *{opacity:.5}
 b > i{font-style:normal;font-weight:450;color:var(--ink-3)}
 @container (max-width:220px){.tile .t-head{gap:7px}} @container (max-width:210px){.tile .t-head b{font-size:15px}}
 :is(.tile,.mini).off > :not(.t-open,.t-head),.prow.off > :not(.pos,.pwho){opacity:.6} .prow.off .lst .dl{display:none}
@@ -98,8 +99,8 @@ li.struck b,.lapl li.struck .t{color:var(--ink-3);text-decoration:line-through}
 }
 /* the others, small under the large one */
 .minis{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;margin-top:12px} .minis:is([data-n="1"],[data-n="2"],[data-n="3"],[data-n="4"]){grid-template-columns:repeat(4,minmax(0,1fr))} .minis[data-n="5"]{grid-template-columns:repeat(5,minmax(0,1fr))} .minis[data-n="6"]{grid-template-columns:repeat(6,minmax(0,1fr))}
-.mini{container-type:inline-size;min-width:0;padding:11px 11px 14px;border:1px solid var(--line);border-radius:16px;background:var(--bg);text-align:left;cursor:zoom-in}
-.mini .t-head{flex-wrap:wrap;height:auto;gap:7px} .mini .t-head > b{order:1;flex:0 0 100%;font-size:13.5px} .mini .t-pos{font-size:12.5px}   /* the name has a line of its own */
+.mini{container-type:inline-size;position:relative;min-width:0;padding:11px 11px 14px;border:1px solid var(--line);border-radius:16px;background:var(--bg);text-align:left}
+.mini .t-head{display:grid;grid-template-columns:auto 1fr;height:auto;gap:7px} .mini .t-head > :is(b,.t-ch){grid-area:2/1/auto/-1;max-width:100%} .mini .t-head b{font-size:13.5px} .mini .t-ch{justify-self:start;height:auto} .mini .t-ch::before{inset:-6px} .mini .t-pos{font-size:12.5px}   /* the name has a line of its own */
 .mini > b{display:block;margin:3px 0 9px;font-size:27px;font-weight:600;letter-spacing:-.04em;line-height:1.1} .mini .pace{display:block;height:4px} .mini .pace .mark{top:-3px;bottom:-3px}
 @container (max-width:860px){.minis[data-n="7"]{grid-template-columns:repeat(4,minmax(0,1fr))}} @container (max-width:780px){.minis{grid-template-columns:repeat(4,minmax(0,1fr))!important}}
 .mini.hit{animation:flash 1.2s ease-out}

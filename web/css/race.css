@@ -76,7 +76,7 @@
 /* LiveTime holds the timer: said once above the panel */
 .lt{display:flex;align-items:center;gap:8px;margin:0;padding-top:20px;font-size:13px;color:var(--ink-2)}
 .lt i{width:6px;height:6px;border-radius:50%;background:var(--go)}
-#lbsub .cut{color:var(--stop);font-weight:600}
+#lbsub .missed{color:var(--stop);font-weight:600}
 .chs .note.lost{padding:0 18px 12px}
 .note.lost{margin:0;padding-top:20px}
 /* pilot sheet */
