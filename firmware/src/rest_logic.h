@@ -6,10 +6,10 @@
 // laptop, no LiveTime), no race running, and nothing for the set time
 // (hw::SavingSettings): no pass and no command. Any of those wakes it at
 // once. While it rests, the scan looks at every seat a few times a second
-// and wakes on a signal kWakeOverRssi above the seat's noise, or near its
-// pass threshold: a video transmitter turned on wakes it long before the
-// drone reaches the gate. While it listens for who flies, one on a channel that
-// no seat has wakes it too (who_flies.h).
+// and wakes on a signal kWakeOverRssi above the seat's noise, near its pass
+// threshold at one look: a video transmitter turned on wakes it long before
+// the drone reaches the gate. While it listens for who flies, one on a channel
+// that no seat has wakes it too (who_flies.h).
 #pragma once
 
 #include <stdint.h>
@@ -26,8 +26,12 @@ constexpr int kWakeLooks = 2;
 // approaching drone outruns it.
 constexpr int kNoiseCreep = 1;
 // Within this of where a seat's pass starts one look wakes it (wire units /
-// 4 = RSSI: detect.h kDefaultDrop).
+// 4 = RSSI: detect.h kDefaultDrop), if it is a signal: Auto can learn a level
+// just over the noise.
 constexpr int kNearThresholdRssi = 40;
+// Noise reads no higher than this. For the near threshold, where the reference
+// is not known yet or has crept up behind a drone that waits.
+constexpr int kNoiseMost = 160;
 
 // When to rest. step() every scan step; activity() for a pass or a command.
 class Policy {
@@ -63,7 +67,8 @@ public:
     // One reading of a seat; thresholdRssi is its pass threshold. True: wake.
     bool look(int seat, int rssi, int thresholdRssi) {
         if (seat < 0 || seat >= kSeats) return false;
-        if (rssi >= thresholdRssi - kNearThresholdRssi) return true;
+        const int noise = have_[seat] && noise_[seat] < kNoiseMost ? noise_[seat] : kNoiseMost;
+        if (rssi >= thresholdRssi - kNearThresholdRssi && rssi >= noise + kWakeOverRssi) return true;
         if (!have_[seat]) {
             have_[seat] = true;
             noise_[seat] = rssi;

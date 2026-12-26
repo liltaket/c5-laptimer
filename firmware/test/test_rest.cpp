@@ -110,6 +110,38 @@ static void nearThresholdWakes() {
     CHECK(!s.look(-1, 1023, kThreshold) && !s.look(rest::kSeats, 1023, kThreshold));
 }
 
+// A threshold in or just over the noise, as Auto learns from something faint
+// (seen on hardware: 177, with noise at 124) or a client sets: noise alone
+// does not wake it, from the first look on. A drone does, at one look.
+static void lowThresholdSleeps() {
+    const int spread[] = {17, 0, -30, 25, -10, 32, -32, 8, 30, -20};   // 4 dB peak to peak
+    const int noises[] = {112, 124, 148};
+    for (int noise : noises)
+        for (int threshold = noise - 40; threshold <= noise + 80; ++threshold)
+            for (int first = 0; first < 10; ++first) {
+                rest::Sentinel s;
+                s.reset();
+                bool woke = false;
+                for (int i = 0; i < 200; ++i) woke |= s.look(0, noise + spread[(first + i) % 10], threshold);
+                CHECK(!woke);
+                CHECK(s.look(0, noise + rest::kWakeOverRssi, threshold));
+            }
+}
+
+// There when the rest begins: a drone wakes it at the first look, with a low
+// threshold too, and one that waits just under a high one still does when it
+// comes on, however long it waited.
+static void droneAlreadyThere() {
+    rest::Sentinel s;
+    s.reset();
+    CHECK(s.look(0, 124 + 181, 177));
+    rest::Sentinel t;
+    t.reset();
+    const int waits = kThreshold - rest::kNearThresholdRssi - 1;
+    for (int i = 0; i < 4 * 600; ++i) CHECK(!t.look(0, waits, kThreshold));
+    CHECK(t.look(0, waits + 1, kThreshold));
+}
+
 // Each rest starts from scratch.
 static void resetForgets() {
     rest::Sentinel s;
@@ -175,6 +207,8 @@ int main() {
     transmitterWakes();
     slowApproachWakes();
     nearThresholdWakes();
+    lowThresholdSleeps();
+    droneAlreadyThere();
     resetForgets();
     printf("rest: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
