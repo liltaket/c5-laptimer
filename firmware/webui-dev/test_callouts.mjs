@@ -138,9 +138,9 @@ function published() {
 }
 published();
 async function until(what, f, ms = 15000) {
-  let why = "";
-  for (const t = Date.now(); Date.now() - t < ms; await sleep(100)) { const v = await Promise.resolve().then(f).catch(e => { why = e.message; }); if (v) return v; }
-  throw Error(`Timed out: ${what} ${why}`.trim());
+  let why = "", asked = 0, longest = 0;
+  for (const t = Date.now(); Date.now() - t < ms; await sleep(100)) { const from = Date.now(), v = await Promise.resolve().then(f).catch(e => { why = e.message; }); asked++; longest = Math.max(longest, Date.now() - from); if (v) return v; }
+  throw Error(`Timed out: ${what} ${why}`.trim() + (longest > 1000 ? ` (asked ${asked} times, one answer took ${(longest / 1000).toFixed(1)} s)` : ""));
 }
 
 // kind: ok, silent (no event at all), noend (starts, never ends), cut (fails after its start), fails (at once),
@@ -267,7 +267,7 @@ async function open(host, {kind = "ok", local = false, mock = 0, voice = true, p
   await until("the mock", () => fetch(`http://127.0.0.1:${MOCK + mock}/`).then(r => r.ok));
   await tab.go(url);
   if (!ready) { opened.getStore().push(tab); return {...tab, js, url, port: PORT + mock, put: (k, v) => tab.raw(`localStorage.setItem(${JSON.stringify(k)}, ${JSON.stringify(v)})`)}; }
-  await until("the page", () => js("!!st?.slots")).catch(e => { throw Error(`${e.message} ${errors}`); });
+  await until("the page", () => js("!!st?.slots")).catch(async e => { throw Error(`${e.message} ${errors} ${await Promise.race([js("JSON.stringify([document.readyState, Math.round(performance.now()), reachable, stale, refreshing, uploading, fault, loopSaid, !!st])").catch(e => e.message), sleep(5000).then(() => "the page is silent")])}`); });
   await js(LISTEN); await js("initialAudio.then(() => 1)");
   const page = {js, errors, stop: async () => { await js("window.loopWas ??= loop; loop = () => {}; 0"); await until("no question on its way", () => js("!refreshing")); await js("clearTimeout(loopT); 0"); }, go: () => js("loop = loopWas; loop(); 0"),   // it asks the timer nothing meanwhile
     heard: () => js("HEARD"), clear: () => js("HEARD.length = 0"),
