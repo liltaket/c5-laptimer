@@ -59,12 +59,7 @@ bool txForcedOff = false, rxForcedOn = false;
 bool asleep = false;
 }  // namespace
 
-// After a reset that is not an esp_restart(), such as the brownout detector's
-// or the USB port's, the Wi-Fi receiver still has the list of its buffers from
-// before. It writes what it hears there once esp_wifi_start() has turned the
-// PHY on, and that memory is somebody else's now. As ESP-IDF does before a
-// restart (esp_system_reset_modules_on_exit()).
-static void resetModem() {
+void resetModem() {
     modem_syscon_ll_reset_all(&MODEM_SYSCON);
     modem_lpcon_ll_reset_all(&MODEM_LPCON);
     SET_PERI_REG_MASK(PCR_MODEM_CONF_REG, PCR_MODEM_RST_EN);
@@ -72,7 +67,6 @@ static void resetModem() {
 }
 
 bool begin(int bwMode, void (*step)(const char*)) {
-    resetModem();
     esp_event_loop_create_default();
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     if (esp_wifi_init(&cfg) != ESP_OK) return false;
