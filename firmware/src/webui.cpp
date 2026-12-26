@@ -42,6 +42,7 @@
 #include "power.h"
 #include "saving.h"
 #include "saving_logic.h"
+#include "pass_ring.h"
 #include "power_logic.h"
 #include "race.h"
 #include "race_json.h"
@@ -61,15 +62,6 @@ constexpr unsigned kPasses = 512;         // kept for the page: a session of rou
 constexpr unsigned kPassesPerAnswer = 32;
 constexpr unsigned kCommands = 4;   // settings from the page waiting for the scan task
 constexpr unsigned kChanges = 4;     // pass finder changes from the page
-
-struct Pass {
-    uint32_t id;      // from 1 in each start (c5lt::bootId())
-    uint32_t atMs;    // the peak, in milliseconds since boot
-    uint16_t peak;
-    uint8_t slot;
-};
-
-
 
 struct Command {
     uint8_t size;   // 0: queueGuest(bytes[0])
@@ -92,8 +84,7 @@ std::atomic<uint32_t> changesQueued{0};   // pass finder changes, counted the sa
 uint32_t changesDrained = 0;              // scan task
 uint32_t changesShown = 0;                // under lock
 detect::Mode modeAsked;                   // under lock: the last one queued, while changes are not shown yet
-Pass* passes;            // ring, in begin()'s memory
-uint32_t nextPassId = 1;
+PassRing<kPasses>* passes;   // in begin()'s memory
 QueueHandle_t commands;
 QueueHandle_t changes;   // detect::Change, for the scan task
 bool changedDetect = false;   // scan task: publish at once
@@ -394,20 +385,13 @@ esp_err_t state(httpd_req_t* req) {
     }
     out.add("\"cmd\":{\"pending\":0,\"failed\":0,\"error\":null},\"passes\":[");
     Pass list[kPassesPerAnswer];
-    unsigned count = 0;
-    uint32_t last = since < 0 ? 0 : (uint32_t)since;
+    uint32_t last = since < 0 ? 0 : (uint32_t)since, first = 0;
     portENTER_CRITICAL(&lock);
-    if (passes) {
-        uint32_t first = last + 1, oldest = nextPassId > kPasses ? nextPassId - kPasses : 1;
-        if (first < oldest) first = oldest;
-        for (uint32_t id = first; id < nextPassId && count < kPassesPerAnswer; ++id) list[count++] = passes[id % kPasses];
-        if (count) last = list[count - 1].id;
-        else if (last >= nextPassId) last = nextPassId - 1;   // a page from an earlier start
-    }
+    const unsigned count = passes ? passes->after(last, list, kPassesPerAnswer, &first, &last) : 0;
     portEXIT_CRITICAL(&lock);
     for (unsigned i = 0; i < count; ++i)
         out.add("%s{\"n\":%lu,\"boot\":%u,\"id\":%lu,\"seat\":%u,\"ms\":%lu,\"peak\":%u%s}",
-                i ? "," : "", (unsigned long)list[i].id, boot, (unsigned long)list[i].id, list[i].slot,
+                i ? "," : "", (unsigned long)(first + i), boot, (unsigned long)(first + i), list[i].slot,
                 (unsigned long)list[i].atMs, laprf::levelOf(list[i].peak), list[i].peak & laprf::kDoubt ? ",\"doubt\":1" : "");
     out.add("],\"next\":%lu}", (unsigned long)last);
     return out.finish();
@@ -683,7 +667,7 @@ void begin() {
     // In LP RAM when it has room: none of this feeds DMA, and the main
     // SRAM's DMA-capable heap is what Ethernet runs short of.
     struct Memory {
-        Pass passes[kPasses];
+        PassRing<kPasses> passes;
         StaticQueue_t queue;
         uint8_t commands[kCommands * sizeof(Command)];
         StaticQueue_t changeQueue;
@@ -693,7 +677,7 @@ void begin() {
     };
     Memory* m = (Memory*)heap_caps_calloc_prefer(1, sizeof(Memory), 2, MALLOC_CAP_RTCRAM, MALLOC_CAP_8BIT);
     if (m) {
-        passes = m->passes;
+        passes = new (&m->passes) PassRing<kPasses>;
         wall = new (&m->wall) walltime::Clock;
         commands = xQueueCreateStatic(kCommands, sizeof(Command), m->commands, &m->queue);
         changes = xQueueCreateStatic(kChanges, sizeof(detect::Change), m->changes, &m->changeQueue);
@@ -833,13 +817,7 @@ bool queueGuest(bool on) {
 void pass(uint8_t slot, uint64_t peakMonoUs, uint16_t peak) {
     if (slot >= kSlots) return;
     portENTER_CRITICAL(&lock);
-    if (passes) {
-        Pass& p = passes[nextPassId % kPasses];
-        p.id = nextPassId++;
-        p.slot = slot;
-        p.atMs = (uint32_t)(peakMonoUs / 1000);
-        p.peak = peak;
-    }
+    if (passes) passes->add({(uint32_t)(peakMonoUs / 1000), peak, slot});
     portEXIT_CRITICAL(&lock);
     leds::pass(slot);
 }

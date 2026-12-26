@@ -39,6 +39,7 @@ it on every push.
 | `test_signals.cpp` | what the LEDs and buzzer show (`signals.cpp`) |
 | `test_led_wire.cpp` | the LED data line's bit times (`led_wire.h`) |
 | `test_hw.cpp` | the `/api/hw` JSON and test requests (`hw_json.cpp`) |
+| `test_pass_ring.cpp` | the latest passes for the page: their numbers, and what is left when there are more than room for |
 | `test_wall_time.cpp` | the time of day: which source is trusted, for how long, and `/api/time` |
 | `test_ntp.cpp` | the time server's answers, when it is asked, and the time held in between (`ntp_logic.cpp`) |
 | `test_lap_store.cpp` | the laps on flash (`lap_store.cpp`): power lost at any write, bad blocks, wear, clearing |
