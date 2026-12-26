@@ -503,6 +503,10 @@ class Board:
         if quiet:
             self.sim_ms = to_ms
             return
+        # Nobody has asked for a while: what was flown before the last minute and a half is left out, as when it starts. To
+        # work out all of it takes longer than a page waits for an answer: 5 s after 18 minutes, and more on a slow computer.
+        if to_ms - self.sim_ms > 120_000:
+            self.sim_ms, self.crossing = to_ms - 90_000, [None] * SEATS
         while self.sim_ms < to_ms:
             self.sim_ms += SCAN_MS
             t = self.sim_ms / 1000
