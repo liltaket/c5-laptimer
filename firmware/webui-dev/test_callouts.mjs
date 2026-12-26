@@ -2853,6 +2853,18 @@ const TESTS = {
     const times = await t.js("TIMES"), tone = times.findLastIndex(x => x[0] === "tone");
     same("the call for auto-start", times[tone - 2][0], "In less than 2."); inTime(times.slice(tone - 2, tone + 1), 2);
   },
+  async "practice: the name on a card opens who flies there, whether the drone flies, has landed or its channel is off"() {
+    const t = await people("nametap", "?mode=practice&quiet"); await t.phone(1300, 900);
+    await t.js(`{ ["Ann", "Bo", "Cy"].forEach((name, i) => sit(addPerson(name).id, i)); st.air.heard = [{mhz: slotsNow()[0].mhz, db: 60, ago: 0, since: Math.round(timerNow()) - 60000, also: []}]; st.slots[2].on = false; flownOf = null; tickPractice(true); 0 }`);
+    const names = [["Ann", "flies", "0"], ["Bo", "has landed", "1"], ["Cy", "is off", "2"]], title = () => t.js(`document.querySelector("#psheet .sh-head > b")?.textContent ?? ""`);
+    const each = async (kind, list) => { for (const [name, state, seat] of list) {
+      const b = `.${kind} [data-who="${seat}"]`; await t.touch(b).catch(e => { throw new Error(`${name}, who ${state}, ${kind}: ${e.message}`); }); await until(`who flies on ${name}'s channel`, async () => await title() === name);
+      await t.js(`closeSheet(); 0`); same(`${name}: a hand over it`, await t.js(`(() => { const r = document.querySelector('${b}').getBoundingClientRect(); return getComputedStyle(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)).cursor; })()`), "pointer");
+    } };
+    same("one flies, one has landed, one is off", await t.js(`[...document.querySelectorAll(".tile")].map(e => [e.classList.contains("away"), e.classList.contains("off")].join())`), ["false,false", "true,false", "true,true"]);
+    await each("tile", names); await t.touch(".tile .t-open"); await until("Ann large", () => t.js(`document.querySelectorAll(".mini").length === 2`)); await sleep(400); await each("mini", names.slice(1));
+    await t.touch(".mini .t-open"); await until("the small card itself takes the large one's place", () => t.js(`document.querySelector(".tile .t-ch b").textContent === "Bo" && document.querySelectorAll(".mini").length === 2`)); same("nothing went wrong", t.errors, []);
+  },
   async "people: a name chosen in Practice takes the laps already flown, and a new channel moves the person"() {
     const t = await people("who", "?mode=practice&quiet"), laps = () => t.js(`Object.fromEntries([...flown()].map(([k, l]) => [profile(k) ? nameOf(k) : k, l.filter(x => x.lap).length]))`);
     await t.fly(0, [30000, 20000, 10000]); same("nobody yet", await laps(), {s0: 2});

@@ -70,17 +70,18 @@ function pilotEl(p, kind) {
   const open = !p.id && !p.left, ask = open && kind === "tile" ? askNames(p) : "", sig = `${kind}|${p.name}|${p.seat}|${p.mhz}|${!!p.left}|${ask}`;
   let el = pEls.get(p.key); if (el && el.dataset.sig === sig) return el;
   const name = open ? UNKNOWN_CUT : showName(p), key = esc(p.key), ch = chip(p.seat, p.mhz), plain = esc(p.name);
-  el = document.createElement(kind === "tile" ? "div" : "button"); el.dataset.sig = sig; el.style.cssText = hue(p.seat);
-  el.className = `${kind}${open ? " open" : ""}`; if (kind !== "tile") { if (open) el.dataset.who = p.seat; else el.dataset.pseat = p.key; }
+  el = document.createElement(kind === "prow" ? "button" : "div"); el.dataset.sig = sig; el.style.cssText = hue(p.seat);
+  el.className = `${kind}${open ? " open" : ""}`; if (kind === "prow") { if (open) el.dataset.who = p.seat; else el.dataset.pseat = p.key; }
+  const who = (ch, is = `${ch}<b>${name}</b>`) => p.id && !p.left ? `<button class="t-ch" data-who="${p.seat}" aria-label="${plain}: who flies on ${label(p.mhz)}">${is}</button>` : is;
   const pace = `<span class="pace" data-f="pace"><i class="fill"></i><i class="past"></i><i class="mark"></i></span>`;
   el.innerHTML = kind === "tile"
     ? `<button class="t-open" data-pseat="${key}"></button>
-      <span class="t-head">${p.id && !p.left ? `<button class="t-ch" data-who="${p.seat}" aria-label="${plain}: who flies on ${label(p.mhz)}">${ch}<b>${name}</b></button>` : `${ch}<b>${name}</b>`}<span class="t-pos t" data-f="pos"></span></span>
+      <span class="t-head">${who(ch)}<span class="t-pos t" data-f="pos"></span></span>
       <span class="t-main"><span class="t-big"><b class="t" data-f="last"></b><span class="dl t" data-f="dl"></span></span></span>
       ${pace}<span class="legs" data-f="legs"></span>
       ${open ? `<div class="t-ask" role="group" aria-label="Who is on ${label(p.mhz)}?">${ask}</div>` : `<span class="t-foot"><span>Laps<b class="t" data-f="n"></b></span><span class="t-bst">Best<b class="t" data-f="best"></b></span><span class="t-more">Average<b class="t" data-f="avg"></b></span><span class="t-more t-row">3 in a row<b class="t" data-f="best3"></b></span><span class="t-cur">This lap<b class="t run" data-f="cur"></b></span></span>`}
       <ol class="t-laps t" data-f="laps" tabindex="0" aria-label="${plain}'s laps, the latest first"></ol>`
-    : kind === "mini" ? `<span class="t-head">${ch}<b>${name}</b><span class="t-pos t" data-f="pos"></span></span><b class="t" data-f="last"></b>${pace}`
+    : kind === "mini" ? `<button class="t-open" ${open ? `data-who="${p.seat}" aria-label="${plain}: who flies on ${label(p.mhz)}"` : `data-pseat="${key}"`}></button><span class="t-head">${ch}${who("")}<span class="t-pos t" data-f="pos"></span></span><b class="t" data-f="last"></b>${pace}`
     : `<span class="pos t" data-f="pos"></span>
       <span class="pwho"><span class="who">${ch}<b>${name}</b></span><span class="spark" data-f="spark"></span></span>
       <span class="n t run" data-f="cur"></span>
@@ -241,7 +242,7 @@ function fillParts(parts, v, box, fresh) {
     for (const r of list) {
       const was = pSeen.get(r.p.key), el = pEls.get(r.p.key), open = el.querySelector(".t-open"); pSeen.set(r.p.key, r.lastAt);
       fillPilot(el, r, !fresh && was !== undefined && was !== r.lastAt);
-      if (open) { open.hidden = v.rows.length === 1 || el.classList.contains("open"); open.setAttribute("aria-expanded", !!zoomed); open.setAttribute("aria-label", zoomed ? `${r.p.name}: show everyone` : `${r.p.name}: enlarge`); }
+      const large = kind === "tile" && !!zoomed; if (open && !el.matches(".mini.open")) { open.hidden = v.rows.length === 1 || el.classList.contains("open"); open.setAttribute("aria-expanded", large); open.setAttribute("aria-label", `${r.p.name}: ${large ? "show everyone" : "enlarge"}`); }
     }
   }
 }
