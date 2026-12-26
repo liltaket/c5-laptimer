@@ -1,52 +1,49 @@
-// The way back from Spotify (return/): a Worker of its own with files only, in the account of ~/.config/c5-laptimer/cloud.json. It
-// touches no other server there, and the address is c5-laptimer-return.<the account's subdomain>.workers.dev.
-//   node tools/return.mjs <account id>             try it here, deploy this commit, and compare what the address serves with it
-//   node tools/return.mjs <account id> --remove    the Worker and its address go. Nothing is stored there, so nothing is lost
-// --dry-run: changes nothing. Needs `npx wrangler login`.
+// The way back from Spotify (return/site/) on GitHub Pages, in the folder return/ of the branch gh-pages. That branch has a history of
+// its own, and whatever else lies on it is left alone.
+//   node tools/return.mjs --publish    try it here, put this commit's files there, and compare what the address serves with them
+//   node tools/return.mjs --remove     the page goes. If nothing else is on the branch, the branch goes and Pages is turned off
+// --dry-run: changes nothing on GitHub. Needs `gh auth login`.
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
 
-const say = text => { console.error(text); process.exit(1); }, here = new URL("..", import.meta.url).pathname, bin = join(here, "node_modules/.bin/wrangler");
-const [account = "", ...options] = process.argv.slice(2), dry = options.includes("--dry-run"), remove = options.includes("--remove");
-if (!/^[0-9a-f]{32}$/.test(account) || options.some(o => !["--dry-run", "--remove"].includes(o))) say("node tools/return.mjs <account id> [--remove] [--dry-run]");
-const file = join(homedir(), ".config/c5-laptimer/cloud.json"); let home;
-try { home = JSON.parse(readFileSync(file, "utf8")); } catch (e) { say(`Which account is meant must be in ${file} first: ${e.message}`); }
-if (account !== home.account) say(`Account ${account} is not the one in ${file} (${home.name}). Nothing was done.`);
-const under = /^[a-z0-9-]+\.([a-z0-9-]+\.workers\.dev)$/.exec(home.address)?.[1]; if (!under) say(`The address in ${file} is not at workers.dev. Nothing was done.`);
-const worker = "c5-laptimer-return", site = `https://${worker}.${under}`, OURS = "The way back, commit ";
-
-const out = mkdtempSync(join(tmpdir(), "return-")); process.on("exit", () => rmSync(out, {recursive: true, force: true}));
-const env = {...process.env, CI: "false", CLOUDFLARE_ACCOUNT_ID: account}, git = (...a) => execFileSync("git", ["-C", here, ...a], {encoding: "utf8"}).trim();
-const run = (cmd, a, cwd = out) => { console.log(`\n$ ${cmd === bin ? "wrangler" : cmd} ${a.join(" ")}`); const r = spawnSync(cmd, a, {cwd, env, stdio: ["ignore", "inherit", "inherit"]}); if (r.status !== 0) say(`\nStopped: ${cmd} ${a[0]} failed (${r.error?.message ?? r.status ?? r.signal}).`); };
-/** What Cloudflare says. null: there is no such server. */
-function ask(...a) {
-  const r = spawnSync(bin, a, {cwd: out, env, encoding: "utf8"}); if (r.status === 0) return JSON.parse(r.stdout);
-  if (/code: (10007|10090)/.test(r.stdout + r.stderr)) return null;
-  return say(`Cloudflare did not answer wrangler ${a.join(" ")}:\n${r.stderr || r.stdout}\nNothing was done.`);
+const REPO = "liltaket/c5-laptimer", BRANCH = "gh-pages", SITE = "https://liltaket.github.io/c5-laptimer/return/", KEEP = ".nojekyll";
+const say = text => { console.error(text); process.exit(1); }, here = new URL("..", import.meta.url).pathname, args = process.argv.slice(2);
+const dry = args.includes("--dry-run"), what = args.filter(a => a !== "--dry-run").join(" ");
+if (!["--publish", "--remove"].includes(what)) say("node tools/return.mjs --publish | --remove [--dry-run]");
+const call = (cmd, a, input) => execFileSync(cmd, a, {cwd: here, encoding: "utf8", input, stdio: ["pipe", "pipe", "inherit"]}).trim(), git = (...a) => call("git", a);
+const shown = (cmd, ...a) => { console.log(`\n$ ${cmd} ${a.join(" ")}`); if (dry) return console.log("(not done)"); const r = spawnSync(cmd, a, {cwd: here, stdio: ["ignore", "inherit", "inherit"]}); if (r.status !== 0) say(`\nStopped: ${cmd} ${a[0]} failed (${r.error?.message ?? r.status ?? r.signal}).`); };
+/** What GitHub says of Pages here. null: it is off. */
+function pages() {
+  const r = spawnSync("gh", ["api", `repos/${REPO}/pages`], {encoding: "utf8"}); if (r.status === 0) return JSON.parse(r.stdout);
+  return /HTTP 404/.test(r.stderr) ? null : say(`GitHub did not answer: ${r.stderr || r.error?.message}\nNothing was done.`);
 }
-const seen = ask("whoami", "--json").accounts?.find(a => a.id === account);
-if (seen?.name !== home.name) say(`Account ${account} is called "${seen?.name}", not "${home.name}" as in ${file}. Nothing was done.`);
-const now = ask("deployments", "list", "--json", "--name", worker)?.at(-1), message = now?.annotations?.["workers/message"] ?? "";
-console.log(`Account: ${seen.name} (${account})\nServer:  ${worker}\nRuns:    ${now ? message || "something without a name" : "nothing yet"}`);
-if (now && !message.startsWith(OURS)) say(`The ${worker} there was not put there by this command. Nothing was done.`);
+const url = `https://github.com/${REPO}`, tip = git("ls-remote", url, `refs/heads/${BRANCH}`).split("\t")[0];
+if (tip) git("fetch", "--quiet", "--no-tags", url, tip);
+const now = pages(), has = tip ? git("ls-tree", "--full-tree", tip).split("\n") : [], others = has.filter(l => ![KEEP, "return"].includes(l.split("\t")[1])), there = has.find(l => l.endsWith("\treturn"));
+console.log(`Address: ${SITE}\nBranch:  ${tip ? `${BRANCH} at ${tip.slice(0, 12)}, with ${has.map(l => l.split("\t")[1]).join(", ")}` : `no ${BRANCH} yet`}\nPages:   ${now ? `on, from ${now.source?.branch}${now.source?.path}` : "off"}`);
+if (now && (now.build_type !== "legacy" || now.source.branch !== BRANCH || now.source.path !== "/")) say(`Pages does not come from ${BRANCH}/. Nothing was done.`);
 
-const wait = async (what, right) => { for (let n = 0, until = Date.now() + 600_000; n < 3;) { n = await right().catch(() => false) ? n + 1 : 0; if (Date.now() > until) say(`${site}: ${what} is not so after ten minutes. Look in Cloudflare's dashboard.`); if (n < 3) await new Promise(r => setTimeout(r, n ? 1000 : 3000)); } };
-const get = path => fetch(site + path, {signal: AbortSignal.timeout(10000), cache: "no-store"});
-if (remove) {
-  if (!now) say("There is nothing to remove.");
-  run(bin, ["delete", worker, ...(dry ? ["--dry-run"] : [])]);
-  if (!dry) { await wait("nobody there", async () => (await get("/return.js")).status === 404); console.log(`\nNobody is at ${site} any more.`); }
+const get = async path => fetch(new URL(path, SITE), {signal: AbortSignal.timeout(10000), cache: "no-store"});
+/** GitHub's own copies live for ten minutes. */
+const wait = async (text, right) => { for (let n = 0, until = Date.now() + 1200_000; n < 3;) { n = await right().catch(() => false) ? n + 1 : 0; if (Date.now() > until) say(`${SITE}: ${text} is not so after twenty minutes. Look at Settings, Pages on GitHub.`); if (n < 3) await new Promise(r => setTimeout(r, n ? 1000 : 5000)); } };
+/** A commit on the branch with these lines in its top folder. The push takes it only if the branch is still where it was. */
+const put = (lines, message) => { const c = git("commit-tree", call("git", ["mktree"], lines.join("\n") + "\n"), ...(tip ? ["-p", tip] : []), "-m", message); shown("git", "push", `--force-with-lease=refs/heads/${BRANCH}:${tip}`, url, `${c}:refs/heads/${BRANCH}`); return c; };
+
+if (what === "--remove") {
+  if (!there) say("There is nothing to remove.");
+  if (others.length) put(has.filter(l => l !== there), "Remove the page that brings people back from Spotify");
+  else { if (now) shown("gh", "api", "--method", "DELETE", `repos/${REPO}/pages`); shown("git", "push", `--force-with-lease=refs/heads/${BRANCH}:${tip}`, url, `:refs/heads/${BRANCH}`); }
+  if (!dry) { await wait("nobody there", async () => (await get("return.js")).status === 404 && (await get("")).status === 404); console.log(`\nNobody is at ${SITE} any more.`); }
 } else {
-  if (git("status", "--porcelain", "--", ".")) say("Commit first: what runs must be what a commit says.");
-  const commit = git("rev-parse", "--short=12", "HEAD"); run("node", ["test/return.mjs"], here);
-  execFileSync("git", ["-C", git("rev-parse", "--show-toplevel"), "archive", "--output", join(out, "return.tar"), `${commit}:${git("rev-parse", "--show-prefix")}return`]); execFileSync("tar", ["-xf", "return.tar"], {cwd: out});
-  run(bin, ["deploy", "--config", "wrangler.jsonc", "--strict", "--tag", commit, "--message", OURS + commit, ...(dry ? ["--dry-run"] : [])]);
+  if (git("status", "--porcelain", "--", ".")) say("Commit first: what is put out must be what a commit says.");
+  const commit = git("rev-parse", "--short=12", "HEAD"), tree = git("rev-parse", `${commit}:${git("rev-parse", "--show-prefix")}return/site`), files = git("ls-tree", "--full-tree", "--name-only", tree).split("\n");
+  const test = spawnSync("node", ["test/return.mjs"], {cwd: here, stdio: ["ignore", "inherit", "inherit"]}); if (test.status !== 0) say("\nStopped: the test failed. Nothing was done.");
+  if (there?.includes(tree)) console.log(`\nThe branch has the files of ${commit} already.`);
+  else { const c = put([`100644 blob ${call("git", ["hash-object", "-w", "--stdin"], "")}\t${KEEP}`, `040000 tree ${tree}\treturn`, ...others], "Put out the page that brings people back from Spotify"); console.log(`\nOn the branch, as ${c.slice(0, 12)}:\n${git("ls-tree", "--full-tree", "-r", c)}`); }
+  if (!now) shown("gh", "api", "--silent", "--method", "POST", `repos/${REPO}/pages`, "-f", "build_type=legacy", "-f", `source[branch]=${BRANCH}`, "-f", "source[path]=/");
   if (!dry) {
-    const files = [["/", "index.html"], ["/return.js", "return.js"], ["/return.css", "return.css"]].map(([path, name]) => [path, readFileSync(join(out, "site", name), "utf8")]);
-    const policy = /Content-Security-Policy: (.+)/.exec(readFileSync(join(out, "site/_headers"), "utf8"))[1];
-    await wait(`commit ${commit}`, async () => { for (const [path, text] of files) { const r = await get(path); if (!r.ok || r.headers.get("content-security-policy") !== policy || await r.text() !== text) return false; } return true; });
-    console.log(`\n${site}/ serves commit ${commit}.`);
+    const as = files.map(f => [f === "index.html" ? "" : f, execFileSync("git", ["cat-file", "blob", `${tree}:${f}`], {cwd: here})]);
+    await wait(`commit ${commit}`, async () => { for (const [path, bytes] of as) { const r = await get(path); if (!r.ok || !Buffer.from(await r.arrayBuffer()).equals(bytes)) return false; } return true; });
+    if (!pages()?.https_enforced) say(`${SITE} serves commit ${commit}, but http is not sent on to https. Tick Enforce HTTPS under Settings, Pages.`);
+    console.log(`\n${SITE} serves commit ${commit}.`);
   }
 }

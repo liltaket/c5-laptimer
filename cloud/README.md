@@ -84,7 +84,7 @@ counts it as a best lap.
 ## The way back from Spotify
 
 Somebody who connects the timer's page to Spotify is sent back by Spotify, and only to an https address. The timer's page is http. So
-`return/` is a page on an address of its own that sends them on. It is files only: nothing runs and nothing is stored there.
+`return/` is a page on GitHub Pages that sends them on: `https://liltaket.github.io/c5-laptimer/return/`. It is files only, and stores nothing.
 
 - It takes `?code=…&state=<host>~<random>`, or `?error=…` with the same `state`, and goes to `http://<host>/#spotify?code=…&state=…`. What
   comes after `#` is sent to no server.
@@ -93,15 +93,19 @@ Somebody who connects the timer's page to Spotify is sent back by Spotify, and o
 - The timer's page makes `state`, and must check that what comes back is its own. The code is worth nothing without the PKCE verifier,
   which stays in that page.
 - The page also holds the privacy text that is to be shown before somebody connects.
+- GitHub Pages takes no headers from us. The content policy, no-referrer and noindex are `<meta>` in the page. What a `<meta>` cannot say:
+  - `frame-ancestors`: the script stops when the page is inside another one. It shows nothing worth stealing and has nothing to press.
+  - `no-store`: a browser may keep the page for ten minutes, under the address with the code. The history keeps that address anyway.
 - The address goes into each person's app at Spotify as Redirect URI, letter for letter. So it must not change.
 
 ```
-npm run return -- <account id>              # try it here, deploy this commit, and compare what the address serves with it
-npm run return -- <account id> --remove     # the page and its address go; nothing is stored there
+npm run return -- --publish     # try it here, put this commit's files on the branch gh-pages, and compare what the address serves with them
+npm run return -- --remove      # the page goes
 ```
 
-It uses the account in `~/.config/c5-laptimer/cloud.json`, and the address is `c5-laptimer-return.<subdomain>.workers.dev`. Not the
-server's address: that one is not to be guessed, and this one stands in the timer's page. `--dry-run` changes nothing.
+`--dry-run` changes nothing on GitHub. It needs `gh auth login`. The branch `gh-pages` has a history of its own and holds `.nojekyll` and `return/`,
+nothing else of this repository. Whatever more lies there, such as a front page, is left alone. The first time Pages is turned on for
+that branch, and with the last page gone it is turned off.
 
 ## For the timer's page
 
