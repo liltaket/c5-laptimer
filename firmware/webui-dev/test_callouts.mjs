@@ -1484,6 +1484,13 @@ const TESTS = {
     await t.js("window.old = 1; setTimeout(() => location.reload(), 0)"); await until("the page again", async () => await t.js("!window.old && !!st?.slots").catch(() => false)); same("after", await n(), 300);
     same("no race session of it", await t.js("archived().length"), 0);
   },
+  async "power: Power saving says why a timer on outside power stays awake, and nothing where it is not known"() {
+    const i = serve("--gate"), t = await open("staysawake", {mock: i}), mock = x => fetch(`http://127.0.0.1:${MOCK + i}/mock/${x}`, {method: "POST"}); await until("the timer", () => t.js("online() && !!power() && !!setNow('saving')"));
+    await t.js(`prefs.expert = true; location.hash = "settings"; 0`); await until("Settings", () => t.js(`!!$("restnote")`)); const says = want => until(want, () => t.js(`$("restnote").textContent === ${JSON.stringify(want)}`), 6000), QUIET = "Without a race, pass or command.";
+    await mock("power?source=usb"); await says("On USB power: it stays awake."); await mock("power?source=poe"); await says("On PoE: it stays awake."); await mock("power?source=battery"); await says(QUIET);
+    await mock("power?source=usb"); await says("On USB power: it stays awake."); const now = (js, what, want) => t.js(`(() => { ${js}; renderSaving(); return $("restnote").textContent; })()`).then(x => same(what, x, want));
+    await now("st.timer.power.source = null", "not told", QUIET); await now("st.timer.power = null", "no power told of", QUIET); await now(`st.timer.power = {source: "usb"}; st.timer.saving.rest_min = 10`, "beside a time set elsewhere", "Now 10 min, set elsewhere. On USB power: it stays awake."); await now("st.timer.saving = {...st.timer.saving, rest_min: 5, rest: false}", "rest is off", QUIET); same("no fault", t.errors, []);
+  },
   async "power: the battery tells which mode the timer is in, and never one it has not told"() {
     const i = serve("--gate"), t = await open("mode", {mock: i}), mock = x => fetch(`http://127.0.0.1:${MOCK + i}/mock/${x}`, {method: "POST"}); await until("the timer", () => t.js("online() && !!power() && st.timer.resting != null"));
     // [mode, its word in the corner, in the panel and on its page or "", the marks of all three rings, a warning about power]

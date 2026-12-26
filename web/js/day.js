@@ -114,7 +114,8 @@ function renderSaving() {
   $("savrare").hidden &&= s.looks_per_s === 4 && s.gps_sleep !== false && s.eth_off !== false;   // nobody needs to change these: they are here to be put back
   document.querySelectorAll("[data-restmin],[data-looks]").forEach(b => b.disabled = !live || !s.rest);
   segKnob("restseg", `[data-restmin="${s.rest_min}"]`); segKnob("lookseg", `[data-looks="${s.looks_per_s}"]`);
-  $("restnote").textContent = !REST_MINS.includes(s.rest_min) ? `Now ${s.rest_min} min, set elsewhere.` : resting() ? "Resting now." : "Without a race, pass or command.";
+  const cable = live && s.rest && {usb: "On USB power: it stays awake.", poe: "On PoE: it stays awake."}[power()?.source];
+  $("restnote").textContent = [REST_MINS.includes(s.rest_min) ? "" : `Now ${s.rest_min} min, set elsewhere.`, cable || ""].filter(Boolean).join(" ") || (resting() ? "Resting now." : "Without a race, pass or command.");
   $("looksnote").textContent = !LOOKS.includes(s.looks_per_s) ? `Now ${s.looks_per_s} a second, set elsewhere.` : "More notices a video transmitter sooner, fewer saves more.";
   sayWay("savsending", "saving");
 }
