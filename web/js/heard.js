@@ -25,7 +25,7 @@ function nearTwo(on) {
   const all = on.toSorted((a, b) => a.mhz - b.mhz), k = all.findIndex((x, k) => k && x.mhz !== all[k - 1].mhz && x.mhz - all[k - 1].mhz < NEAR_MHZ);
   return k < 0 ? null : [all[k - 1], all[k]];
 }
-const nearSay = two => `<b>${two.map(x => label(x.mhz)).join(" and ")}</b> are heard as one. Turn one off`;
+const nearSay = two => `<b>${two.map(x => label(x.mhz)).join(" and ")}</b> are heard as one.`;
 // The passes a strong drone set off beside its own channel, on seats without a name: nearly all of a seat's come at the
 // moment of somebody else's, within 0.7 s: each seat finds the middle of a broad pass by itself. Those while somebody was
 // heard there are real.

@@ -45,7 +45,7 @@ function renderChannels() {
   morph(box, `<div class="chs"><div class="chs-head"><b><span class="t">${draft.filter(d => d.on).length}</span> of 8<span class="long"> channels</span> on</b>
     <div class="btns"><button class="btn" data-act="discard" ${any}>Discard</button><button class="btn dark ${chSending ? "busy" : ""}" data-act="savech" ${same.length ? "disabled" : any}>${chSending ? "Sending…" : "Send to timer"}</button></div></div>
     <div>${chSending ? "" : lostLine("seat")}
-    ${same.length ? `<p class="clashnote" role="alert">${same.join(" and ")} ${same.length > 1 ? "are" : "is"} on more than once. The timer cannot tell those pilots apart: move one of them.</p>` : near ? `<p class="clashnote near" role="status">${nearSay(near)}.</p>` : ""}</div>
+    ${same.length ? `<p class="clashnote" role="alert">${same.join(" and ")} ${same.length > 1 ? "are" : "is"} on more than once. The timer cannot tell those pilots apart: move one of them.</p>` : near ? `<p class="clashnote near" role="status">${nearSay(near)} Turn one off.</p>` : ""}</div>
     <div class="ch colh" aria-hidden="true"><span></span><span></span><span></span><span>Channel, MHz</span></div>
     ${draft.map((d, i) => `<div class="ch ${d.on ? "" : "off"} ${seatClash(i) ? "clash" : dirty[i] ? "dirty" : ""}">
       ${sw(d.on, `data-chon="${i}"`, `Channel ${i + 1} on`)}

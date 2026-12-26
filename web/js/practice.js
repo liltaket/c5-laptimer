@@ -190,7 +190,7 @@ function nearOffer() {
   if (racing() || seatWay || st.timer?.laprf?.client) return "";
   const host = hostSeats() || [], two = nearTwo(slotsNow().flatMap(({on, mhz}, i) => on ? [{i, mhz}] : [])); if (!two) return "";
   const silent = two.filter(x => !hereNow(x.i)), can = (silent.length === 1 ? silent : two).filter(x => !host.includes(x.i));
-  return `${nearSay(two)}${can.length ? ":" : "."} ${can.map(x => `<button class="lnk" data-chanoff="${x.i}" aria-label="Turn off ${label(x.mhz)}" ${online() ? "" : "disabled"}>${label(x.mhz)} off</button>`).join("")}`;
+  return `${nearSay(two)} ${can.map(x => `<button class="lnk" data-chanoff="${x.i}" ${online() ? "" : "disabled"}>Turn ${label(x.mhz)} off</button>`).join(" ")}`;
 }
 // One pilot large, with all their laps, and the others small below; the same pilot again: everyone alike.
 function zoomPilot(key) {
