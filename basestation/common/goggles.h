@@ -22,7 +22,9 @@
 //
 //   GET  /api/goggles   {"row","min_lap","max_lap" (ms), "pilots":[ids that
 //                       have a UID], "seats":[8 ids or null],
-//                       "radio":{"on","sent","answered","error"}}
+//                       "silent":[ids], "radio":{"on","sent","answered","error"}}
+//                       silent: nobody acknowledged their last kSilentTexts
+//                       texts or anything since, so the goggles did not get them.
 //                       answered counts the packets some receiver with the
 //                       address acknowledged: a radio's Backpack bound to the
 //                       same phrase does too, so it is not proof the goggles
@@ -76,6 +78,7 @@ constexpr uint32_t sendUntilMs(uint32_t pollMs) {
 constexpr uint32_t kShowMs = 5000;        // on the screen
 constexpr uint32_t kLateMs = 5000;        // a lap that comes later than this after its pass is not shown
 constexpr unsigned kSends = 2;            // each text and each clear, in different polls
+constexpr unsigned kSilentTexts = 2;      // so many without an answer: the goggles are silent
 constexpr uint32_t kClockEveryMs = 10 * 60000;
 constexpr size_t kMaxPhrase = 64;
 constexpr long kMaxLapMs = 3600000;
@@ -154,6 +157,8 @@ public:
     // The next packet to send now, at most one for each pilot in a poll
     // (round: a number for it). False when there is none.
     bool next(uint32_t nowMs, uint32_t round, Uid* to, uint8_t* out, size_t* n);
+    // What became of it: whether a receiver acknowledged it.
+    void told(bool answered);
 
 private:
     struct Run {          // a seat, outside rounds
@@ -178,6 +183,8 @@ private:
         bool haveRound = false;
         uint32_t clockMs = 0;   // when the clock was last sent
         bool haveClock = false;
+        bool heard = false;     // a packet since text came was acknowledged
+        uint8_t missed = 0;     // texts in a row of which none was
     };
     const char* change(const char* form, const base::Link& link, uint32_t nowMs, Md5 md5, bool* save);
     void place(Settings::Seat& seat, const base::Link& link) const;
@@ -190,6 +197,8 @@ private:
     InRound rounds_[gate::kSeats];
     uint32_t best_[kPilots] = {};              // outside rounds, 0 none
     Screen screens_[kPilots];
+    int last_ = -1;            // whose the packet last given out is, -1 nobody's any more
+    bool lastOfText_ = false;  // and the text goes out no more after it
     uint32_t run_ = 0, next_ = 1;
     uint16_t boot_ = 0;
     uint16_t net_ = 0;   // the timer's (Link::net), 0: none yet

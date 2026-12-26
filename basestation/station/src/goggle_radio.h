@@ -24,7 +24,10 @@ constexpr uint8_t kChannel = 1;   // the Backpack's
 
 // The next packet for this poll (Goggles::next, under the caller's lock).
 using Next = bool (*)(uint32_t round, goggles::Uid* to, uint8_t* data, size_t* n);
-void begin(Next next);
+// Whether a receiver acknowledged it (Goggles::told). Not called for one that
+// did not leave: state() says why.
+using Told = void (*)(bool answered);
+void begin(Next next, Told told);
 // The Wi-Fi radio on or off, often from loop(), after Network.begin(). Off
 // returns with nothing being sent. One that did not start is not tried again
 // until it has been turned off: state() says why.

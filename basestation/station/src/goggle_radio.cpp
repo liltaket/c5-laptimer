@@ -19,7 +19,10 @@ constexpr uint32_t kSentMs = 40;
 // By itself the radio goes to 20 dBm. In quarter dBm; it takes the step below, 16.5.
 constexpr int8_t kMaxPower = 17 * 4;
 
+constexpr char kNoWord[] = "the packet was not sent";   // or repeated for longer than kSentMs, as one nobody acknowledges is
+
 Next next;
+Told told;
 TaskHandle_t task;
 SemaphoreHandle_t radioLock;   // held while sending and while it is turned on or off
 SemaphoreHandle_t done;
@@ -44,7 +47,7 @@ const char* sendAs(const goggles::Uid& to, const uint8_t* data, size_t n) {
     xSemaphoreTake(done, 0);
     const char* why = nullptr;
     if (esp_now_send(to.b, data, n) != ESP_OK) why = "the packet was not taken";
-    else if (!xSemaphoreTake(done, pdMS_TO_TICKS(kSentMs))) why = "the packet was not sent";
+    else if (!xSemaphoreTake(done, pdMS_TO_TICKS(kSentMs))) why = kNoWord;
     esp_now_del_peer(to.b);
     return why;
 }
@@ -61,6 +64,7 @@ void send(uint32_t round, uint32_t endMs) {
         any = true;
         const char* why = sendAs(to, data, n);
         error = why;
+        if (!why || why == kNoWord) told(!why && acknowledged);
         if (why) continue;
         sent = sent + 1;
         if (acknowledged) answered = answered + 1;
@@ -112,8 +116,8 @@ void stop() {
 
 }  // namespace
 
-void begin(Next n) {
-    next = n;
+void begin(Next n, Told t) {
+    next = n, told = t;
     radioLock = xSemaphoreCreateMutex();
     done = xSemaphoreCreateBinary();
     esp_read_mac(ownMac, ESP_MAC_WIFI_STA);

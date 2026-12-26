@@ -438,6 +438,10 @@ bool nextForGoggles(uint32_t round, goggles::Uid* to, uint8_t* data, size_t* n) 
     Shared shared;
     return goggleLaps.next(millis(), round, to, data, n);
 }
+void toldOfGoggles(bool answered) {
+    Shared shared;
+    goggleLaps.told(answered);
+}
 
 // The largest piece of free memory now, and the bytes of each task's stack
 // that have never been used. Only when asked for: FreeRTOS reads them all in
@@ -1097,7 +1101,7 @@ void setup() {
     if (prefs.isKey(kGogglesKey) && !goggleLaps.restore(&kept, keptSize)) Serial.printf("# the goggles' settings could not be read\n");
     pairs.begin(millis());
     lastStart::begin();
-    goggleRadio::begin(nextForGoggles);
+    goggleRadio::begin(nextForGoggles, toldOfGoggles);
     Network.begin();   // the network stack, for the web server, and the events the goggles' radio needs
     haveStore = package.begin();
     const char* why = nullptr;

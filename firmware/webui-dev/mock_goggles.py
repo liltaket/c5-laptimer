@@ -20,7 +20,7 @@ class Goggles:
         self.asked = []                # every change taken, for the tests
 
     def json(self):
-        return {"row": self.row, "min_lap": self.min_lap, "max_lap": self.max_lap, "pilots": list(self.pilots), "seats": self.seats,
+        return {"row": self.row, "min_lap": self.min_lap, "max_lap": self.max_lap, "pilots": list(self.pilots), "seats": self.seats, "silent": [],
                 "radio": {"on": bool(self.pilots) and not self.error, "sent": self.sent, "answered": 0, "error": self.error},
                 "mock": {"asked": self.asked[-50:], "given": self.pilots, "best": self.best}}
 

@@ -284,6 +284,7 @@ const char* Goggles::change(const char* form, const base::Link& link, uint32_t n
 
     s_ = to;
     if (renewed >= 0) best_[renewed] = 0, screens_[renewed] = Screen{};
+    if (renewed >= 0 && renewed == last_) last_ = -1;
     if (corrected >= 0) best_[corrected] = bestMs;
     for (unsigned i = 0; i < kPilots; ++i) if (fresh[i]) best_[i] = 0;
     for (unsigned i = 0; i < gate::kSeats; ++i) {
@@ -323,6 +324,10 @@ int Goggles::api(const char* method, const char* form, const base::Link& link, u
             if (s_.seats[i].pilot < 0) j.add("null");
             else j.add("\"%s\"", s_.pilots[s_.seats[i].pilot].id);
         }
+        j.add("],\"silent\":[");
+        sep = "";
+        for (unsigned i = 0; i < kPilots; ++i)
+            if (s_.pilots[i].id[0] && screens_[i].missed >= kSilentTexts) j.add("%s\"%s\"", sep, s_.pilots[i].id), sep = ",";
         j.add("],\"radio\":{\"on\":%s,\"sent\":%lu,\"answered\":%lu,\"error\":", radio.on ? "true" : "false", (unsigned long)radio.sent,
             (unsigned long)radio.answered);
         if (radio.error) j.add("\"%s\"}}", radio.error);
@@ -416,7 +421,15 @@ void Goggles::show(int pilot, const char* text) {
     Screen& s = screens_[pilot];
     strcpy(s.text, text);
     s.sends = kSends;
-    s.shown = false;
+    s.shown = s.heard = false;
+}
+
+void Goggles::told(bool answered) {
+    if (last_ < 0) return;
+    Screen& s = screens_[last_];
+    if (answered) s.heard = true, s.missed = 0;
+    else if (lastOfText_ && !s.heard && s.missed < kSilentTexts) ++s.missed;
+    last_ = -1;
 }
 
 bool Goggles::next(uint32_t nowMs, uint32_t round, Uid* to, uint8_t* out, size_t* n) {
@@ -435,6 +448,7 @@ bool Goggles::next(uint32_t nowMs, uint32_t round, Uid* to, uint8_t* out, size_t
             s.clockMs = nowMs;
             s.haveClock = s.haveRound = true;
             s.round = round;
+            last_ = (int)i, lastOfText_ = false;
             return *n > 0;
         }
         if (!s.sends) continue;
@@ -442,6 +456,7 @@ bool Goggles::next(uint32_t nowMs, uint32_t round, Uid* to, uint8_t* out, size_t
         *to = s_.pilots[i].uid;
         if (s.text[0] && !s.shown) s.shown = true, s.shownMs = nowMs;
         --s.sends;
+        last_ = (int)i, lastOfText_ = s.text[0] && !s.sends;
         s.round = round;
         s.haveRound = true;
         return *n > 0;

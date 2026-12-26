@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -74,6 +75,7 @@ struct Base {
     std::map<std::string, Screen> screens;   // by UID
     uint32_t round = 0;
     bool saved = false;
+    std::set<uint8_t> off;   // the last byte of the UIDs nobody answers
     explicit Base(uint16_t boot = 7) : t(boot), a(&t) {}
     void run(uint32_t ms) {
         for (uint32_t end = a.now + ms; a.now < end;) {
@@ -85,7 +87,7 @@ struct Base {
             Uid to;
             uint8_t p[kMaxFrame];
             size_t n;
-            while (g.next(a.now, round, &to, p, &n)) screens[std::string((char*)to.b, 6)].take(p, n);
+            while (g.next(a.now, round, &to, p, &n)) screens[std::string((char*)to.b, 6)].take(p, n), g.told(!off.count(to.b[5]));
         }
     }
     std::string api(const char* method, const char* form, int want = 200) {
@@ -496,6 +498,59 @@ static void testLossAndTwo() {
     CHECK(b.g.next(b.a.now, 5001, &to, p, &n) && !b.g.next(b.a.now, 5002, &to, p, &n));
 }
 
+// Goggles that do not answer: said after two texts, until something is
+// answered.
+static void testSilent() {
+    Base b;
+    b.run(500);
+    for (const char* f : {"pilot=anna&uid=2,0,0,0,0,1", "pilot=bo&uid=2,0,0,0,0,2", "seats=anna,bo,,,,,,"}) b.api("POST", f);
+    auto silent = [&] { std::string j = b.api("GET", ""); size_t a = j.find("\"silent\":") + 9; return j.substr(a, j.find(']', a) + 1 - a); };
+    SAME(silent(), "[]");
+    // The clock goes to goggles that are off too: that says nothing.
+    char f[160], out[256];
+    size_t len;
+    unsigned long run;
+    long long now;
+    CHECK(b.a.link.api("GET", "/api/time", "", b.a.now, out, sizeof out, &len) == 200 && sscanf(out, "{\"run\":%lu,\"now\":%lld", &run, &now) == 2);
+    snprintf(f, sizeof f, "run=%lu&now=%lld&utc=1797940800000&rtt=20&tz=60", run, now);
+    CHECK(b.a.link.api("POST", "/api/time", f, b.a.now, out, sizeof out, &len) == 200);
+    b.off = {2};
+    b.run(1500000);
+    SAME(silent(), "[]");
+    CHECK(b.screens[std::string("\2\0\0\0\0\2", 6)].clocks == 3);
+    b.pass(0), b.pass(1), b.run(7000);
+    b.pass(0), b.pass(1), b.run(1000);
+    SAME(silent(), "[]");   // one lap
+    b.run(11000);
+    b.pass(0), b.pass(1), b.run(2000);
+    SAME(silent(), "[\"bo\"]");
+    b.run(20000);
+    SAME(silent(), "[\"bo\"]");
+    b.off = {};
+    b.api("POST", "pilot=bo&test=1"), b.run(1000);
+    SAME(silent(), "[]");
+    // One packet of a text's two is enough.
+    b.off = {2};
+    b.api("POST", "pilot=bo&test=1"), b.run(8000);
+    Uid to;
+    uint8_t p[kMaxFrame];
+    size_t n;
+    for (uint32_t k = 0; k < 4; ++k) {
+        if (!(k & 1)) b.api("POST", "pilot=bo&test=1");
+        CHECK(b.g.next(b.a.now, 90000 + k, &to, p, &n));
+        b.g.told(k & 1 ? false : true);
+    }
+    SAME(silent(), "[]");
+    // Another address: nothing is known of it, also of the packet on its way.
+    for (int k = 0; k < 2; ++k) b.api("POST", "pilot=bo&test=1"), b.run(1000);
+    SAME(silent(), "[\"bo\"]");
+    b.api("POST", "pilot=bo&test=1");
+    CHECK(b.g.next(b.a.now, 91000, &to, p, &n));
+    b.api("POST", "pilot=bo&uid=2,0,0,0,0,3");
+    b.g.told(false);
+    SAME(silent(), "[]");
+}
+
 // The goggles' clock.
 // Every poll has time for a packet, also the shortest at the faster speed, and
 // none begins after the poll.
@@ -581,7 +636,7 @@ static void testMove() {
 static void testApi() {
     Base b;
     SAME(b.api("GET", ""), "{\"row\":4,\"min_lap\":4000,\"max_lap\":60000,\"pilots\":[],\"seats\":[null,null,null,null,null,null,null,null],"
-                           "\"radio\":{\"on\":false,\"sent\":0,\"answered\":0,\"error\":null}}");
+                           "\"silent\":[],\"radio\":{\"on\":false,\"sent\":0,\"answered\":0,\"error\":null}}");
     CHECK(!b.g.settings().any());
     for (const char* bad : {"", "row=18", "row=-1", "pilot=anna", "pilot=an na&uid=2,0,0,0,0,1", "pilot=&uid=2,0,0,0,0,1", "pilot=anna&uid=2,0,0",
                             "pilot=anna&phrase=zz", "pilot=anna&test=1", "min_lap=0&max_lap=5", "min_lap=9&max_lap=5", "min_lap=9", "seats=a,b",
@@ -645,6 +700,7 @@ int main() {
     testNewestFirst();
     testNamedBeforeTimer();
     testLossAndTwo();
+    testSilent();
     testRoomInPoll();
     testClock();
     testApi();
