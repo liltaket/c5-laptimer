@@ -213,7 +213,7 @@ async function chromeTab(first, finger) {
     },
     raw: expression => cdp("Runtime.evaluate", {expression}),   // also where there is no page of ours
     tap: async () => { for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", {type, x: 700, y: 2, button: "left", clickCount: 1}); }, mouse: (x, y) => cdp("Input.dispatchMouseEvent", {type: "mouseMoved", x, y}),
-    size: async (width, height) => { await cdp("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 1, mobile: true}); await cdp("Emulation.setTouchEmulationEnabled", {enabled: true}); },
+    size: async (width, height, finger = true) => { await cdp("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 1, mobile: finger}); await cdp("Emulation.setTouchEmulationEnabled", {enabled: finger}); },   // finger: a phone's, where the page's margins are others too
     weigh: async () => { await cdp("HeapProfiler.collectGarbage"); const {nodes, jsEventListeners} = (await cdp("Memory.getDOMCounters")).result; return {heap: (await cdp("Runtime.getHeapUsage")).result.usedSize, nodes, listeners: jsEventListeners}; },   // after a round of cleaning
     insets: insets => cdp("Emulation.setSafeAreaInsetsOverride", {insets}),
     finger: async (at, ms) => { await cdp("Input.dispatchTouchEvent", {type: "touchStart", touchPoints: [at]}); await sleep(ms); await cdp("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []}); },
@@ -767,7 +767,7 @@ const TESTS = {
   async "a device newer than GitHub's list: the list is called old and read again soon, and the way back is no main button"() {
     const u = await updater("newer"), {t} = u, NEXT = "3333333333333333", NEXT_GATE = "4444444444444444";
     const runs = async (station, timer) => { await u.mock(`station?version=${station[0]}&id=${station[1]}`); await u.mock(`ota?version=${timer[0]}&timer=${timer[1]}`);
-      await t.js("stn = null"); await until("both read", () => t.js(`stn?.firmware?.id === "${station[1]}" && ota?.timer?.id === "${timer[1]}" && !!pub`)); await t.js("renderUpdate()");
+      await t.js("stn = null"); await until("both read", () => t.js(`stn?.firmware?.id === "${station[1]}" && stn.firmware.version === "${station[0]}" && ota?.timer?.id === "${timer[1]}" && ota.timer.version === "${timer[0]}" && !!pub`)); await t.js("renderUpdate()");
       return t.js(`[$("uphero").querySelector("b").textContent, [...$("upbtns").children].map(e => e.textContent).join(), [...$("fwmanualbtns").children].map(e => e.textContent).join(), /unpublished/.test($("upcard").textContent), pageSum("update")]`); };
     // The word, the main buttons, those among the individual updates, whether it says unpublished, and the list's line.
     const old = more => ["Newer than listed", "Check", more, false, "Newer than listed"], test = (main, more) => ["Test build", `${main},Check`, more, true, "Test build"];
@@ -1523,7 +1523,7 @@ const TESTS = {
       while (m < 1090) { const [mode, why] = kinds[k % 4]; let len = lens[k++ % 16]; while (len > 0) { const n = Math.min(10, len); add(m, mode, why, n); m += n; len -= n; } }
       window.FAKE = {items, more: false, state: "ok"}; readModes = async () => {}; modeLog = FAKE; modeLogAt = Infinity; dayStart = day; showSec("battery"); seeDay(); 0 }`);
     for (const w of [1300, 800]) {
-      await t.size(w, 900); await sleep(300); await t.js(`$("dplot").scrollIntoView({block: "center"}); 0`); await sleep(200); const [left, top, width] = await t.js(`(({left, top, width}) => [left, top, width])($("dplot").getBoundingClientRect())`), wrong = [];
+      await t.size(w, 900, false); await until("that wide, for a mouse", () => t.js(`innerWidth === ${w} && !document.documentElement.classList.contains("touch")`)); await t.js(`$("dplot").scrollIntoView({block: "center"}); 0`); await sleep(200); const [left, top, width] = await t.js(`(({left, top, width}) => [left, top, width])($("dplot").getBoundingClientRect())`), wrong = [];
       for (let k = 0; k < 16; k++) {
         const x = Math.round(left + width * .42 + k * 4); await t.mouse(x, Math.round(top + 60)); await sleep(60); const [l, wide, line, idle] = await t.js(`(p => [p.left, p.width, $("dcur").hidden ? -1 : $("dcur").getBoundingClientRect().left, $("dsay").innerHTML === dayBox.idle])($("dplot").getBoundingClientRect())`);
         if (Math.abs(l - left) > 1 || Math.abs(wide - width) > 1 || Math.abs(line - x) > 1.5 || idle) wrong.push(`the mouse at ${x}: the day ${Math.round(wide)} wide of ${Math.round(width)}, the line at ${Math.round(line)}${idle ? ", nothing said" : ""}`);
