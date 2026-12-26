@@ -18,12 +18,13 @@ namespace detect {
 
 class PassJudge {
 public:
+    // 8 bytes, for every seat keeps three of them.
     struct Pass {
-        uint64_t us;
-        uint16_t top;    // wire units, 64 per dB
-        bool fresh;      // arrived() when it began
-        bool rose;       // it stands out from what came before it
-        bool doubt = false;   // told: perhaps no lap
+        uint64_t us : 48;     // 8.9 years
+        uint64_t top : 13;    // wire units, 64 per dB
+        uint64_t fresh : 1;   // arrived() when it began
+        uint64_t rose : 1;    // it stands out from what came before it
+        uint64_t doubt : 1;   // told: perhaps no lap
     };
     // A weak one waits so long, or four fifths of a lap.
     static constexpr uint64_t kHoldUs = 4000000;
@@ -108,7 +109,7 @@ private:
     uint32_t heardMs_ = 0;     // the last one, told or not
     uint32_t sureMs_ = 0;      // the last one told without doubt
     uint16_t top_[kPast] = {};
-    bool fresh_[kPast] = {};
+    uint8_t fresh_ = 0;        // bit per one told
     uint8_t count_ = 0;
     uint8_t before_ = 0;       // 1: the oldest is from before the race
     bool held_ = false, weak_ = false, ready_ = false;   // ready_: out_ is told next
@@ -140,18 +141,19 @@ private:
         // Two weak ones a lap apart: the passes are weaker now.
         if (lap && weak && top_[count_ - 1] < usual - kWeak && ms - ms_[count_ - 1] > part(lap, 70)) drop(count_ - 1);
         if (count_ == kPast) drop(1);
-        fresh_[count_] = out->fresh, ms_[count_] = ms, top_[count_++] = out->top;
+        fresh_ = (uint8_t)((fresh_ & ((1u << count_) - 1)) | (unsigned)out->fresh << count_), ms_[count_] = ms, top_[count_++] = out->top;
         return true;
     }
     void drop(unsigned n) {
-        for (unsigned i = n; i < count_; ++i) fresh_[i - n] = fresh_[i], ms_[i - n] = ms_[i], top_[i - n] = top_[i];
+        for (unsigned i = n; i < count_; ++i) ms_[i - n] = ms_[i], top_[i - n] = top_[i];
+        fresh_ = (uint8_t)(fresh_ >> n);
         count_ = (uint8_t)(count_ - n);
         before_ = 0;
     }
     // Whether the signal is usually gone between this seat's passes.
     bool goesAway() const {
         int more = 0;
-        for (unsigned i = 1; i < count_; ++i) more += fresh_[i] ? 1 : -1;
+        for (unsigned i = 1; i < count_; ++i) more += fresh_ >> i & 1 ? 1 : -1;
         return more >= 2;
     }
     // The second highest: neither one that came very near nor weak ones between the passes move it.

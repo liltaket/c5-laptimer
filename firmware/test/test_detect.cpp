@@ -766,6 +766,53 @@ void retuneForgets() {
     CHECK(d.view(0).state == detect::SeatState::Learning);   // as Auto from now on
 }
 
+// The readings stop at the top of a pass, for as long as 32 bits of
+// microseconds take to turn over: all is as after any other long silence.
+void silentForATurn() {
+    constexpr double kTurnS = 4294.967296;
+    for (detect::Mode mode : {detect::Mode::Manual, detect::Mode::Auto, detect::Mode::Tuned}) {
+        std::vector<double> after[2];
+        for (int turn = 0; turn < 2; ++turn) {
+            detect::Detector d;
+            d.begin();
+            d.setMode(mode);
+            const double onS = 26.01 + (turn ? kTurnS + 0.1 : 3600);
+            Trace trace;
+            for (double t : {8.0, 14.0, 20.0, 26.0}) trace.pass(t, 6, 40);
+            play(d, trace, 0, 26.01);
+            Trace later;
+            for (double t : {8.0, 14.0, 20.0}) later.pass(onS + t, 6, 40);
+            for (const Pass& p : play(d, later, onS, onS + 26)) after[turn].push_back(p.us / 1e6 - onS);
+        }
+        CHECK(after[0].size() >= 3 && after[0].size() == after[1].size());
+        for (size_t i = 0; i < after[0].size() && i < after[1].size(); ++i)
+            CHECK(after[0][i] < 0 || fabs(after[0][i] - after[1][i]) < 0.02);   // else from before the silence
+    }
+}
+
+// The readings stop somewhere on a pass's way down, for a few seconds or for
+// long: how long says nothing about the pass.
+void silentOnTheWayDown() {
+    unsigned told = 0;
+    for (double stopS = 14.002; stopS < 14.4; stopS += 0.002) {
+        unsigned found[2] = {};
+        for (int longer = 0; longer < 2; ++longer) {
+            detect::Detector d;
+            d.begin();
+            d.setMode(detect::Mode::Tuned);
+            d.setPeak(0, wireOf(40));
+            Trace trace;
+            for (double t : {8.0, 14.0}) trace.pass(t, 6, 40);
+            for (const Pass& p : play(d, trace, 0, stopS)) found[longer] += p.us > 12000000;
+            const double onS = stopS + (longer ? 40 : 9);
+            for (const Pass& p : play(d, trace, onS, onS + 2)) found[longer] += p.us > 12000000;
+        }
+        CHECK(found[0] == found[1]);
+        told += found[1];
+    }
+    CHECK(told > 50);
+}
+
 // A guest's channel makes the timer forget a fly-through, but not the owner's.
 void guestLeavesNothing() {
     Store store;
@@ -1887,6 +1934,8 @@ int main() {
     linkedAndOwn();
     calibration();
     retuneForgets();
+    silentForATurn();
+    silentOnTheWayDown();
     guestLeavesNothing();
     guestLeavesOthersAlone();
     storeRoundTrip();
