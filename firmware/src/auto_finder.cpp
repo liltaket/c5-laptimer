@@ -49,7 +49,7 @@ constexpr uint32_t kFlatUs = 1500000;
 constexpr uint32_t kPastUs = 170000, kAwayUs = 1000000;   // kPast of them
 constexpr float kSure = 2 * kDb;          // at most this much under the known top: a pass, quick or not
 constexpr float kAlike = 6 * kDb;
-constexpr uint64_t kApartUs = 2000000;    // passes at least this far apart, while learning
+constexpr uint64_t kApartUs = 2000000;    // passes are at least this far apart
 constexpr float kEarlyLap = 0.75f;
 constexpr float kFollow = 1.5f * kDb;     // the usual top moves at most this much a pass
 constexpr float kOver = 8 * kDb;          // two passes this much over it: it was wrong
@@ -257,6 +257,8 @@ void AutoFinder::hump(const Hump& h) {
         learn(false);
         return;
     }
+    // The same pass once more: it turned by the gate, or was hidden for a moment.
+    if (passUs_ && h.us < passUs_ + kApartUs) return;
     // Before a lap is known, also after a fly-through: only what flew past, or
     // came as close as the passes do.
     if (lapUs_ == 0 && !h.quick && h.top < usual_ - kSure) return;

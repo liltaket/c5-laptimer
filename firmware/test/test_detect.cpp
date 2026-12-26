@@ -1383,6 +1383,20 @@ void leakInARoom() {
     CHECK(found[0] == 5 && found[1] == 0);
 }
 
+// Times and tops of a real flight in a room, where the signal was gone for a
+// moment just after a pass and came back 1.2 s later: no second pass.
+void hiddenJustAfterAPass() {
+    for (detect::Mode m : {detect::Mode::Auto, detect::Mode::Tuned}) {
+        detect::Detector d;
+        d.begin();
+        d.setMode(m);
+        const std::vector<Gate> laps = {{4, 37.9}, {8.63, 40.2}, {13.96, 36.9}, {18.39, 36.9}, {23.05, 38.9}, {33.43, 37.8}, {38, 38}};
+        std::vector<Gate> heard = laps;
+        heard.insert(heard.begin() + 5, {24.26, 36.4});
+        CHECK(sameTimes(timesOf(d, heard, 0, 41), laps));
+    }
+}
+
 // One pilot takes a break while another flies on.
 void breakWhileOthersFly() {
     detect::Detector d;
@@ -1998,6 +2012,7 @@ int main() {
     breaks();
     longBeforeTheFlight();
     leakInARoom();
+    hiddenJustAfterAPass();
     breakWhileOthersFly();
     weakPass();
     carriedAbout();
