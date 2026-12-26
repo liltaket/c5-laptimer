@@ -115,7 +115,8 @@ private:
     uint16_t strong_ = 0;   // the top of one of the last two passes that was far over the usual one, else 0
     uint16_t last_[2] = {};
     // Of the hump under way.
-    uint16_t top_ = 0, other_ = 0;
+    uint16_t top_ = 0, other_ = 0;   // other_: another seat's level at the top
+    uint16_t from_ = 0, otherFrom_ = 0;   // the levels where the hump began
     uint16_t stand_ = 0;          // the latest top while stood_
     uint16_t past_[kPast] = {};   // the highest reading of each kPastUs up to now
     uint16_t older_ = 0;          // the highest from before past_
@@ -131,7 +132,7 @@ private:
     bool stood_ = false;          // the drone stands there, for all that is known: in a round only
     bool small_ = false;          // the hump under way rose by less than kRise
 
-    void begin(uint64_t tUs, Shape& shape);
+    void begin(uint16_t x, uint16_t other, uint64_t tUs, Shape& shape);
     void settle(float top);
     void hump(const Hump& h);
     void keep(const Hump& h);

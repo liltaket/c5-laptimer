@@ -1397,6 +1397,28 @@ void hiddenJustAfterAPass() {
     }
 }
 
+// A weak pilot goes through the gate while a stronger one, 24 dB over them,
+// comes to it, leaves it or waits by it: every pass counts.
+void besideAStrongerOne() {
+    detect::Detector d;
+    d.begin();
+    d.setMode(detect::Mode::Auto);
+    Trace weak, strong;
+    weak.points = strong.points = {{0, -1}};
+    for (int k = 0; k < 8; ++k) weak.pass(5 + 8 * k, -1, 22);
+    for (int k = 0; k < 8; k += 2) {
+        strong.points.insert(strong.points.end(), {{3 + 8 * k, 5}, {4.5 + 8 * k, 46}, {6.5 + 8 * k, 46}, {7.5 + 8 * k, 5}});
+        strong.pass(14 + 8 * k, 5, 46);
+    }
+    laprf::PassFinder::Pass p;
+    unsigned found = 0;
+    for (uint64_t us = 0; us < 66000000; us += 2000) {
+        d.sample(0, (uint16_t)wireOf(strong.at(us / 1e6)), us, 2300, &p);
+        found += d.sample(1, (uint16_t)wireOf(weak.at(us / 1e6)), us + 1000, 2300, &p);
+    }
+    CHECK(found == 8);
+}
+
 // One pilot takes a break while another flies on.
 void breakWhileOthersFly() {
     detect::Detector d;
@@ -2013,6 +2035,7 @@ int main() {
     longBeforeTheFlight();
     leakInARoom();
     hiddenJustAfterAPass();
+    besideAStrongerOne();
     breakWhileOthersFly();
     weakPass();
     carriedAbout();

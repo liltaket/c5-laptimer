@@ -53,7 +53,8 @@ constexpr uint64_t kApartUs = 2000000;    // passes are at least this far apart
 constexpr float kEarlyLap = 0.75f;
 constexpr float kFollow = 1.5f * kDb;     // the usual top moves at most this much a pass
 constexpr float kOver = 8 * kDb;          // two passes this much over it: it was wrong
-constexpr int kLeak = 20 * kDb;           // another seat this much stronger is what is heard
+constexpr int kLeak = 30 * kDb;           // another seat this much stronger is what is heard
+constexpr int kEcho = 20 * kDb, kAlong = 4 * kDb;   // or this much, if it rose and fell along with it
 constexpr float kLostLaps = 2.5f;
 constexpr float kLostUs = 20000000;
 constexpr uint64_t kLongestLapUs = 90000000;   // longer was a break
@@ -107,8 +108,10 @@ unsigned AutoFinder::held(uint64_t sinceUs, uint64_t nowUs) const {
     return n;
 }
 
-void AutoFinder::begin(uint64_t tUs, Shape& shape) {
+void AutoFinder::begin(uint16_t x, uint16_t other, uint64_t tUs, Shape& shape) {
     high_ = true;
+    from_ = x;
+    otherFrom_ = other;
     top_ = older_ = before_ = after_ = 0;
     topUs_ = pastUs_ = roseUs_ = nowUs_;
     nearUs_ = longestUs_ = stayUs_ = gapsUs_ = awayUs_ = 0;
@@ -141,14 +144,14 @@ bool AutoFinder::sample(uint16_t wire, uint64_t tUs, uint32_t sinceUs, uint16_t 
         }
         small_ = level_ <= low_ + kRise;
         if (small_ && (!stood_ || level_ <= low_ + kStoodRise)) return false;
-        begin(tUs, shape);
+        begin(x, other, tUs, shape);
     } else {
         nowUs_ += sinceUs;
         if (small_) {
             if (level_ < low_) low_ = level_;
             if (level_ > low_ + kRise) {
                 small_ = false;
-                begin(tUs, shape);
+                begin(x, other, tUs, shape);
             }
         }
     }
@@ -214,6 +217,11 @@ bool AutoFinder::sample(uint16_t wire, uint64_t tUs, uint32_t sinceUs, uint16_t 
     if ((!sank && !landed) || nearUs_ < kNearUs || (sank && belowUs_ - roseUs_ < kShortestUs)) return false;
     if (longestUs_ < kStayUs && nearUs_ < (uint64_t)(nearUs_ + gapsUs_) * kShare / 100) return false;
     if (other > top_ + kLeak || other_ > top_ + kLeak) return false;
+    // A weak pilot's own passes come while others are near, too: as strong as
+    // the usual ones they stay.
+    if ((!learned_ || top_ < usual_ - kAlike) && other_ > top_ + kEcho && other_ - otherFrom_ > top_ - from_ - kAlong &&
+        other_ - other > top_ - x - kAlong)
+        return false;
     *ended = {shape.time(), top_, quick() || flew, !quick() && flew};
     hump(*ended);
     return true;
