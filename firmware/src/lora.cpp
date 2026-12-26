@@ -36,6 +36,7 @@
 #include <string.h>
 
 #include <atomic>
+#include <iterator>
 #include <new>
 #include <optional>
 
@@ -87,9 +88,9 @@ constexpr int64_t kCheckEveryUs = 2000000;   // with nothing heard: whether the 
 // This long without one packet, the chip is reset and set up again, whatever
 // it says of itself: one said for an hour that it received and heard nothing,
 // and neither setting it up again nor transmitting helped. A base station
-// that uses this timer asks every 2 s. With none there it costs about 10 ms
-// of listening each time.
-constexpr int64_t kSilentUs = 10 * 1000000;
+// that uses this timer asks every 2 s, so after a packet the first two come
+// sooner. One in vain costs about 10 ms of listening.
+constexpr int64_t kSilentUs = 10 * 1000000, kSilentSoonUs[] = {3 * 1000000, 5 * 1000000};
 constexpr int kNoiseReadings = 4;
 constexpr int64_t kPolledUs = 6000000;   // a base station answered this recently is polling (idle: every 2 s)
 // While a base station polls, the channel is quiet only for about 20 ms
@@ -166,6 +167,7 @@ int64_t nextStartUs, nextNoiseUs, nextCheckUs, lastAnswerUs = INT64_MIN / 2;
 int64_t startedUs, retryUs = kRetryFirstUs;   // the last start, and the wait after the next failure
 int64_t heardUs, silentFromUs;   // the last packet, 0: none yet; and the same or the last reset, whichever is later
 uint32_t silentResets;   // since the last packet
+sx::Radio::State silentState;   // before the first of them
 std::atomic<uint32_t> lastAnswerMs{0};   // the same for the other tasks, 0: never
 bool answered;   // a poll was answered on this wake
 // Updates: the Device, always there; in update mode its worker task too.
@@ -424,14 +426,20 @@ void start(int64_t nowUs) {
     noiseCount = 0;
 }
 
-// Nothing heard for kSilentUs: the chip is reset, and its pins set up as at
-// boot, for a dead DIO1 looks the same. Said once for each silence, with what
-// the chip says, and again when something is heard after it.
+// How long nothing is heard, or since the last reset for it, before the next.
+int64_t silentUs() {
+    return heardUs && silentResets < std::size(kSilentSoonUs) ? kSilentSoonUs[silentResets] : kSilentUs;
+}
+
+// Nothing heard for silentUs(): the chip is reset, and its pins set up as at
+// boot, for a dead DIO1 looks the same. Said once for each silence that is no
+// pause of a base station with several timers, with what the chip said before
+// the first reset, and again when something is heard after it.
 void resetSilent(int64_t nowUs) {
-    if (heardUs && !silentResets++) {
-        sx::Radio::State s;
-        if (!radio.state(&s)) return failed("SX1281 state");
-        ESP_LOGW(kTag, "nothing heard for %d s: SX1281 reset; status 0x%02X, irq 0x%04X, 0x925 0x%02X, 0x93C 0x%02X, sync 0x%04X",
+    if (heardUs && !silentResets && !radio.state(&silentState)) return failed("SX1281 state");
+    if (heardUs && ++silentResets == std::size(kSilentSoonUs)) {
+        const sx::Radio::State& s = silentState;
+        ESP_LOGW(kTag, "nothing heard for %d s: SX1281 reset twice; before that status 0x%02X, irq 0x%04X, 0x925 0x%02X, 0x93C 0x%02X, sync 0x%04X",
                  (int)((nowUs - heardUs) / 1000000), s.status, s.irq, s.sfConfig, s.freqCorrection, s.syncWord);
     }
     setPins();
@@ -555,7 +563,7 @@ void receive() {
         if (!got) return;
         ++shown.packets;
         const int64_t atUs = esp_timer_get_time();
-        if (silentResets) ESP_LOGW(kTag, "heard again after %lld s and %lu resets", (long long)((atUs - heardUs) / 1000000), (unsigned long)silentResets);
+        if (silentResets >= std::size(kSilentSoonUs)) ESP_LOGW(kTag, "heard again after %lld s and %lu resets", (long long)((atUs - heardUs) / 1000000), (unsigned long)silentResets);
         silentResets = 0;
         heardUs = silentFromUs = atUs;
         shown.lastRssi = p.rssiDbm;
@@ -612,7 +620,7 @@ void poll(int64_t nowUs) {
             nextCheckUs = nowUs + kCheckEveryUs;
             if (!radio.receiving()) failed("SX1281 receive");
         }
-        if (radio.ready() && nowUs - silentFromUs >= kSilentUs && !keeper->waits()) resetSilent(nowUs);
+        if (radio.ready() && nowUs - silentFromUs >= silentUs() && !keeper->waits()) resetSilent(nowUs);
         // Not right after a packet heard: readings then came out several dB
         // above the floor. While a base station polls, only after the reply.
         bool polled = nowUs - lastAnswerUs < kPolledUs;
