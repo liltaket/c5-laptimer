@@ -1,6 +1,8 @@
 // ---------- who sits where ----------
 // Who had which channel since the timer started: prefs.flew[start], [[from the timer's ms, seat, id or ""]] by time. The last one
 // that covers a pass has it. Seat -1: the channels are a race's (1), and nobody's outside its rounds, or Practice's again (0).
+// A fourth number tells who said it: so many ms after the row's own moment somebody chose it, or -1 for the pilot's radio.
+// A row that the page wrote by itself has none.
 const flewLog = (b = boot()) => prefs.flew[b] || prefs.seated.flatMap((id, i) => id ? [[0, i, id]] : []);
 const raceOwns = () => !!flewLog().findLast(x => x[1] === -1)?.[2];
 function noteFlew(...rows) {
@@ -27,20 +29,26 @@ function seatHere() {
 }
 // Somebody on a channel in Practice, "" for nobody. The laps flown there without a name become theirs; back: also those of
 // whoever had it. Somebody who sat elsewhere moves, and takes only what was flown here since their last pass there.
-function sit(id, seat, back) {
+// from: the timer's ms, whole, when their radio named the channel, instead of somebody who has looked. Every page writes the
+// same rows then. What was said later stands: whatever anybody chose for this pilot or this channel, and what a radio named.
+// What the page wrote by itself does not stand in the way, but the move counts from after it. Whoever sits on the channel
+// loses it: the caller has to know that they may.
+function sit(id, seat, back, from) {
   const was = prefs.seated[seat] || ""; if (was === id) return;
-  const now = Math.round(timerNow()), rows = [], old = id ? prefs.seated.indexOf(id) : -1; let at = now;
-  if (id && (!was || back)) at = Math.max(sessionFrom(), flewLog().findLast(x => x[1] === seat)?.[0] ?? 0);
+  const told = from !== undefined, now = Math.round(timerNow()), rows = [], old = id ? prefs.seated.indexOf(id) : -1, log = flewLog(), lastOn = i => log.findLast(x => x[1] === i)?.[0] ?? 0; let at = now;
+  const about = (x, k) => x[1] === seat || x[2] === id || !x[2] && log.findLast((y, j) => j < k && y[1] === x[1])?.[2] === id;
+  if (told && log.some((x, k) => x[1] >= 0 && (x[3] >= 0 ? x[0] + x[3] > from && about(x, k) : x[3] < 0 && x[2] && x[0] > from && (x[1] === seat || x[2] === id)))) return;
+  if (told) at = Math.max(from, lastOn(seat), old >= 0 ? lastOn(old) : 0); else if (id && (!was || back)) at = Math.max(sessionFrom(), lastOn(seat));
   if (old >= 0) {
-    const last = passes.findLast(x => x.seat === old && x.boot === boot() && x.ms <= now); if (last && flownBy(last, []) === id) at = Math.max(at, last.ms + 1);
-    rows.push([now, old, ""]);
+    const last = !told && passes.findLast(x => x.seat === old && x.boot === boot() && x.ms <= now); if (last && flownBy(last, []) === id) at = Math.max(at, last.ms + 1);
+    rows.push(told ? [at, old, "", -1] : [now, old, "", 0]);
   }
-  while (flewLog().some(x => alike(x, [at, seat, id]))) at++;   // back to somebody from the same moment: a row of its own, after the other's
-  noteFlew(...rows, [at, seat, id]); prefs.seated[seat] = id;
+  while (!told && log.some(x => alike(x.slice(0, 3), [at, seat, id]))) at++;   // back to somebody from the same moment: a row of its own, after the other's
+  noteFlew(...rows, [at, seat, id, told ? -1 : Math.max(0, now - at)]); prefs.seated[seat] = id;
   if (!id) emptied[seat] = now;
   if (id) {
     if (old >= 0) prefs.seated[old] = ""; else prefs.benched = prefs.benched.filter(x => x !== id);
-    Object.assign(profile(id), {mhz: slotsNow()[seat].mhz, at: Date.now()}); if (prefs.heatsSet) givePlace(id);
+    const p = profile(id); Object.assign(p, {mhz: slotsNow()[seat].mhz, at: told ? Math.max(p.at || 0, Date.now() - now + from) : Date.now()}); if (prefs.heatsSet) givePlace(id);
     for (const r of Object.values(lineups[sessKey()]?.r || {})) if (r.s[seat] && !r.s[seat].id && r.start >= at && !Object.values(r.s).some(x => x.id === id)) Object.assign(r.s[seat], {id, name: nameOf(id)});
     saveLineups();
   }

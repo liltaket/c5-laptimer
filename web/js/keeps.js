@@ -69,7 +69,7 @@ function fitPrefs(from) {
   for (const k of ["flew", "session"]) if (isObj(p[k]) && "boot" in p[k]) { const {boot, ...x} = p[k]; p[k] = boot ? {[boot]: k === "flew" ? x.log : x} : {}; }   // of one start only, before there were several timers
   if (p.flew === null) delete p.flew;
   for (const k in D) if (k in p && !(D[k] === null ? p[k] === null || Array.isArray(p[k]) : alikeKind(p[k], D[k]) || typeof D[k] === "boolean" && typeof p[k] === "string")) { bad.push(k); delete p[k]; }
-  for (const [k, good] of Object.entries({flew: x => Array.isArray(x) && x.every(y => Array.isArray(y) && y.length === 3), session: x => isObj(x) && Number.isFinite(x.from) && (x.stops === undefined || Array.isArray(x.stops))}))
+  for (const [k, good] of Object.entries({flew: x => Array.isArray(x) && x.every(y => Array.isArray(y) && (y.length === 3 || y.length === 4)), session: x => isObj(x) && Number.isFinite(x.from) && (x.stops === undefined || Array.isArray(x.stops))}))
     if (p[k]) { const all = Object.entries(p[k]), ok = all.filter(([, x]) => good(x)); if (ok.length < all.length) { bad.push(k); p[k] = Object.fromEntries(ok); } }
   if (p.profiles) { const ok = p.profiles.filter(x => isObj(x) && typeof x.id === "string" && typeof x.name === "string"); if (ok.length < p.profiles.length) { bad.push("profiles"); p.profiles = ok; } }
   if (p.heats && !p.heats.every(x => isObj(x) && !Array.isArray(x))) { bad.push("heats"); p.heats = null; }

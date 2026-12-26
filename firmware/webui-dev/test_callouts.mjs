@@ -2953,6 +2953,48 @@ const TESTS = {
     // The strong drone sets off the old channel while the timer lists it: no laps there.
     await t.js(`{ sit(addPerson("Bo").id, 3); sit(pilotNamed("Bo").id, 2); 0 }`); await hear([5769, 62300, 5], [5658, 7300], [5732, 7300]); const at = await t.js("window.flownAt = timerNow() + 30000"); await t.fly(0, [20000, 10000, 1000], "flownAt"); await t.fly(3, [19900, 10100, 900], "flownAt"); same("nobody on it", await rows(), ["Anna", "Bo"]);
   },
+  async "people: a move counts from when the radio named the channel"() {
+    const t = await people("told", "?mode=practice&quiet"), laps = () => t.js("practiceView().rows.map(r => `${r.p.mhz} ${r.p.name} ${r.laps.join('+')}`).sort().join()"), log = () => t.js("JSON.stringify(prefs.flew[boot()].filter((x, k, all) => !all.some((y, j) => j < k && y.slice(0, 3).join() === x.slice(0, 3).join())).map(([ms, i, id]) => [ms - told, i, id && nameOf(id)]))");
+    const hear = (...list) => t.js(`{ st.timer.now = timerNow(); gotAt = performance.now(); st.air.heard = ${JSON.stringify(list)}.map(([mhz, last = 0]) => ({mhz, db: 40, ago: last && Math.floor((st.timer.now - told - last) / 1000), since: 0, also: []})); 0 }`);
+    // Anna on R4 with two laps, a stranger on R1 with one. Then her radio names R1: his stay his, and her laps there count from that moment.
+    await until("a minute on the timer's clock", () => t.js("timerNow() > 60000"), 70000); await t.js(`window.told = Math.round(timerNow()) - 20000; sit(addPerson("Anna").id, 3); 0`); await t.fly(3, [30000, 20000, 10000], "told + 9000"); await t.fly(0, [15000, 8000], "told"); await t.fly(0, [0, 6000], "told + 9000");
+    await t.js(`{ prefs.flew = {[boot()]: [[0, 3, pilotNamed("Anna").id]]}; pilotNamed("Anna").at = 0; flownOf = null; sit(pilotNamed("Anna").id, 0, false, told); 0 }`); same("both from that moment", await log(), JSON.stringify([[-await t.js("told"), 3, "Anna"], [0, 0, "Anna"], [0, 3, ""]]));
+    same("she is on R1", await t.seated(), "Anna,,,,,,,"); same("her laps, and none of the stranger's", await laps(), "5658 Anna 10000+10000+6000,5658 R1 7000");
+    // The drone leaves R4 a little after the word. Whoever goes on there is somebody else.
+    await hear([5658], [5769, 5000]); same("R4 heard 5 s after it", (await laps()).includes("5769"), false); await hear([5658], [5769]); same("R4 still heard", (await laps()).includes("5769 R4"), true);
+    // Chosen by hand after the word: that stands, for the pilot, for the channel and for the one left.
+    const again = (who, seat, ms) => t.js(`{ const was = JSON.stringify([prefs.seated, prefs.flew]); sit((pilotNamed("${who}") || addPerson("${who}")).id, ${seat}, false, told + ${ms}); JSON.stringify([prefs.seated, prefs.flew]) === was }`);
+    await t.js(`sit(pilotNamed("Anna").id, 1); 0`); same("an older word moves nobody", await again("Anna", 2, 5000), true); await t.js(`sit(addPerson("Bo").id, 2); sit("", 2); 0`); same("nor to a channel emptied since", await again("Cia", 2, 5000), true);
+    await t.js(`sit("", 1); 0`); same("nor one who was taken off a channel", await again("Anna", 3, 5000), true);
+    await t.js(`sit(addPerson("Di").id, 3); 0`); same("nor one who was put on one, from its first lap on", [await again("Di", 1, 5000), await again("Cia", 3, 5000)], [true, true]);
+    same("a newer one does", [await again("Di", 0, 60000), await t.seated()], [false, "Di,,,,,,,"]); same("no fault", t.errors, []);
+  },
+  async "people: what the page did by itself does not hold a radio's word back"() {
+    const t = await people("told2", "?mode=practice&quiet"), DAY = 20 * 3600000, laps = () => t.js("practiceView().rows.map(r => `${r.p.mhz} ${r.p.name} ${r.laps.join('+')}`).sort().join()");
+    await until("half a minute on the timer's clock", () => t.js("timerNow() > 30000"), 40000); await t.js(`{ st.air.heard = []; window.told = Math.round(timerNow()) - 10000; const real = noteAir; noteAir = () => { st.air.heard = []; real(); }; 0 }`);
+    // Who sits where from the timer's start, by hand a second after it, and how long ago each was last chosen or flew.
+    const from = seats => t.js(`{ prefs.flew = {[boot()]: []}; prefs.seated.fill(""); for (const [i, name, ago] of ${JSON.stringify(seats)}) { const p = pilotNamed(name) || addPerson(name); prefs.flew[boot()].push([0, i, p.id, 1000]); prefs.seated[i] = p.id; p.at = Date.now() - ago; } st.air.heard = []; flownOf = null; 0 }`);
+    const word = (who, seat, ms = 0) => t.js(`{ sit(pilotNamed("${who}").id, ${seat}, false, told + ${ms}); 0 }`), home = () => t.js("{ st.air.heard = []; arrange(); 0 }");
+    await from([[3, "Anna", DAY]]); await home(); same("she had gone home", await t.seated(), ",,,,,,,"); await word("Anna", 0); same("she is here again", await t.seated(), "Anna,,,,,,,");
+    await from([[0, "Ada", DAY], [3, "Anna", 3600000]]); await home(); same("only Ada had", await t.seated(), ",,,Anna,,,,"); await word("Anna", 0); same("Anna takes her channel", await t.seated(), "Anna,,,,,,,");
+    await from([[3, "Anna", 3600000]]); await t.fly(3, [-5000], "told"); await home(); await word("Anna", 0); same("a pass on the old channel after the word", await t.seated(), "Anna,,,,,,,");
+    for (const words of [[["Anna", 0, 0], ["Bo", 3, 5000]], [["Bo", 3, 5000], ["Anna", 0, 0]]]) { await from([[0, "Bo", 3600000], [3, "Anna", 3600000]]); for (const w of words) await word(...w); same(`two who swap, ${words[0][0]}'s word first`, await t.seated(), "Anna,,,Bo,,,,"); }
+    await from([[3, "Anna", 3600000]]); await word("Anna", 1, 5000); await word("Anna", 0); same("her own older word comes late", await t.seated(), ",Anna,,,,,,");
+    // Another computer's clock is an hour ahead of this one: nothing was chosen after the word for that.
+    await from([[3, "Anna", -3600000]]); await word("Anna", 0); same("a clock that goes ahead", await t.seated(), "Anna,,,,,,,");
+    // Gone home from when she left: her laps stay hers.
+    await from([[3, "Anna", DAY]]); await t.js(`{ const p = passes.filter(x => x.boot === boot() && x.seat === 3).map(x => x.ms); window.leftMs = Math.max(...p); const now = Date.now, add = 5 * 3600000; st.timer.now += add; Date.now = () => now() + add; st.air.heard = []; goneHome(); st.timer.now -= add; Date.now = now; 0 }`);
+    same("gone after her last pass, not when it was found out", await t.js(`{ const x = flewLog().at(-1); [x[1], x[2], x[0] > leftMs, x[0] - (timerNow() + 3600000) < 1000] }`), [3, "", true, true]); same("no fault", t.errors, []);
+  },
+  async "people: two pages that follow the same radio write the same"() {
+    const mock = serve("--gate"), path = "?mode=practice&quiet", a = await open("told-a", {mock, path}), b = await open("told-b", {mock, path}), both = f => Promise.all([a, b].map(f)), rows = t => t.js("JSON.stringify(flewLog())");
+    await both(t => until("read", () => t.js("!!kept && listRead() && !!st?.slots"))); await a.js(`{ sit(addPerson("Anna").id, 3); 0 }`); await until("both have her there", () => b.js(`prefs.seated[3] === pilotNamed("Anna")?.id`)); await sleep(1500);
+    const told = await a.js("Math.round(timerNow())"); await sleep(1200); await both(t => t.js(`{ sit(pilotNamed("Anna").id, 0, false, ${told}); 0 }`)); const want = await rows(a); same("at once", await rows(b), want);
+    await until("both handed over", async () => (await both(t => t.js("!keptLate && !keptBusy && kept.tag === keptTag"))).every(Boolean)); await sleep(6000); same("and after that", await both(rows), [want, want]); same("she sits there", await both(t => t.js(`prefs.seated.indexOf(pilotNamed("Anna").id)`)), [0, 0]);
+    // One page hears of it late, when somebody has chosen by hand on the other.
+    const next = await a.js("Math.round(timerNow())"); await sleep(1200); await a.js(`{ sit(pilotNamed("Anna").id, 2); 0 }`); await until("the other has it", () => b.js(`prefs.seated[2] === pilotNamed("Anna").id`)); await b.js(`{ sit(pilotNamed("Anna").id, 1, false, ${next}); 0 }`); await sleep(3000);
+    same("the hand stands", await both(t => t.js(`prefs.seated.indexOf(pilotNamed("Anna").id)`)), [2, 2]); same("the same in both", await rows(a), await rows(b)); await both(async t => same("no fault", t.errors, []));
+  },
   async "people: two channels that are heard as one are said, and one is turned off with a press"() {
     const i = serve("--gate"), post = q => fetch(`http://127.0.0.1:${MOCK + i}/mock/${q}`, {method: "POST"}); await until("the mock", () => post("air?empty=1").catch(() => null)); const t = await open("near", {mock: i, path: "?mode=practice&quiet"});
     const says = () => t.js(`$("p-off").textContent.trim()`), on = () => t.js("slotsNow().filter(s => s.on).map(s => s.mhz).sort().join()"), slot = (seat, mhz) => t.js(`command("cmd=slot&seat=${seat}&on=1&mhz=${mhz}&t=2500").then(() => 0)`), press = mhz => t.js(`document.querySelector('#p-off [data-chanoff="' + slotsNow().findIndex(s => s.on && s.mhz === ${mhz}) + '"]').click()`);

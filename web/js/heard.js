@@ -11,8 +11,13 @@ const lastPass = i => passes.findLast(x => x.seat === i && x.boot === boot() && 
 const isHere = i => !!airOf(i) || timerNow() - (lastPass(i)?.ms ?? -Infinity) < AIR_MS;
 // Without a name: somebody is heard there, or has flown a lap. Never for a pass alone: a strong drone also sets off the
 // channels beside its own. Told that nobody flies there, it takes somebody who comes, or a pass of whoever is heard. Whoever
-// sat there and moved took what was heard until then along: the timer lists that for AIR_MS more.
-const leftAt = i => { const x = flewLog().findLast(x => x[1] === i); return x && !x[2] ? x[0] : -Infinity; };   // when the last one there left, in the timer's ms
+// sat there and moved took what was heard until then along: the timer lists that for AIR_MS more. One who has a new channel
+// from that same moment may have moved before the drone did.
+const LEAVE_MS = 8000;   // so long the drone may take: a guess, until a real change was measured
+function leftAt(i) {   // when the last one there left, in the timer's ms
+  const log = flewLog(), x = log.findLast(x => x[1] === i); if (!x || x[2]) return -Infinity;
+  return x[0] + (log.some(y => y[0] === x[0] && y[1] >= 0 && y[2]) ? LEAVE_MS : 0);
+}
 const heardSince = (h, ms) => st.timer.now - h.ago * 1000 - 2000 > ms;   // for certain: ago is in whole seconds, cut twice on the way
 const hereNow = i => { const h = airOf(i); return h && heardSince(h, leftAt(i)) ? h : null; };   // whoever is heard there, not one who has left
 function heardNow(i) {
