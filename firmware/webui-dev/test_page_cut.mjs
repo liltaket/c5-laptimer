@@ -76,5 +76,13 @@ const cloud = f => readFileSync(join(DIR, "../../cloud/page", f), "utf8"), view 
 ok("the live link's part is cloud/page/share.js and view.js", page.includes(cloud("share.js").replace(/^export /gm, "").trim()) && page.includes(view));
 let named = ""; try { execFileSync("python3", [join(DIR, "../tools/page_files.py")], {stdio: "pipe"}); } catch (e) { named = String(e.stderr); }
 ok("web/timer/ is loaded by the name of what is in it", !named, named);
+// A word that a script puts on and takes off is on elements of many kinds. A rule for that word alone that also gives a shape,
+// like .on{display:inline-flex} for something small, makes all the others small too. Such a thing needs a name of its own.
+const text = a.script.join("\n"), states = new Set([...text.matchAll(/classList\.(?:toggle|add)\(([^)]*)/g)].flatMap(m => [...m[1].matchAll(/"([\w-]+)"/g)].map(x => x[1])));
+for (const [, words] of [...text.matchAll(/class=[^>]*?>/g)].flatMap(m => [...m[0].matchAll(/[?:] "([\w -]+)"/g)])) words.split(" ").forEach(x => states.add(x));
+for (const x of ["si", "ontv", "sure"]) states.delete(x);   // each a thing with this shape; the live link's button to erase is "sure" too, and is not shown yet
+const SHAPE = /(^|[;\s])(display|(min-|max-)?(width|height)|position|padding|margin|white-space|overflow|opacity|visibility)\s*:/;
+const shaped = [...a.style.join("\n").replace(/\/\*[^]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)].flatMap(([, of, body]) => SHAPE.test(body) ? of.split(",").map(x => x.trim().match(/^\.([\w-]+)$/)?.[1]).filter(x => states.has(x)) : []);
+ok("no word that is put on and taken off has a shape of its own in the styles", states.has("on") && states.has("open") && !shaped.length, shaped.join());
 console.log(failed ? `${failed} failed` : "The page as the devices serve it is the same page");
 process.exit(failed ? 1 : 0);
