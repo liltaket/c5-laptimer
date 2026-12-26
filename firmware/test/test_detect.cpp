@@ -1344,6 +1344,25 @@ void breaks() {
             }
 }
 
+// Set down near the timer long before the flight: that hump tells how strong a
+// pass is, so the first of the flight counts at once, but it is not one itself.
+void longBeforeTheFlight() {
+    for (double agoS : {60.0, 89.0, 91.0, 3000.0}) {
+        detect::Detector d;
+        d.begin();
+        d.setMode(detect::Mode::Auto);
+        const std::vector<Gate> all = {{9, 27}, {9 + agoS, 29}, {14 + agoS, 28}, {19 + agoS, 27}};
+        const std::vector<Gate> due(all.begin() + (agoS > 90), all.end());
+        CHECK(sameTimes(timesOf(d, std::vector<Gate>(all.begin(), all.begin() + 2), 0, all[1].s + 2.5),
+                        std::vector<Gate>(due.begin(), due.end() - 2)));
+        CHECK(d.view(0).state == detect::SeatState::Ok && d.view(0).held == 0);
+        detect::Detector whole;
+        whole.begin();
+        whole.setMode(detect::Mode::Auto);
+        CHECK(sameTimes(timesOf(whole, all, 0, all[3].s + 3), due));
+    }
+}
+
 // One pilot takes a break while another flies on.
 void breakWhileOthersFly() {
     detect::Detector d;
@@ -1957,6 +1976,7 @@ int main() {
     unsure();
     underNoise();
     breaks();
+    longBeforeTheFlight();
     breakWhileOthersFly();
     weakPass();
     carriedAbout();

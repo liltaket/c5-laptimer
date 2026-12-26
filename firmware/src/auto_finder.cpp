@@ -337,9 +337,13 @@ bool AutoFinder::learn(bool again) {
             continue;
         }
         settle(sum / n);
-        memcpy(humps_, passes, n * sizeof humps_[0]);
-        count_ = releasing_ = n;
-        for (unsigned i = 0; i < n; ++i) counted(passes[i].us);
+        // From before a break: it helped to tell the top, but is no lap of these.
+        uint8_t first = 0;
+        for (uint8_t i = 1; i < n; ++i)
+            if (passes[i].us - passes[i - 1].us > kLongestLapUs) first = i;
+        count_ = releasing_ = n - first;
+        memcpy(humps_, passes + first, count_ * sizeof humps_[0]);
+        for (unsigned i = 0; i < count_; ++i) counted(humps_[i].us);
         return true;
     }
     return false;
