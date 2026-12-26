@@ -68,7 +68,7 @@ function renderDetect() {
   const list = !on.length ? `<p class="empty">${noChannels()}</p>` : `<div class="dets ${M}"><div class="dets-head"><b>Channels</b>
       ${nOwn ? `<button class="btn" data-act="shareall">Share all again</button>` : `<small>${M === "manual" ? "Set by hand, 1 dB a step" : ""}</small>`}</div>
     ${on.map(p => { const i = p.seat, ds = D?.seats[i], fl = floorOf(i), pk = peakOf(i), t = trigOf(i), own = tuned && ds.own, v = verdict(i, t), word = ds?.held && ds.state === "learning" ? "One more pass" : v.word;
-      return `<div class="det ${own ? "own" : ""}" style="${hue(p.seat)}">
+      return `<div class="det ${own ? "hasown" : ""}" style="${hue(p.seat)}">
         <span class="who">${chip(p.seat, p.mhz)}<b>${given(p) || `${p.mhz} MHz`}</b></span>
         <span class="meter" aria-hidden="true">${fl != null ? `<i class="fl" style="width:${pos(fl)}"></i>` : ""}${t != null ? `<i class="en" style="left:${pos(t)}"></i>` : ""}${pk != null ? `<i class="pk" style="left:${pos(pk)}"></i>` : ""}</span>
         ${M !== "manual" ? `<span class="vw ${v.cls}">${D.mode === M ? word : "…"}</span>` : `<span class="nums t"><span>Passes<b>${overDb(pk, fl)}</b></span></span>

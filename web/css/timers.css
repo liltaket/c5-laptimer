@@ -15,7 +15,7 @@
 .tm{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:14px;align-items:center;min-height:72px;padding:12px 18px;box-shadow:0 -1px 0 var(--line-2)}
 .tm > svg,.tm > .ico{color:var(--ink-2);justify-self:center} .tm b{display:block;font-size:16px;font-weight:600;letter-spacing:-.01em;overflow-wrap:anywhere} .tm small{display:block;color:var(--ink-3);font-size:13.5px}
 .tm .r{display:flex;align-items:center;gap:14px} .tm .bars{height:16px} .tm .btn{min-width:84px}
-.edit{color:var(--ink-3);width:34px;height:34px;display:inline-grid;vertical-align:middle;place-items:center;margin:-7px 0 -7px -8px;border-radius:10px} .edit svg{width:17px;height:17px} .touch .edit{width:44px;height:44px;margin:-12px 0 -12px -8px}
+.pen{color:var(--ink-3);width:34px;height:34px;display:inline-grid;vertical-align:middle;place-items:center;margin:-7px 0 -7px -8px;border-radius:10px} .pen svg{width:17px;height:17px} .touch .pen{width:44px;height:44px;margin:-12px 0 -12px -8px}
 .sure,.renam{padding:16px 18px;box-shadow:0 -1px 0 var(--line-2);display:grid;gap:12px} .sure p{margin:0;font-size:14.5px;line-height:1.45;color:var(--ink-2)} .sure p b{display:block;color:var(--ink);font-size:16px;font-weight:600} .sure div{display:flex;flex-wrap:wrap;gap:8px}
 .renam{grid-template-columns:minmax(0,1fr) auto} .renam .inp input{width:100%;text-align:left}
 .keeper{display:flex;gap:16px;align-items:center;justify-content:space-between;padding:14px 18px;box-shadow:0 -1px 0 var(--line-2);color:var(--ink-2);font-size:14px} .keeper p{margin:0;max-width:46ch} .keeper .btn{flex:none} .keeper b{color:var(--ink);font-weight:600}

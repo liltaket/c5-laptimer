@@ -21,7 +21,7 @@
 .owntog{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--ink-2)}
 .detown{display:flex;flex-wrap:wrap;align-items:center;gap:10px 22px;padding:2px 18px 14px 34px;border-bottom:1px solid var(--line-2);font-size:13px;color:var(--ink-2)}
 .detown > span{display:inline-flex;align-items:center;gap:10px}
-.det.own{border-bottom:0}
+.det.hasown{border-bottom:0}
 @container (max-width:680px){
   .det{grid-template-columns:minmax(0,1fr) auto;row-gap:10px}
   .det .meter{grid-column:1 / -1;order:3}

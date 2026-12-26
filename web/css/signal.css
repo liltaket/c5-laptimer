@@ -45,7 +45,7 @@
 .syto ul{list-style:none;margin:0;padding:0} .syto li{display:grid;grid-template-columns:auto minmax(60px,1fr) 120px 200px;gap:4px 16px;align-items:center;min-height:42px;padding:6px 0;box-shadow:0 -1px 0 var(--line-2);font-size:14px}
 .syto li > b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .syto li.set > b{grid-column:1/3} .syto li > span{display:flex;align-items:center;gap:8px;white-space:nowrap} .syto li .tr{grid-column:4;justify-content:flex-end} .syto li .cn{justify-content:flex-end} .syto li.set .tr{grid-column:3/5} .syto li span > small{color:var(--ink-3);font-size:13px}
 .syto ul:not(:has(li:not(.set) .tr)) .cn{grid-column:3/5}
-.on{display:inline-flex;align-items:center;gap:7px} .on s{text-decoration:none;color:var(--ink-3)} .on b{font-weight:600} .on .ar{color:var(--ink-3)}
+.oldnew{display:inline-flex;align-items:center;gap:7px} .oldnew s{text-decoration:none;color:var(--ink-3)} .oldnew b{font-weight:600} .oldnew .ar{color:var(--ink-3)}
 .syto li i{font-style:normal;font-size:13px;font-weight:600;color:var(--stop)} .syto li i.ok{color:var(--go)} .syto li i.to{width:7px;height:7px;border-radius:50%;background:var(--line)}
 .sytr,.syno{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:50px;padding:8px 0;box-shadow:0 -1px 0 var(--line-2);font-size:14px} .sytr b{display:block;font-weight:500} .sytr small,.syfly{font-size:13px;color:var(--ink-3)} .syno p,.syfly{margin:0} .syno p{color:var(--stop)} .syno .btn{flex:none} .syfly{padding:0 0 12px}
 .syend{grid-column:1/-1;display:flex;align-items:center;gap:10px} .syend p{flex:1;margin:0;font-size:13.5px;color:var(--ink-3)} .syend .btn{height:42px;padding:0 18px;font-size:15px}

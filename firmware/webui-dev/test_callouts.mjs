@@ -212,7 +212,7 @@ async function chromeTab(first, finger) {
       return m.result.result.value;
     },
     raw: expression => cdp("Runtime.evaluate", {expression}),   // also where there is no page of ours
-    tap: async () => { for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", {type, x: 700, y: 2, button: "left", clickCount: 1}); },
+    tap: async () => { for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", {type, x: 700, y: 2, button: "left", clickCount: 1}); }, mouse: (x, y) => cdp("Input.dispatchMouseEvent", {type: "mouseMoved", x, y}),
     size: async (width, height) => { await cdp("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 1, mobile: true}); await cdp("Emulation.setTouchEmulationEnabled", {enabled: true}); },
     weigh: async () => { await cdp("HeapProfiler.collectGarbage"); const {nodes, jsEventListeners} = (await cdp("Memory.getDOMCounters")).result; return {heap: (await cdp("Runtime.getHeapUsage")).result.usedSize, nodes, listeners: jsEventListeners}; },   // after a round of cleaning
     insets: insets => cdp("Emulation.setSafeAreaInsetsOverride", {insets}),
@@ -249,7 +249,7 @@ async function firefoxTab(first) {
       if (m.type === "exception") throw Error(m.exceptionDetails.text); return m.result.value === undefined ? undefined : JSON.parse(m.result.value);
     },
     raw: expression => fox.send("script.evaluate", {expression, target: {context}, awaitPromise: false}),
-    tap: () => act("mouse", at(700, 2), {type: "pointerDown", button: 0}, {type: "pointerUp", button: 0}), finger: ({x, y}, ms) => act("touch", at(x, y), {type: "pointerDown", button: 0}, {type: "pause", duration: ms}, {type: "pointerUp", button: 0}),
+    mouse: (x, y) => act("mouse", at(x, y)), tap: () => act("mouse", at(700, 2), {type: "pointerDown", button: 0}, {type: "pointerUp", button: 0}), finger: ({x, y}, ms) => act("touch", at(x, y), {type: "pointerDown", button: 0}, {type: "pause", duration: ms}, {type: "pointerUp", button: 0}),
     type: text => fox.send("input.performActions", {context, actions: [{type: "key", id: "keys", actions: [...text].flatMap(value => [{type: "keyDown", value}, {type: "keyUp", value}])}]}),
     close: () => { fox.errors.delete(context); return fox.send("browsingContext.close", {context}); }};
 }
@@ -259,7 +259,7 @@ const NO_FILM = process.platform === "linux" ? `Object.defineProperty(HTMLMediaE
 // The pages of one test share what the browser keeps, as tabs do.
 async function webkitTab(first, finger) {
   const context = await (opened.getStore().context ??= webkit.newContext({viewport: {width: 1300, height: 900}, hasTouch: finger})), tab = await context.newPage(), errors = []; tab.on("pageerror", e => errors.push(e.stack || e.message)); await tab.addInitScript(NO_FILM + first);
-  return {errors, go: url => tab.goto(url, {waitUntil: "commit"}), js: code => tab.evaluate(c => window.X(c), code), raw: code => tab.evaluate(code), tap: () => tab.mouse.click(700, 2),
+  return {errors, go: url => tab.goto(url, {waitUntil: "commit"}), js: code => tab.evaluate(c => window.X(c), code), raw: code => tab.evaluate(code), tap: () => tab.mouse.click(700, 2), mouse: (x, y) => tab.mouse.move(x, y),
     size: (width, height) => tab.setViewportSize({width, height}), finger: at => tab.touchscreen.tap(at.x, at.y), close: () => tab.close()};
 }
 async function open(host, {kind = "ok", local = false, mock = 0, voice = true, path = "?mode=practice&quiet", first = "", ready = true} = {}) {
@@ -271,7 +271,7 @@ async function open(host, {kind = "ok", local = false, mock = 0, voice = true, p
   await js(LISTEN); await js("initialAudio.then(() => 1)");
   const page = {js, errors, stop: async () => { await js("window.loopWas ??= loop; loop = () => {}; 0"); await until("no question on its way", () => js("!refreshing")); await js("clearTimeout(loopT); 0"); }, go: () => js("loop = loopWas; loop(); 0"),   // it asks the timer nothing meanwhile
     heard: () => js("HEARD"), clear: () => js("HEARD.length = 0"),
-    tap: tab.tap,
+    tap: tab.tap, mouse: tab.mouse, size: tab.size,
     // A phone, and a finger on it: on the middle of what the selector finds, or again on a place it returned.
     // The page was loaded wide, where the view slides in; a tab behind others would never finish that.
     phone: async (width = 390, height = 844) => { await tab.size(width, height); await until("the phone's layout", () => js(`innerWidth === ${width} && narrow.matches === ${width <= 720}`)); await js(`$("main").getAnimations().forEach(a => a.finish())`); await sleep(300); },
@@ -327,7 +327,7 @@ async function signals(name, scene = "two") {
   return {t, A, B, front, post, cmd, slot: async (id, i) => (await read(id)).slots[i], all: async id => { const s = await read(id); return {slots: s.slots, mode: s.detect.mode, drop: s.detect.drop}; }, bar: () => t.js(`[...document.querySelectorAll("#tsw button")].map(b => b.querySelector("b").textContent + (b.getAttribute("aria-pressed") === "true" ? "*" : ""))`),
     show: async id => { await t.js(`document.querySelector('[data-sigof="${id}"]').click()`); await until("its cards", () => t.js("!!document.querySelector('[data-sc]')")); },
     press: async (act, id) => { const q = `[data-sync=${act}]${id ? `[data-id="${id}"]` : ""}`; await until(`the button ${act}`, () => t.js(`!!document.querySelector('${q}:not(:disabled)')`)); await t.js(`document.querySelector('${q}').click()`); },
-    rows: ticks => t.js(`[...document.querySelectorAll(".syto li")].map(l => { const chip = l.querySelector(".chip")?.textContent, w = [...l.querySelectorAll("span:has(> .on)")].map(s => (s.querySelector("small") ? s.querySelector("small").textContent + " " : "") + s.querySelector("s").textContent + " > " + s.querySelector(".on b").textContent + (${!!ticks} ? s.querySelector(":scope > i")?.textContent || "" : "")); return (chip ? chip + " " : "") + l.querySelector("b").textContent + ": " + w.join(", "); })`)};
+    rows: ticks => t.js(`[...document.querySelectorAll(".syto li")].map(l => { const chip = l.querySelector(".chip")?.textContent, w = [...l.querySelectorAll("span:has(> .oldnew)")].map(s => (s.querySelector("small") ? s.querySelector("small").textContent + " " : "") + s.querySelector("s").textContent + " > " + s.querySelector(".oldnew b").textContent + (${!!ticks} ? s.querySelector(":scope > i")?.textContent || "" : "")); return (chip ? chip + " " : "") + l.querySelector("b").textContent + ": " + w.join(", "); })`)};
 }
 // The dongle's page in Settings at its timers, in a scene of mock_pair.py.
 async function tied(name, scene = "new", more = "", published = false) {
@@ -690,6 +690,7 @@ const TESTS = {
   },
   async "signal: of several timers one is shown, its trigger goes to that one, and the laps stay where they were"() {
     const s = await signals("sigs-1"), {t, A, B} = s; same("both, the one that counts first", await s.bar(), ["Start gate*", "Back field"]);
+    const scope = () => t.js(`(e => [e.classList.contains("edit"), ...[e.offsetWidth, e.offsetHeight]])(document.querySelector('[data-scope="0"]'))`), [, ...size] = await scope(); await t.js("setTrigger(0, slotsNow()[0].t + 64); 0"); same("its picture is as large while the trigger is moved", await scope(), [true, ...size]); await t.js("sigEdit = {}; tickSignal(); 0");
     await s.show(B); same("the other", [await s.bar(), await t.js(`document.querySelector(".whose").textContent`), await t.js("inUse().id")], [["Start gate", "Back field*"], "Trigger at Back field", A]);
     const was = [await s.slot(A, 0), await s.slot(B, 0)]; await t.js(`document.querySelector('[data-tstep="0"][data-d="1"]').click()`); await until("written there", async () => (await s.slot(B, 0)).t === was[1].t + 64); await until("and shown", () => t.js(`document.querySelector("[data-k=pill]").textContent !== "Sending…"`));
     same("the one that counts has its own still", [await s.slot(A, 0), await t.js("inUse().id")], [was[0], A]);
@@ -1514,6 +1515,26 @@ const TESTS = {
     same("silent", await silent(65000, {}), unknown); same("silent after low", await silent(65000, {low: true}), unknown); same("on its way off", (await silent(8000, {turning_off: true})).slice(0, 3), unknown.slice(0, 3)); same("off", await silent(25000, {turning_off: true}), off);
     same("off, though the last answer did not say it", await silent(25000, {}, 4000), off); same("said long before", await silent(25000, {}, 60000), unknown); same("on a cable it does not turn off", (await silent(25000, {turning_off: true, source: "poe"}))[0], ""); same("no fault", t.errors, []);
   },
+  async "power: the day stands still under a mouse that does, and follows one that moves"() {
+    const i = serve("--gate"), t = await open("daymouse", {mock: i, path: "?quiet#settings"}); await until("the timer", () => t.js("online() && !!power()"));
+    // A day of short stretches, and a reading of the battery every ten minutes.
+    await t.js(`{ const day = midnight(Date.now(), -1), items = [], lens = [95, 6, 1.5, 22, .4, 3, 41, .7, 12, 2, 18, .3, 5, 33, 1, 9], kinds = [["cable", "usb"], ["awake", "unplugged"], ["rest", "idle"], ["awake", "signal"]]; let at = 1, m = 600.2, k = 0, pct = 97;
+      const add = (from, mode, why, len) => items.unshift({at: at++, boot: 1, ms: Math.round(from * 6e4), utc: day + Math.round(from * 6e4), mode, why, pct: Math.round(pct -= mode === "cable" ? -.4 : .9), for_ms: Math.round(len * 6e4)});
+      while (m < 1090) { const [mode, why] = kinds[k % 4]; let len = lens[k++ % 16]; while (len > 0) { const n = Math.min(10, len); add(m, mode, why, n); m += n; len -= n; } }
+      window.FAKE = {items, more: false, state: "ok"}; readModes = async () => {}; modeLog = FAKE; modeLogAt = Infinity; dayStart = day; showSec("battery"); seeDay(); 0 }`);
+    for (const w of [1300, 800]) {
+      await t.size(w, 900); await sleep(300); await t.js(`$("dplot").scrollIntoView({block: "center"}); 0`); await sleep(200); const [left, top, width] = await t.js(`(({left, top, width}) => [left, top, width])($("dplot").getBoundingClientRect())`), wrong = [];
+      for (let k = 0; k < 16; k++) {
+        const x = Math.round(left + width * .42 + k * 4); await t.mouse(x, Math.round(top + 60)); await sleep(60); const [l, wide, line, idle] = await t.js(`(p => [p.left, p.width, $("dcur").hidden ? -1 : $("dcur").getBoundingClientRect().left, $("dsay").innerHTML === dayBox.idle])($("dplot").getBoundingClientRect())`);
+        if (Math.abs(l - left) > 1 || Math.abs(wide - width) > 1 || Math.abs(line - x) > 1.5 || idle) wrong.push(`the mouse at ${x}: the day ${Math.round(wide)} wide of ${Math.round(width)}, the line at ${Math.round(line)}${idle ? ", nothing said" : ""}`);
+      }
+      same(`${w} wide: the line where the mouse is, and the day as wide as it was`, wrong, []);
+      // Held still while it is drawn again and again: every frame looks the same.
+      await sleep(400); const {n, seen} = await t.js(`(async () => { const seen = new Set(), was = drawDay, end = performance.now() + 1500; let n = 0; drawDay = () => { n++; was(); }; while (performance.now() < end) { const r = $("dplot").getBoundingClientRect(), c = $("dcur"); seen.add([r.left, r.top, r.width, r.height, c.hidden, c.getBoundingClientRect().left, getComputedStyle(c).getPropertyValue("--y"), $("dsay").textContent, ...[...document.querySelectorAll(".dband i")].map(e => getComputedStyle(e).opacity)].join(" ")); if (seen.size < 9) drawDay(); await new Promise(r => setTimeout(r, 30)); } drawDay = was; return {n, seen: [...seen]}; })()`);
+      same(`${w} wide: drawn again meanwhile`, n > 5, true); same(`${w} wide: nothing moves under a mouse that is held still`, seen.slice(1), []); await t.mouse(5, 5); await until("let go", () => t.js(`$("dcur").hidden`));
+    }
+    same("nothing went wrong", t.errors, []);
+  },
   async "power: how the timer spent its day, and what is missing is left empty"() {
     const i = serve("--gate"), t = await open("day", {mock: i, path: "?quiet#settings"}), at = `http://127.0.0.1:${MOCK + i}`, mock = x => fetch(`${at}/mock/${x}`, {method: "POST"}); await until("the timer", () => t.js("online() && !!power()"));
     const look = `(() => ({name: $("day").querySelector(".dayh b")?.textContent, text: $("day").textContent, hidden: $("day").hidden, modes: dayBox?.of.map(s => s.m).join(), n: document.querySelectorAll("#dplot .dband i").length, tot: Object.fromEntries([...document.querySelectorAll(".dtots div")].map(e => [e.querySelector("small").textContent, e.querySelector("b").textContent])), left: !document.querySelector("[data-day]")?.disabled}))()`;
@@ -1971,7 +1992,7 @@ const TESTS = {
     async function press2(s) { await until(s, () => t.js(`!!document.querySelector("${s}")`)); await t.js(`document.querySelector("${s}").click()`); }
   },
   async "passes: while a dongle that has started again still reads the older ones, none is called lost"() {
-    let t; const i = serve("--gate"), path = "?mode=race&quiet", was = await open("older", {mock: i, path}), sub = () => t.js(`[$("lbsub").textContent, !!$("lbsub").querySelector(".cut")]`), n = () => t.js("passesFrom(0).length");
+    let t; const i = serve("--gate"), path = "?mode=race&quiet", was = await open("older", {mock: i, path}), sub = () => t.js(`[$("lbsub").textContent, !!$("lbsub").querySelector(".missed")]`), n = () => t.js("passesFrom(0).length");
     await until("the race", () => was.js("!!st.race")); await was.js(`command("cmd=start&delay=0")`); await until("a round with laps", () => was.js(`session().rounds.some(r => passesFrom(r.start).length > 8)`), 60000); const had = await was.js("passesFrom(0).length");
     // A phone that opens the page for the first time: it has no passes of its own.
     await fetch(`http://127.0.0.1:${MOCK + i}/mock/station?restart=1&reading=0&older_s=8`, {method: "POST"}); t = await open("older2", {mock: i, path});
@@ -2392,7 +2413,7 @@ const TESTS = {
     const bad = () => t.js(`(() => { const out = [], box = e => e.getBoundingClientRect(), L = box($("live")); if (document.documentElement.scrollWidth > innerWidth) out.push("wider than the screen");
       for (const e of document.querySelectorAll("[data-si=link] .bars")) { const b = box(e); if (b.left < L.left || b.right > L.right || b.top < L.top || b.bottom > L.bottom) out.push("a link outside the button"); let c = e.parentElement.closest(".si"), k = box(c); if (b.left < k.left - 1 || b.right > k.right + 1 || b.top < k.top - 1 || b.bottom > k.bottom + 1) out.push("a link cut off"); }
       const g = document.querySelector("[data-si=batt] .gg"); if (g && box(g).right > box(document.querySelector("[data-si=link] .bars")).left && box(g).bottom > box(document.querySelector("[data-si=link] .bars")).top) out.push("the ring over the links");
-      for (const w of document.querySelectorAll("#mytimers .mtw")) { const W = box(w), parts = [".gg", "b", ".lk", ".mtd"].map(s => w.querySelector(s)).filter(Boolean); for (const e of [...parts, ...w.querySelectorAll(".btn, .edit")]) if (box(e).right > W.right + 1 || box(e).left < W.left) out.push(e.className + " outside its row"); const n = box(w.querySelector(".mt b")), l = box(w.querySelector(".lk")); if (n.right > l.left + 1 && n.bottom > l.top + 1) out.push("the name over the link"); }
+      for (const w of document.querySelectorAll("#mytimers .mtw")) { const W = box(w), parts = [".gg", "b", ".lk", ".mtd"].map(s => w.querySelector(s)).filter(Boolean); for (const e of [...parts, ...w.querySelectorAll(".btn, .pen")]) if (box(e).right > W.right + 1 || box(e).left < W.left) out.push(e.className + " outside its row"); const n = box(w.querySelector(".mt b")), l = box(w.querySelector(".lk")); if (n.right > l.left + 1 && n.bottom > l.top + 1) out.push("the name over the link"); }
       return [...new Set(out)]; })()`);
     for (const [w, h] of [[320, 568], [360, 760], [390, 844], [844, 390], [900, 800], [1100, 800], [1300, 900]]) { await t.phone(w, h); await t.js("renderLink()"); await until(`all four, ${w} x ${h}`, async () => (await corner())[0].length === 4); await until("at rest", () => t.js(`![...document.querySelectorAll(".si")].some(e => e.getAnimations().length)`)); same(`${w} x ${h}`, await bad(), []); }
     await t.phone(390, 844); same("the two buttons side by side", await t.js(`(b => b.length === 2 && b[0].getBoundingClientRect().top === b[1].getBoundingClientRect().top)(document.querySelectorAll("#mytimers .mtw:nth-child(3) .mtd .btn"))`), true); await t.phone(1300, 900); same("no fault on the way", t.errors, []);
@@ -2640,6 +2661,8 @@ const TESTS = {
       await pick("auto"); same(`${at}: Auto`, await shown(), {mode: "auto", levels: false, calibrate: false, follow: false, own: false, fine: ""});
       same(`${at}: nobody is known yet`, await t.js(`[...$("detbox").querySelectorAll(".det .vw")].every(e => /Learning|One more pass/.test(e.textContent))`), true);
       await pick("tuned"); await t.js("renderDetect()"); same(`${at}: Auto with tuning`, await shown(), {mode: "tuned", levels: false, calibrate: true, follow: true, own: true, fine: "sens"});
+      const meters = () => t.js(`[...document.querySelectorAll(".det .meter")].map(e => Math.round(e.getBoundingClientRect().width))`), wide = await meters(); await t.js(`document.querySelector("[data-own]").click()`); await until(`${at}: settings of one's own`, () => t.js("st.detect.seats[0].own && !!document.querySelector('.detown')"));
+      same(`${at}: every meter is there still`, (await meters()).map(w => w > 100), wide.map(() => true)); await t.js(`document.querySelector("[data-own]").click()`); await until(`${at}: shared again`, () => t.js("!st.detect.seats[0].own"));
       await t.js(`document.querySelector("[data-act=calall]").click()`); await until(`${at}: it waits for a fly-through`, () => t.js("detCalibrating()"));
       await until(`${at}: flown through`, () => t.js(`!detCalibrating() && st.detect.seats[0].cal === "done"`), 60000); await t.js("renderDetect()"); same(`${at}: what not to do now`, await t.js(`/Last done .*Don't carry a drone close/.test($("detbox").textContent)`), true);
       await pick("manual"); same(`${at}: back in Manual`, await shown(), manual);
@@ -2722,7 +2745,7 @@ const TESTS = {
     await t.js(`roundSel = 1; renderTiming()`); same("round 1 can be opened", await t.js(`[$("lbh").textContent, document.querySelectorAll("#rows .row").length]`), ["Round 1", 2]);
     await t.js("roundSel = 2; renderTiming(); document.querySelector('[data-off]').click()"); same("round 2 counts again", (await look()).slice(0, 3), [40, await t.js("lineups[sessKey()].r[2].s[0].name"), 4000]);
     // Another browser, that never saw them.
-    await t.js(`localStorage.removeItem(ARCHIVE); older.is = ""; roundSel = "session"; renderTiming()`); same("said", await t.js(`$("lbsub").querySelector(".cut").textContent`), "Rounds 1–8 are not in this browser and not counted."); same("counted", (await look())[0], 32);
+    await t.js(`localStorage.removeItem(ARCHIVE); older.is = ""; roundSel = "session"; renderTiming()`); same("said", await t.js(`$("lbsub").querySelector(".missed").textContent`), "Rounds 1–8 are not in this browser and not counted."); same("counted", (await look())[0], 32);
   },
   async "each lap: every combination of the switches, in the browser's voice and the backup voice"() {
     // Switches on: what is said of a first lap, of a slower one, and of a new best that is the fastest of all.
