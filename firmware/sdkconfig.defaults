@@ -85,10 +85,10 @@ CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
 # Driver code in flash, to leave room under the dump bank.
 CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH=y
 CONFIG_SPI_MASTER_ISR_IN_IRAM=n
-# The interrupts of the charger's bus, the LEDs and their DMA too (an unused SPI
-# slave driver would keep the DMA's in RAM): none of them is allowed to run
-# while the flash is written, so in RAM they would only save cache misses.
-CONFIG_I2C_MASTER_ISR_HANDLER_IN_IRAM=n
+# The interrupts of the LEDs and the DMA too (an unused SPI slave driver would
+# keep the DMA's in RAM): none of them is allowed to run while the flash is
+# written, so in RAM they would only save cache misses. The charger's bus (I2C)
+# stays in RAM: it guards the battery.
 CONFIG_PARLIO_TX_ISR_HANDLER_IN_IRAM=n
 CONFIG_PARLIO_RX_ISR_HANDLER_IN_IRAM=n
 CONFIG_SPI_SLAVE_ISR_IN_IRAM=n
