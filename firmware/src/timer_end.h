@@ -89,7 +89,8 @@ private:
     bool settled_ = true, told_ = false, afresh_ = false;
     gate::Slot own_[gate::kSeats];   // the owner's seats, while there is a guest
     bool ownIsOn(unsigned seat, const gate::Slot (&now)[gate::kSeats]) const;
-    uint8_t ownOff(const gate::State& s) const;
+    // Not inline: the state would lie on the LoRa task's stack below every poll.
+    __attribute__((noinline)) uint8_t ownOff();
     gate::SavedPage page_;   // for the poll in hand, if havePage_
     bool havePage_ = false;
     bool near_ = false;        // from nearFromMs_, and until nearHoldMs_ after the last poll

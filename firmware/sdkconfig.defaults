@@ -40,8 +40,9 @@ CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=n
 CONFIG_ESP_TASK_WDT_PANIC=y
 # The scan loop runs in the main task (app_main, src/main.cpp), so its stack
 # is the scan task's. A separate scan task left the main task's stack
-# unfreed: the idle task that frees it rarely runs.
-CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+# unfreed: the idle task that frees it rarely runs. The start-up runs here too
+# and takes the most: 2.8 kB measured, 4.7 kB by the deepest calls in the code.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
 
 # No IDF console: UART0's pins are the charger's SDA (GPIO11) and the buzzer
 # (GPIO12). Native USB is only used to flash. Log messages go to a ring

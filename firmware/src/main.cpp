@@ -201,8 +201,8 @@ extern "C" void app_main(void) {
     heap("laprf tcp");
     // The scan loop runs on in this, the main task (why: sdkconfig.defaults,
     // CONFIG_ESP_MAIN_TASK_STACK_SIZE), at the scan priority.
-    static_assert(CONFIG_ESP_MAIN_TASK_STACK_SIZE >= 8192,
-                  "the scan loop needs an 8 KB main task stack: delete the stale sdkconfig.<env> so "
+    static_assert(CONFIG_ESP_MAIN_TASK_STACK_SIZE == 6144,
+                  "the scan loop's stack is not the size meant for it: delete the stale sdkconfig.<env> so "
                   "sdkconfig.defaults applies");
     vTaskPrioritySet(nullptr, c5lt::kScanPriority);
     lend::begin();

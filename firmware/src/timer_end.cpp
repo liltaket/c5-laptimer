@@ -63,7 +63,8 @@ bool TimerEnd::ownIsOn(unsigned seat, const gate::Slot (&now)[gate::kSeats]) con
     return false;
 }
 
-uint8_t TimerEnd::ownOff(const gate::State& s) const {
+uint8_t TimerEnd::ownOff() {
+    const gate::State s = rest_.state();
     uint8_t off = 0;
     for (unsigned i = 0; i < gate::kSeats; ++i)
         if (own_[i].on && !ownIsOn(i, s.slots)) off |= (uint8_t)(1u << i);
@@ -134,7 +135,7 @@ TimerEnd::Heard TimerEnd::hears(const uint8_t* air, size_t n, uint8_t (&out)[sx:
             if (rest_.racing() && !waits) rest_.stopRound();
             if (!rest_.racing()) keeper_.ownerBack(nowMs);
         }
-        m = gate::encodeLent(q.net, station_.boot(), rest_.round(), keeper_.guestName(), ownOff(rest_.state()), seq_++, reply, sizeof reply);
+        m = gate::encodeLent(q.net, station_.boot(), rest_.round(), keeper_.guestName(), ownOff(), seq_++, reply, sizeof reply);
         h.n = keeper_.close(reply, m, out, sizeof out);
         return h;
     }
