@@ -741,7 +741,8 @@ const TESTS = {
   // Another page chooses another timer while the package is on its way: from GitHub, or while the dongle's image goes first.
   async "firmware: a dongle that goes away is gone after 20 s while the timer alone is updated, and after 90 s when it starts its own"() {
     const i = serve("--gate", "--published", PUB), t = await open("awayup", {mock: i}); await until("the dongle read", () => t.js("online() && !!ota && !!stn?.firmware?.beside"));
-    lost[i] = req => req.socket.destroy(); const after = (s, waits) => t.js(`{ reachable = true; ota = {...ota, active: true, step: "confirm"}; upSeen = performance.now(); stn = {...stn, firmware: {...stn.firmware, waits: ${waits}}}; gotAt = performance.now() - ${s * 1000}; } refresh().then(() => online())`);
+    lost[i] = req => req.socket.destroy(); await until("a question asked before that is answered", () => t.js("!reachable"));   // its answer would count as one from the dongle
+    const after = (s, waits) => t.js(`{ reachable = true; ota = {...ota, active: true, step: "confirm"}; upSeen = performance.now(); stn = {...stn, firmware: {...stn.firmware, waits: ${waits}}}; gotAt = performance.now() - ${s * 1000}; } refresh().then(() => online())`);
     same("one slow answer is no loss", await after(10, false), true); same("gone", await after(21, false), false); same("it starts its new firmware", await after(21, true), true); same("that took too long", await after(91, true), false);
   },
   async "firmware: an update is only for the timer it was pressed for"() {
