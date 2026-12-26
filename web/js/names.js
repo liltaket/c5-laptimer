@@ -166,7 +166,7 @@ function nameWorker() {
 
 // The page's side. What it is doing: "none", "fetching", "here" or "failed", and why it failed.
 const NAMES_SIZE = NAME_FILES.reduce((n, f) => n + f[2], 0), NAMES_ARE = NAME_FILES.map(f => f[3]).join(" ");
-const maker = {state: "none", got: 0, why: "", worker: null, tried: new Set()}, madeNames = new Map();   // name: its sound, null when it cannot be said
+const maker = {state: "none", got: 0, why: "", again: true, fresh: false, worker: null, tried: new Set()}, madeNames = new Map();   // name: its sound, null when it cannot be said
 const NAMES_LATER_MS = 10000;   // after the page has opened: the browser has told of its voices by then
 const onPhone = /Android|iPhone|iPad/.test(navigator.userAgent) || navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent);   // too little memory for it, and they have good voices
 const wantsNames = () => !onPhone && !voices.length && performance.now() > NAMES_LATER_MS;
@@ -175,7 +175,7 @@ const namesNow = (state, why = "") => { Object.assign(maker, {state, why, got: 0
 // Which names lack a sound: those who fly first. A recording of the user's own goes before one.
 const namesToMake = (ids = [...sitting(), ...placed(), ...people().map(p => p.id)]) => [...new Set(ids.filter(id => alive(id) && !clips.has(id) && !clipsOf(id).length).map(id => calledAs({id})))].filter(n => n && !madeNames.has(n) && !maker.tried.has(n));
 // For the page: null where the browser speaks well itself, else {state, got, size: in bytes, why}.
-const nameVoice = () => wantsNames() || maker.state !== "none" && !voices.length ? {state: maker.state, got: maker.got, size: NAMES_SIZE, why: maker.why} : null;
+const nameVoice = () => wantsNames() || maker.state !== "none" && !voices.length ? {state: maker.state, got: maker.got, size: NAMES_SIZE, why: maker.why, again: maker.again} : null;
 const askNameVoice = () => wantsNames() && maker.state === "none" && !nameAnswer() && !!pack && prefs.callouts.on && prefs.callouts.name && navigator.onLine && !raceState() && !busyState(session().state) && namesToMake([...sitting(), ...placed()]).length > 0;   // not for one who is only on the list
 function noNameVoice() { keepWrite("c5names", "no"); drawNameVoice(); }
 function startNames(job, told) {
@@ -191,8 +191,8 @@ function fetchNameVoice() {
   stopNames(); namesNow("fetching");
   startNames({fetch: NAME_FILES}, m => {
     if (m.got) { maker.got = m.got; return drawNameVoice(); }
-    if (m.end) { madeNames.clear(); maker.tried.clear(); namesNow("here"); return keepWrite("c5names", "yes"); }
-    console.warn(m.failed); namesNow("failed", {full: "There is no room for it in this browser", changed: "A file was not the one expected", cut: "The download was cut off"}[m.why] || "There is no internet");
+    if (m.end) { madeNames.clear(); maker.tried.clear(); maker.fresh = true; namesNow("here"); return keepWrite("c5names", "yes"); }
+    console.warn(m.failed); maker.again = m.why !== "changed"; namesNow("failed", {full: "There is no room for it in this browser", changed: "The dongle needs a newer version for it", cut: "The download was cut off"}[m.why] || "There is no internet");
   });
 }
 function cancelNameVoice() { if (maker.state === "fetching") dropNameVoice(); }

@@ -18,7 +18,7 @@ async function loop() {
       if (view === "timing") renderTiming(); else if (view === "signal") renderSignal(); else if (!draft || !st?.slots) { renderSettings(); pollHw(); } else renderPilots();
     }
     prefetchClip();
-    tendPack(); tendNames(); drawNameVoice();
+    tendPack(); tendNames(); drawNameVoice(); drawFinish();
     tendAside(); tendPast();
     tendScreen();
     askFollowed(); askMates(); tendAddress(); seatGuests();

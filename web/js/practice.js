@@ -53,7 +53,7 @@ function drawPractice() {
       <div class="rk">${seg("rankseg", "Rank by", "rank", [["best", "Best lap"], ["best3", "3 in a row"], ["laps", "Laps"]])}${tvButton()}</div></div>
     ${wide ? "" : `<div class="spot" id="spot"><span class="k" data-f="k"></span><span class="tag" data-f="tag"></span>
       <span class="nm"><small class="chip t" data-f="ch"></small><b data-f="nm"></b></span><b class="spot-tm t" data-f="tm"></b><span class="spot-prev" data-f="prev"></span></div>`}
-    <div id="pbody"></div><div class="p-wait" id="p-wait"></div><div class="p-wait" id="p-names"></div><div id="splits"></div><div id="past"></div></div><div id="psheet"></div>`;
+    <div id="p-names"></div><div id="pbody"></div><div class="p-wait" id="p-wait"></div><div id="splits"></div><div id="past"></div></div><div id="psheet"></div>`;
   pEls.clear(); pSeen.clear();
   placeKnob("rankseg", `[data-rank="${rankBy}"]`);
   renderLink(); tickPractice(true); drawNameVoice(); drawSplits(); drawPast();

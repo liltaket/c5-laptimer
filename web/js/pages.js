@@ -104,7 +104,7 @@ function drawSettings() {
   const page = (id, html) => `<div class="spage" data-page="${id}" ${id === setPage ? "" : "hidden"}>${html}</div>`;
   const typed = $("npilot")?.value;   // a name half written, when the timer's settings arrive
   $("main").innerHTML = `<div class="settings ${setList && setNarrow.matches ? "list" : ""} ${expert() ? "expert" : ""}" id="setwrap">
-    <nav class="snav" aria-label="Settings"><h1>Settings</h1><div class="snavl">${nav(dayPages())}</div>
+    <nav class="snav" aria-label="Settings"><h1>Settings</h1><div id="finish"></div><div class="snavl">${nav(dayPages())}</div>
       <div class="xprow"><span><b>Expert</b><small>Every setting</small></span>${sw(expert(), 'data-act="expert"', "Expert: every setting")}</div>
       <div class="snavl xp">${nav(expertPages())}</div><div class="xsay" id="xsay">${hiddenSays()}</div></nav>
     <div class="scontent"><button class="sback" data-act="setback">${icon(`<path d="m15 6-6 6 6 6"/>`, 18, 2)}Settings</button>
@@ -121,12 +121,14 @@ function drawSettings() {
     ${page("race", raceSection())}
     ${page("callouts", `<section class="sec" id="s-callouts"><h2>Callouts</h2><p>Spoken by this device. Keep the page open.</p>
       <p class="note" id="speaks">${speaksNote()}</p>
+      <div id="namecard"></div>
       <div class="card">${srow("Voice callouts", "Race starts and finishes, and each lap.", sw(c.on, 'data-call="on"', "Voice callouts"))}
       <div class="dep">${srow("For each lap", esc(sampleNote()), `<div class="says">${LAP_SAYS.map(([k, t]) => `<label>${t}${sw(c[k], `data-call="${k}"`, t)}</label>`).join("")}</div>`, "lapnote")}
       ${srow("Chime", "Two tones before each pass.", sw(c.chime, 'data-call="chime"', "Chime"))}
       ${onCourse() && course.timers.some(t => t.m) ? srow("Speed on a stretch", `Anna, speed ${perHour(28.6)}. In ${hourly()}, as soon as the timer at its end is heard.`, sw(c.speed, 'data-call="speed"', "Speed on a stretch")) : ""}</div></div>
-      <div class="card dep"><div id="browserVoice">${srow("Voice", "", `<span class="inp"><select id="voice" aria-label="Voice"></select></span>`, "voicenote")}</div><div id="namerow"></div>
+      <div class="card dep"><div id="browserVoice">${srow("Voice", "", `<span class="inp"><select id="voice" aria-label="Voice"></select></span>`, "voicenote")}</div>
       ${srow("Speed", null, `<span class="btns"><input type="range" min="0.7" max="1.8" step="0.1" value="${c.rate}" id="rate" aria-label="Speed"><span class="t" id="ratenow" style="width:36px;text-align:right">${rateText()}</span><button class="btn" data-act="saytest">Test</button></span>`)}</div>
+      <div id="namerow"></div>
       <details class="deep ${browserSpeaks() ? "xp" : ""}" id="callmore"><summary>Backup voice</summary>
         <p class="note">Used only when this browser cannot speak, or only like a robot. It is downloaded once with internet and ${direct() ? "kept in this browser" : "kept on the dongle"}.</p>
         <div class="card" style="margin-top:12px">${srow("Backup voice", "", `<button class="btn" id="testBackup" data-act="testbackup">Test</button>`, "packStatus")}

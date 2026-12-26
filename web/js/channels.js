@@ -41,11 +41,11 @@ const staysOff = (h, i) => !heardSince(h, leftAt(i)) || h.since <= leftAt(i) && 
 let listenAt = -Infinity, noSeat = [];   // when this page last asked for something; who is heard when all eight are taken
 function listen() {
   const S = session(), last = S.rounds.at(-1), a = st?.air; noSeat = []; noteAir();
-  if (view !== "timing" || !a || !st.slots || !online() || racing() || S.reading || ties?.aside || tieBusy() || seatsWait() || resting() || st.timer?.laprf?.client) return;
+  if (view !== "timing" && !setupHears() || !a || !st.slots || !online() || racing() || S.reading || ties?.aside || tieBusy() || seatsWait() || resting() || st.timer?.laprf?.client) return;
   const wait = seatWay || performance.now() - listenAt < 5000;
   if (!a.on) { if (!wait) { listenAt = performance.now(); command("cmd=listen&on=1").catch(() => {}); } return; }
   if (!listRead()) return;   // whoever sits there may not be the one in this page's old copy
-  if (mode === "race" || prefs.raced && last && timerNow() - (last.end_ms ?? 0) < 10 * 60000) return;
+  if (mode === "race" && !setupHears() || prefs.raced && last && timerNow() - (last.end_ms ?? 0) < 10 * 60000) return;
   const slots = slotsNow(), taken = new Set(slots.flatMap((s, i) => prefs.seated[i] || s.on && heardNow(i) ? [i] : [])), jobs = [];
   for (const h of a.heard) {   // as long as it is on the list: that counts the time the timer listened, and h.ago also a round
     if (slots.some((s, i) => sameAir(h, s.mhz) && (s.on || staysOff(h, i)))) continue;

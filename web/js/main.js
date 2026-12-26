@@ -61,6 +61,13 @@ function setMode(m) {
   mode = m; const u = new URL(location); u.searchParams.set("mode", mode); history.replaceState(null, "", u);
   navSync(); renderTiming(); enter();
 }
+function goTo(k) {
+  if (k === "practice") toPractice();   // the timer still has a race's channels
+  if (view === "timing") return setMode(k);
+  mode = k; view = "timing"; simLeft();
+  const u = new URL(location); u.searchParams.set("mode", mode); u.hash = ""; history.pushState(null, "", u);
+  scrollTo(0, 0); render();
+}
 // Back and forward, and links to #signal and #settings: the view from the hash, the mode from ?mode=.
 function fromUrl() {
   const v = viewOf(), m = new URLSearchParams(location.search).get("mode") === "race" ? "race" : "practice";
@@ -177,7 +184,7 @@ const PRESS = {   // the first of them that is there: (its value, the element, t
   calseat: v => calibrate(v, "fly"),
   test: v => hwTest(v),
   call(v, el) { if (v === "on") return flipCallouts(); prefs.callouts[v] = !prefs.callouts[v]; savePrefs(); el.setAttribute("aria-checked", prefs.callouts[v]); $("lapnote").textContent = sampleNote(); },
-  names: v => namesPress(v),
+  names: v => namesPress(v), su: (v, el) => SETUP_DO[v](el.dataset.id),
   tstep: (v, el) => stepTrigger(+v, DB * +el.dataset.d),
   sigof(v) { sigAt = v; renderSignal(); },
   sync: (v, el) => syncPress(v, el.dataset.id),
@@ -256,11 +263,7 @@ document.addEventListener("click", e => {
     e.preventDefault();
     const k = el.dataset.nav === "home" ? mode : el.dataset.nav;
     if (k === "signal") { if (view !== "signal") location.hash = "#signal"; return; }
-    if (k === "practice") toPractice();   // the timer still has a race's channels
-    if (view === "timing") return setMode(k);
-    mode = k; view = "timing"; simLeft();
-    const u = new URL(location); u.searchParams.set("mode", mode); u.hash = ""; history.pushState(null, "", u);
-    scrollTo(0, 0); render(); return;
+    return goTo(k);
   }
   if ((el = d("[data-clip]"))) { clipAction(el).catch(voiceError); return; }
   if ((el = d("[data-act]"))) return el.disabled || e.isTrusted && misTap(el) || ACT[el.dataset.act]?.(el);
@@ -292,6 +295,7 @@ document.addEventListener("toggle", e => {
   else if (e.target.id === "fwmanual") fwManualOpen = e.target.open;
 }, true);
 document.addEventListener("submit", e => {
+  if (e.target.id === "setwho") { e.preventDefault(); return crewAdd(); }
   if (/^(pairown|pairname|pairgog|tieform|ownform)$/.test(e.target.id)) {
     e.preventDefault(); if (e.target.id === "pairname") return pairNamed(); if (e.target.id === "pairgog") return pairPhrase(e.target);
     const v = tieText(e.target.querySelector("input").value); if (e.target.id === "tieform") { tieEdit = null; tieDo(`do=name&id=${e.target.dataset.id}&name=${v}`); return; }

@@ -77,28 +77,43 @@ function renderPack() {
     `${pack.meta.name || "Voice pack"} · ${pack.size} KB${pack.meta.credit ? ` · ${pack.meta.credit}` : ""}` :
     "Not downloaded yet: it needs internet once";
   $("testBackup").disabled = !pack;
-  $("browserVoice").hidden = !canSpeak; if (!canSpeak) $("callmore").open = true;
+  if (!canSpeak) $("callmore").open = true;
   $("packControls").hidden = browserSpeaks(); $("callmore").classList.toggle("xp", browserSpeaks());   // where the browser cannot speak it is the voice
   renderVoices(); drawNameVoice();
 }
 // The voice that says the pilots' names, where this browser has none that can: asked once in Practice, and always there on Callouts.
 const megs = n => Math.floor(n / 1e6);
 function namesAsk(v) {
-  const lnk = (act, text) => `<button class="lnk" data-names="${act}">${text}</button>`, size = megs(v.size);
-  if (askNameVoice()) return `<b>Say the pilots' names?</b> Needs a voice, ${size} MB, fetched once. ${lnk("fetch", "Fetch")}&emsp;${lnk("no", "No thanks")}`;
-  if (nameAnswer()) return "";   // the rest is for who pressed Fetch here
-  return v.state === "fetching" ? `<b>Fetching the voice for names</b> <span class="t">${megs(v.got)} of ${size} MB</span> ${lnk("cancel", "Cancel")}`
-    : v.state === "failed" ? `<b>No voice for names yet.</b> ${esc(v.why)}. ${lnk("fetch", "Try again")}&emsp;${lnk("no", "No thanks")}` : "";
+  const b = (act, text, cls = "") => `<button class="btn ${cls}" data-names="${act}">${text}</button>`, line = (head, more, ...bs) => `<div class="nameask"><span><b>${head}</b>${more}</span>${bs.join("")}</div>`, H = "Hear your pilots' names";
+  if (askNameVoice()) return line(H, `<small>A natural voice. ${megs(v.size)} MB, once.</small>`, b("no", "Not now"), b("fetch", "Download", "dark"));
+  if (nameAnswer()) return "";   // the rest is for who pressed Download here
+  return v.state === "fetching" ? line(H, `<small class="t">${megs(v.got)} of ${megs(v.size)} MB. Keep this page open.</small>${nameGot(v)}`, b("cancel", "Cancel"))
+    : v.state === "failed" ? line(H, `<small>${esc(v.why)}.</small>`, b("no", v.again ? "Not now" : "Close"), v.again ? b("fetch", "Try again", "dark") : "") : "";
 }
-function namesRow(v) {
-  const size = megs(v.size), [note, act, text] = {fetching: [`<span class="t">${megs(v.got)} of ${size} MB</span>`, "cancel", "Cancel"], here: [`${size} MB, kept in this browser`, "drop", "Remove"],
-    failed: [`${esc(v.why)}. Nothing was kept.`, "fetch", "Try again"]}[v.state] ?? [`${size} MB, fetched once. Names never leave this computer.`, "fetch", "Fetch"];
-  return srow("Voice for names", note, `<button class="btn" data-names="${act}">${text}</button>`);
+// The first thing on Callouts for as long as the voice is not there, and once more to say that it is.
+function namesCard(v) {
+  const b = (act, text) => `<button class="cta" data-names="${act}">${text}</button>`, card = (head, ...more) => `<div class="card namecard"><b>${head}</b>${more.join("")}</div>`, H = "Hear your pilots' names", size = `${megs(v.size)} MB`;
+  return v.state === "none" ? card(H, "<p>A natural voice says who it was.</p>", `<div class="ngo">${b("fetch", "Download")}<small>${size}, once. Needs internet.</small></div>`)
+    : v.state === "fetching" ? card(H, nameGot(v), `<div class="gotsay"><span class="t">${megs(v.got)} of ${size}. Keep this page open.</span><button class="btn" data-names="cancel">Cancel</button></div>`)
+    : v.state === "failed" ? card(H, `<p role="alert">${esc(v.why)}. Nothing was kept.</p>`, v.again ? `<div class="ngo">${b("fetch", "Try again")}</div>` : "")
+    : !maker.fresh ? "" : v.state === "making" ? card(H, `<p>Making the names${SEEK}</p>`) : card("Ready", v.p ? `<p>${esc(nameSays(v.p))}</p><div class="ngo">${b("listen", "Listen")}</div>` : "");
 }
+const namesRow = v => maker.state !== "here" ? "" : `<p class="note">Voice for names: ${megs(v.size)} MB, kept in this browser. <button class="lnk" data-names="drop">Remove</button></p>`;
+// nameVoice() with what it means for the names: "making" until the first is made, then "ready", and p who can be heard. No p: none could be made.
+function nameOffer() {
+  const v = nameVoice(); if (v?.state !== "here") return v;
+  const id = [...sitting(), ...placed(), ...flyers().map(p => p.id)].find(id => madeName({id}));
+  return id ? {...v, state: "ready", p: profile(id)} : {...v, state: maker.worker || namesToMake().length ? "making" : "ready"};
+}
+// What Listen says, and how it is written: a lap of 24.3 s.
+const nameJob = p => passJob({seat: 0, id: p?.id || "", name: p ? calledAs(p) : "Anna"}, {ms: 24300, diff: null, best: null});
+const nameSays = p => `\u201c${passWords(nameJob(p)).join(", ").replace(/(\d) (?=\d)/g, "$1.")}\u201d`;
 function drawNameVoice() {
-  const ask = $("p-names"), row = $("namerow"); if (!ask && !row) return;
-  const v = nameVoice(); if (ask) morph(ask, v ? namesAsk(v) : ""); if (row) morph(row, v ? namesRow(v) : "");
+  setupVoice(); const ask = $("p-names"), card = $("namecard"); if (maker.fresh === "seen" && !card?.offsetParent) maker.fresh = false; if (!ask && !card) return;
+  const v = nameOffer(); if (ask) morph(ask, v ? namesAsk(v) : ""); if (!card) return;
+  if (maker.fresh && v?.state === "ready" && card.offsetParent) maker.fresh = "seen";
+  morph(card, v ? namesCard(v) : ""); morph($("namerow"), v ? namesRow(v) : ""); $("browserVoice").hidden = !canSpeak || !!v;   // its list is empty then
 }
-const NAMES_DO = {fetch: fetchNameVoice, cancel: cancelNameVoice, drop: dropNameVoice, no: noNameVoice};
+const NAMES_DO = {fetch: fetchNameVoice, cancel: cancelNameVoice, drop: dropNameVoice, no: noNameVoice, listen: () => callout({...nameJob(nameOffer()?.p), test: true})};
 let namesAt = -Infinity;   // a button here becomes its opposite: the second press of a double one is not for that
 function namesPress(act) { const t = performance.now(), twice = t - namesAt < 600; namesAt = t; if (!twice) NAMES_DO[act](); }

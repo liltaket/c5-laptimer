@@ -1,6 +1,6 @@
 // ---------- pairing ----------
-// The timer on one side, what to do on the other, all the way: is it this one, are the colours the same, whose is it. For
-// somebody's first one also lap times in the goggles, if they want them.
+// The timer on one side, what to do on the other, all the way: is it this one, are the colours the same, whose is it. Then
+// what else there is to do the first time (setup.js).
 const PAIR_MOVE = 600, PAIR_FADE = 220;   // one rhythm: things move in the one, come and go in the other
 let pairRun = 0;   // each step; an older one that still waits then stops
 const pairLive = r => r === pairRun, pause = ms => new Promise(r => setTimeout(r, ms));
@@ -161,7 +161,7 @@ function pairForm(html) {   // the next question in the place of the last
   document.querySelector("#pair .words").outerHTML = html; fitName(); [...document.querySelector("#pair .words").children].forEach((e, i) => riseIn(e, i * 60)); pairFocus();
 }
 function pairFocus() {   // on a phone the keyboard would hide the moment
-  if (matchMedia("(hover:hover)").matches) document.querySelector("#pairown input, #pairname .go")?.focus({preventScroll: true});
+  if (matchMedia("(hover:hover)").matches) document.querySelector("#pairown input, #pairname .go, #setwho input, #pairgog input")?.focus({preventScroll: true});
 }
 // v: the owner's name; club: it is no pilot. send: how it is told. -> the pilot, null for a club, false when it did not go through, undefined when the page has gone on
 async function ownIs(v, club, send) {
@@ -170,11 +170,12 @@ async function ownIs(v, club, send) {
   return pilotNamed(v) || addPerson(v);
 }
 async function pairOwned(v, club) {
-  const o = $("pair"), f = $("pairown"), r = ++pairRun, all = [...f.querySelectorAll("button,input")]; document.activeElement?.blur(); all.forEach(e => { e.disabled = true; });
+  const f = $("pairown"), r = ++pairRun, all = [...f.querySelectorAll("button,input")]; document.activeElement?.blur(); all.forEach(e => { e.disabled = true; });
   const p = await ownIs(v, club, pairTold); if (!pairLive(r)) return; if (p === false) return all.forEach(e => { e.disabled = false; });
-  o.first = p; pairForm(pairNameForm());
+  pairForm(pairNameForm());
 }
 function pairPlate() {   // the timer stays where it is; everything around it changes hands
+  setupBegin();
   const o = $("pair"), was = o.querySelector(".stage .tim"), from = was.getBoundingClientRect(), p = document.createElement("div"); p.className = "plate";
   p.innerHTML = `<div class="pbg"></div><div class="pic">${timerPic()}</div>${ties.owner ? pairNameForm() : pairOwnForm()}`;
   o.append(p); fitName();
@@ -193,37 +194,26 @@ function fitName() {   // as large as it fits
 }
 addEventListener("resize", fitName);
 async function pairNamed() {
-  const o = $("pair"), t = tieOf(o.timer), v = tieText(o.querySelector(".name input").value), r = ++pairRun, me = o.first;
+  const o = $("pair"), t = tieOf(o.timer), v = tieText(o.querySelector(".name input").value), r = ++pairRun;
   document.activeElement?.blur(); o.querySelector(".words .go").disabled = true;
   if (v && t && v !== tieText(tieName(t)) && await pairTold(`do=name&id=${o.timer}&name=${v}`, () => tieOf(o.timer)?.name === v) === null || !pairLive(r)) return;   // left as it stands it is not kept, and follows the owner
-  while (me && gog === null) { await askGog(); if (!pairLive(r)) return; if (gog === null) await pause(300); }
-  me && gog && !gog.pilots.length ? pairGoggles(me) : pairLand();   // a dongle that has somebody's phrase is not asked for another: that is under Pilots
+  setupNext();
 }
 // The goggles, from the back to the front. Each line draws itself, once: [when it begins, how long, class, path].
 const GOGGLES = [[560, 440, "far", "M83 57C84 30 122 14 164 16C206 18 235 34 233 53C231.5 66 214 75 195 82.5"], [860, 240, "far", "M233 54L232 80C230.5 94 212 104 193 112"],
   [0, 520, "front", "M39.5 76.5L76 59.5Q80 57.7 84 58.4L91 59.6Q94 60.2 95.5 63C108 86 162 94 178 77Q180.5 74.5 184 75.2L191 76.5Q195.3 77.3 195 81.5L192.3 117Q192 121 188.5 123L154 146.5Q149.5 149.5 144 148.5L117 143.8C106 142 104 124 93 122C82 120 81 137 71 135.3L43.5 130.5Q39.3 129.7 38.9 125.5L35.7 82Q35.5 78.3 39.5 76.5Z"],
   [300, 300, "", "M36.6 78.8Q38 77.3 41 77.9L145 96.2Q149.5 97 153.5 95.2L194.3 78.2"], [480, 180, "", "M149.3 97V149"], [600, 240, "", "M181 112A9.5 13.5 10 1 1 162 109A9.5 13.5 10 1 1 181 112Z"]];
-function pairGoggles(me) {   // step 4, only if they want it: lap times in the goggles
-  ++pairRun; phraseSeen = false; gogSaid = ""; const o = $("pair"), p = o.querySelector(".plate"), old = p.querySelector(".tim"), from = old.getBoundingClientRect(), f = document.createElement("form"); f.className = "words"; f.id = "pairgog"; f.noValidate = true; f.pilot = me.id;
-  f.innerHTML = `<h1>Lap times in your goggles</h1>${phraseBox("fld", "Binding phrase", RADIO)}${phraseWhy()}<p class="note">The one in your ExpressLRS radio, for HDZero goggles.<br>The phrase itself is not saved.</p><div class="both"><button type="button" class="cta ghost" data-tie="land">Skip</button><button class="cta go" disabled>Save</button></div>`;
-  p.querySelector(".words").replaceWith(f);
-  const pic = p.querySelector(".pic"); old.remove(); pic.innerHTML = `<svg class="goggle" viewBox="24 6 220 153" aria-hidden="true">${GOGGLES.map(([, , c, d]) => `<path pathLength="1" class="${c}" d="${d}"/>`).join("")}</svg>`;
-  const chip = Object.assign(document.createElement("div"), {className: "pchip", innerHTML: `${timerPic()}<span>${esc(ties.owner)}</span>`}); p.append(chip);
-  const mk = chip.querySelector(".tim"), to = mk.getBoundingClientRect(), box = p.getBoundingClientRect(); fadeIn(chip.lastElementChild, 540);
-  if (to.width && !calm.matches) {   // the large one goes there itself, so it stays sharp on the way; the small one then takes its place
-    p.append(old); Object.assign(old.style, {inset: "auto", margin: 0, left: `${from.x - box.x}px`, top: `${from.y - box.y}px`, width: `${from.width}px`}); mk.style.visibility = "hidden";
-    slide(old, [{transform: "none"}, {transform: flip(to, from, old)}], {fill: "forwards"}); pause(PAIR_MOVE).then(() => { mk.style.visibility = ""; old.remove(); });
-  }
+const GOGGLES_PIC = `<svg class="goggle" viewBox="24 6 220 153" aria-hidden="true">${GOGGLES.map(([, , c, d]) => `<path pathLength="1" class="${c}" d="${d}"/>`).join("")}</svg>`;
+function drawGoggles(pic) {
   pic.querySelectorAll("path").forEach((e, i) => {
-    const [at, duration] = GOGGLES[i], delay = 260 + at; if (calm.matches) return fadeIn(e);
+    const [delay, duration] = GOGGLES[i]; if (calm.matches) return fadeIn(e);
     slide(e, [{strokeDasharray: "1 2", strokeDashoffset: 1}, {strokeDasharray: "1 2", strokeDashoffset: 0}], {delay, duration, easing: "ease-in-out"}); e.animate({opacity: [0, 0]}, delay);   // unseen until then: a round end is a dot
   });
-  [...f.children].forEach((e, i) => riseIn(e, 200 + i * 80));
 }
 async function pairPhrase(f) {
   const uid = uidOf(f.querySelector("input").value), r = ++pairRun, b = f.querySelector(".go"); if (!uid) return; b.disabled = true; b.classList.add("busy");
   const good = await pairDo(async () => { const good = await setGog({pilot: f.pilot, uid}, "", f, READ_MS); if (good === null && pairLive(r)) sayPhrase(f, ""); return good; }, async () => { await askGog(); return !!gog && gog.pilots.includes(f.pilot); });
-  if (good === null) return; if (good) return pairLand(); b.disabled = false; b.classList.remove("busy");
+  if (good === null) return; if (good) return phraseSaved(f.pilot); b.disabled = false; b.classList.remove("busy");
 }
 async function toTimers() {   // the timers in Settings
   tieSub = ""; tieSure = tieEdit = null; if (view !== "settings") { gotoSec = "pair"; location.hash = "#settings"; await pause(60); } else fromList(() => openPage("link"));
