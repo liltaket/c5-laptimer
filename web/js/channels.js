@@ -26,7 +26,7 @@ function seatsMoved() { if (view === "timing") { if (mode === "race") renderPane
 // One that is heard as one with another: whoever is heard on it does not turn it on again.
 async function chanOff(i) {
   if (racing() || !slotsNow()[i]?.on) return;
-  if (prefs.seated[i]) sit("", i); else { noteFlew([Math.round(timerNow()), i, ""]); savePrefs(); }   // so that listen() leaves it off, on every page
+  if (prefs.seated[i]) sit("", i); else { noteFlew([Math.round(timerNow()), i, "", 0]); savePrefs(); }   // so that listen() leaves it off, on every page
   await sendSeats(() => [{i, on: false, mhz: slotsNow()[i].mhz}]);
 }
 // Practice's: those with a pilot on, the rest as they are.

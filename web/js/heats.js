@@ -56,14 +56,15 @@ function takeOldPilots() {
   for (const k of ["names", "seatProfiles", "heatsByHand", "heatsWant", "parked", "owned", "lit", "left"]) delete prefs[k];
 }
 // Brings the heats in step with who flies. True when it changed something. Whoever has not flown for four hours has gone
-// home: their channel is free the next day, for an unknown pilot.
+// home: their channel is free the next day, for an unknown pilot. It is so from then on, not from when a page finds it out,
+// so all passes have to be here first.
 const HOME_MS = 4 * 3600000;
 function goneHome() {
-  if (racing()) return;
+  if (racing() || behind || st.older_coming) return;
   prefs.seated.forEach((id, i) => {
     const p = profile(id), last = id && lastPass(i); if (!p) return;
     const at = Math.max(p.at || 0, last ? Date.now() - (timerNow() - last.ms) : 0); if (at - (p.at || 0) > HOME_MS / 8) p.at = Math.round(at);
-    if (Date.now() - (p.at ??= Date.now()) > HOME_MS && !airOf(i)) { noteFlew([Math.round(timerNow()), i, ""]); prefs.seated[i] = ""; }
+    if (Date.now() - (p.at ??= Date.now()) > HOME_MS && !airOf(i)) { noteFlew([Math.max(Math.round(timerNow()) - HOME_MS, last ? last.ms + 1 : 0, flewLog().findLast(x => x[1] === i)?.[0] ?? 0), i, ""]); prefs.seated[i] = ""; }
   });
 }
 function arrange() {
