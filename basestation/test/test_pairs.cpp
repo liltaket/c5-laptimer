@@ -1909,6 +1909,7 @@ static void manyUnderFriends() {
     // 250 passes take half a minute, and twice that beside two others who call.
     for (const uint32_t end = w.now + 120000; w.now < end && !from();) w.run(100);
     CHECK(from() && !x.t.station->dropped());
+    w.run(5000);   // the timer has heard that all of them came, or it counts the last one as gone below
     x.find(x.b), x.press(x.b), x.agree();
     x.flown.clear();
     x.fly(gate::Station::kKept + 20);
@@ -2183,8 +2184,11 @@ static void numbersAfterAGuest() {
     w.takes(a);
     // One waits when the timer is back, as a LapRF program's do.
     const uint8_t waits[7] = {0, 1, 0x1A, 42, 0x84, 0x03, 255};
+    uint32_t since = w.now;
+    const auto give = [&] { since = w.now; CHECK(a.link->command(gate::kCmdSetSlot, waits, sizeof waits, w.now)); };
     for (uint32_t end = w.now + 60000; w.now < end && (!a.link->boot() || t.keeper->guest()); w.step())
-        if (!a.link->pendingCommands()) CHECK(a.link->command(gate::kCmdSetSlot, waits, sizeof waits, w.now));
+        if (!a.link->pendingCommands()) give();
+    if (w.now - since > base::kCmdExpireMs - 1000) give();   // that one is given up just now
     w.run(6000);
     CHECK(t.done[42] >= 1);
 }
