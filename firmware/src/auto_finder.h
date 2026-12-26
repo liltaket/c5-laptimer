@@ -87,6 +87,7 @@ public:
     // Humps from sinceUs on held back that may still be handed over: not when
     // they have waited longer than any lap.
     unsigned held(uint64_t sinceUs, uint64_t nowUs) const;
+    float heldTop(uint64_t nowUs) const;   // of the newest of them, NaN without
     // Learned, but nothing has counted for some laps while humps kept coming.
     bool lost(uint64_t nowUs) const;
 

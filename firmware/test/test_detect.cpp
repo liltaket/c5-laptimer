@@ -1468,11 +1468,12 @@ void weakPass() {
     std::vector<double> found = timesOf(d, all, 0, 52);
     CHECK(sameTimes(found, {{10, 0}, {20, 0}, {30, 0}, {40, 0}}));
     CHECK(d.view(0).held == 1 && d.view(0).state == detect::SeatState::Ok);
+    CHECK(fabs(d.view(0).heldTop - wireOf(19)) < 64);
     // A round that began before it waits for it, a later one does not, and none for ever.
     CHECK(d.holding(45000000, 52000000) == 1 && d.holding(51000000, 52000000) == 0 && d.holding(45000000, 200000000) == 0);
     found = timesOf(d, all, 52, 75);
     CHECK(sameTimes(found, {{50, 0}, {60, 0}, {70, 0}}));
-    CHECK(d.view(0).held == 0 && d.holding(0, 75000000) == 0);
+    CHECK(d.view(0).held == 0 && isnan(d.view(0).heldTop) && d.holding(0, 75000000) == 0);
 }
 
 // A drone carried about teaches Auto nothing: its level comes and goes slowly.

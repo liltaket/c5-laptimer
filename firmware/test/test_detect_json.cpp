@@ -30,18 +30,18 @@ void json() {
 
     detect::SeatView v = {};
     v.set = s;
-    v.enter = v.exit = v.floor = v.peak = NAN;
+    v.enter = v.exit = v.heldTop = v.floor = v.peak = NAN;
     n = detectjson::seat(v, out, sizeof out);
     CHECK(n && !strcmp(out,
                        "{\"state\":null,\"held\":0,\"own\":false,\"adapt\":true,\"sens\":512,\"enter\":null,"
-                       "\"exit\":null,\"floor\":null,\"peak\":null,\"cal\":\"idle\",\"cal_at\":null}"));
+                       "\"exit\":null,\"held_top\":null,\"floor\":null,\"peak\":null,\"cal\":\"idle\",\"cal_at\":null}"));
 
     // The longest a seat can be fits kPartCap.
     v.own = true;
     v.state = detect::SeatState::Learning;
     v.held = 6;
     v.set.sens = 2560;
-    v.enter = v.exit = v.floor = v.peak = 4095.4f;
+    v.enter = v.exit = v.heldTop = v.floor = v.peak = 4095.4f;
     v.cal = detect::Cal::Failed;
     v.hasCalAt = true;
     v.calAtUs = 0xFFFFFFFFFFFFFFFFull;

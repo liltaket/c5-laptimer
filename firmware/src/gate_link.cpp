@@ -279,7 +279,7 @@ Detect packDetect(const detect::Common& common, const detect::SeatView (&views)[
         s.cal = v.cal;
         s.sens = (uint8_t)((v.set.sens + 8) / 16);
         s.enter = level16(v.enter);
-        s.exit = level16(v.exit);
+        s.exit = level16(v.atThreshold ? v.exit : v.heldTop);
         s.floor = level16(v.floor);
         s.peak = level16(v.peak);
     }
@@ -304,7 +304,8 @@ detect::SeatView seatView(const DetectSeat& s) {
     v.set.adapt = s.adapt;
     v.set.sens = (uint16_t)(s.sens * 16);
     v.enter = level(s.enter);
-    v.exit = level(s.exit);
+    v.exit = v.heldTop = NAN;
+    (s.atThreshold ? v.exit : v.heldTop) = level(s.exit);
     v.floor = level(s.floor);
     v.peak = level(s.peak);
     v.atThreshold = s.atThreshold;

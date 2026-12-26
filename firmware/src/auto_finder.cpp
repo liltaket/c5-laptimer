@@ -109,6 +109,12 @@ unsigned AutoFinder::held(uint64_t sinceUs, uint64_t nowUs) const {
     return n;
 }
 
+float AutoFinder::heldTop(uint64_t nowUs) const {
+    for (unsigned i = count_; i--;)
+        if (held(humps_[i].us, nowUs)) return humps_[i].top;
+    return NAN;
+}
+
 void AutoFinder::begin(uint16_t x, uint16_t other, uint64_t tUs, Shape& shape) {
     high_ = true;
     from_ = x;
