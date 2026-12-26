@@ -1785,6 +1785,7 @@ static void takenOver(unsigned loss) {
         x.fly(2);
         // In the round of the one who has it nobody else gets it.
         x.t.inRound = true;
+        w.run(1000);   // an answer from before it may be on the air
         Set& other = Three::uses(x.b) ? x.c : x.b;
         w.post(other, "do=find");
         w.run(pairing::kFindMs);
