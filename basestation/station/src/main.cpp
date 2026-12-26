@@ -1246,10 +1246,11 @@ void loop() {
     statusLed::tick(now, updating || selfFlash::restarting());
     fromUsb();
     followGoggles();
-    static uint32_t releasedAt = 0;
-    if (now - releasedAt >= 1000) {
-        releasedAt = now;
+    static uint32_t secondAt = 0;
+    if (now - secondAt >= 1000) {
+        secondAt = now;
         closedPorts::release();
+        lastStart::watchMemory(now);
     }
     web.handleClient();
     answerHeld();

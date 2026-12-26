@@ -214,8 +214,9 @@ Tested on a PC with the code of both ends, not on the hardware yet.
   and where it last crashed, if it has; its `fault` is what both cores were
   doing at the last crash or watchdog restart, kept without power too. Its `unused_called` is empty, or names
   what was called of the library parts the image leaves out
-  (`station/src/unused_parts.cpp`): worth a bug report. Its `heap_low` is the
-  least memory there has been free since the start. `GET /api/station?stacks=1`
+  (`station/src/unused_parts.cpp`): worth a bug report. Its `heap_free` is the
+  memory free now, `heap_low` the least there has been since the start, and
+  `heap_low_at_s` when after the start it got that low. `GET /api/station?stacks=1`
   also has `heap_largest`, the largest piece of memory free now, and
   `stacks`: how many bytes of each task's stack have never been used.
   Not to be asked for all the time: everything else waits while they are read.

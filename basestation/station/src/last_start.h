@@ -16,7 +16,10 @@ namespace lastStart {
 // Reads the dump, and moves what the panic handler kept to flash. Once, at
 // the start.
 void begin();
-// {"reason":"power on","up_s":n,"heap_low":the least memory free since,
+// Notes when the least memory free got lower. Once a second, from loop().
+void watchMemory(uint32_t nowMs);
+// {"reason":"power on","up_s":n,"heap_free":the memory free now,"heap_low":the
+//  least since the start,"heap_low_at_s":when after the start it got there,
 //  "unused_called":"" or the functions of unused_parts.h called since,
 //  "crash":null | {"task","pc","cause","trace":[...],"id":the start of the
 //  ELF id of the image that crashed, which may be an earlier one},

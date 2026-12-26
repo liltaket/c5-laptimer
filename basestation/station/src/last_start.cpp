@@ -67,6 +67,8 @@ void ownId(char (&out)[17]) { esp_app_get_elf_sha256(out, sizeof out); }
 // As the panic handler prints it: a return address names its call.
 uint32_t callOf(uint32_t pc) { return ((pc & 0x3FFFFFFFu) | 0x40000000u) - 3; }
 
+uint32_t leastFree = 0, leastAtS = 0;   // of the memory: watchMemory()
+
 void walk(const XtExcFrame* f, uint32_t (&out)[kDepth]) {
     out[0] = f->pc;
     esp_backtrace_frame_t at = {};
@@ -250,14 +252,22 @@ void begin() {
     set_arduino_panic_handler(onPanic, nullptr);
 }
 
+void watchMemory(uint32_t nowMs) {
+    const uint32_t least = esp_get_minimum_free_heap_size();
+    if (leastFree && least >= leastFree) return;
+    leastFree = least;
+    leastAtS = nowMs / 1000;
+}
+
 size_t describe(uint32_t nowMs, char* out, size_t cap) {
     char strays[140] = "";   // four names of at most 33 characters
     for (size_t i = 0, at = 0; const char* name = unusedParts::called(i); i++)
         at += snprintf(strays + at, sizeof strays - at, i ? " %s" : "%s", name);
     TextOut j{out, cap};
-    j.add("{\"reason\":\"%s\",\"up_s\":%lu,\"heap_low\":%lu,\"tick_gap_ms\":%lu,\"unused_called\":\"%s\",\"crash\":%s,\"fault\":",
+    j.add("{\"reason\":\"%s\",\"up_s\":%lu,\"heap_free\":%lu,\"heap_low\":%lu,\"heap_low_at_s\":%lu,\"tick_gap_ms\":%lu,\"unused_called\":\"%s\",\"crash\":%s,\"fault\":",
           reasonName(esp_reset_reason()), (unsigned long)(nowMs / 1000),
-          (unsigned long)esp_get_minimum_free_heap_size(), (unsigned long)stuck.longestMs, strays, crash);
+          (unsigned long)esp_get_free_heap_size(), (unsigned long)esp_get_minimum_free_heap_size(), (unsigned long)leastAtS,
+          (unsigned long)stuck.longestMs, strays, crash);
     j.wrote(describeFault(j.at(), j.room()));
     j.add("}");
     return j.length();
