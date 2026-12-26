@@ -1,13 +1,12 @@
 // ---------- lap times in the pilots' goggles ----------
 // The base station works them out and sends them, so no page has to be open. It is told who flies where, and only by a
-// page with a pilot of its own in there. A pilot's UID goes there and is not kept here.
-let gog = null, gogBusy = false, gogWait = 0;   // gog: what /api/goggles said; null not asked yet, false: none (older firmware, or the timer itself)
-const gogDo = new Set();   // "fresh": a new session; "best": a pilot's best can be another than the base station thinks
+// page with a pilot of its own in there. A pilot's UID goes there and is not kept here, and neither is what they chose to see.
+let gog = null, gogBusy = false, gogWait = 0, gogAt = 0, gogFresh = false;   // gog: what /api/goggles said, at gogAt; null not asked yet, false: none (older firmware, or the timer itself). gogFresh: a new session, not told yet
 const gogMine = () => gog ? gog.pilots.filter(alive) : [];
 async function askGog() {
   if (gogBusy || direct()) return;
   gogBusy = true;
-  try { gog = await api("/api/goggles"); gogDo.add("best"); } catch (e) { if (unheard(e)) gogWait = performance.now() + 10000; else gog = false; }
+  try { gog = await api("/api/goggles"); gogAt = performance.now(); } catch (e) { if (unheard(e)) gogWait = performance.now() + 10000; else gog = false; }
   gogBusy = false; if (view === "settings") renderPilots();
 }
 async function sendGog(data, ms = LOST_MS) {
@@ -23,21 +22,61 @@ function gogSeats() {
     return mine.includes(id) ? id : has && profile(has) ? "" : "*";
   });
 }
+// How a pilot stands, for the dongle to count on from. It counts by itself, but only the page knows of laps taken out, kept or
+// given backwards. So it is told when a pilot's passes are another list than the one known here with later ones after it, when
+// others of them are taken out or kept by hand, and once when it is asked anew. gogKnown: {key: {boot, at: the passes known, hand:
+// those by hand, after: those until this moment the dongle has not counted}}.
+const gogKnown = new Map(), gogHeld = new Map();   // gogHeld: {key: {until, ms}}, refused, and not sent again before
+// [laps, best, best 3 in a row, the last two that a third can join, the last counted pass on their channel in this run, whether it is
+// doubted]. at: their passes from flown(); seat: their channel now, -1 for none; part: stops().length. r: their row of makeView().
+const soFarOf = ({n, best, best3}, sure, last) => { const b = last && sure.at(-1) || 0; return [n, best, best3, b && sure.at(-2) || 0, b, last?.ms || 0, +!!last?.doubt]; };
+const soFar = (at, seat, part) => { const x = at.at(-1); return soFarOf(lapNumbers(at), at.map(x => x.unsure ? 0 : x.lap), x?.seat === seat && x.part === part ? x : null); };
+const soFarRound = r => soFarOf(r, r.sure, r.in ? {ms: r.at, doubt: r.lapAt.at(-1)?.doubt ?? r.startDoubt} : null);
+const handled = own => [...Object.keys(takenOut()).filter(own), ...Object.keys(keptIn()).filter(own).map(k => `+${k}`)].join();
+const passSays = x => [x.seat, x.ms, x.lap, x.part, x.doubt, x.unsure].join();
+function gogStands(mine, seats) {
+  const upto = passes.findLast(x => x.boot === boot())?.ms ?? 0, S = session(), rd = busyState(S.state) ? S.rounds.at(-1) : null, by = flown(), out = [];
+  const add = (key, pilot, at, own, stands, more) => out.push({key, at, hand: handled(own), form: {pilot, so_far: [boot(), upto, ...stands].join(), ...more}});
+  for (const id of mine) { const at = by.get(id) || [], all = new Set([...at, ...at.out || []].map(passId)); add(id, id, at.map(passSays), k => all.has(k), soFar(at, seats.indexOf(id), stops().length)); }
+  if (rd && Number.isFinite(rd.start) && rd.end_ms == null) for (const r of makeView(rd).rows) if (mine.includes(r.p.id)) {
+    const at = [...r.holeshotAt != null ? [{ms: r.holeshotAt, lap: 0, doubt: r.startDoubt}] : [], ...r.lapAt.map(l => ({ms: l.at, lap: l.ms, doubt: l.doubt, unsure: l.unsure}))];
+    add(`${r.p.id} ${rd.start}`, r.p.id, at.map(x => passSays({...x, seat: r.p.seat})), k => +k.split(":")[0] === r.p.seat && k.split(":")[1] >= rd.start, soFarRound(r), {round: rd.start});
+  }
+  return out;
+}
+function gogDue(mine, seats) {
+  if (!gog.show) return [];
+  const all = gogStands(mine, seats); for (const k of gogKnown.keys()) if (!all.some(x => x.key === k)) gogKnown.delete(k), gogHeld.delete(k);
+  return all.filter(({key, at, hand}) => {
+    const was = gogKnown.get(key), more = was?.boot === boot() && was.hand === hand && was.at.every((x, i) => x === at[i]) && at.slice(was.at.length).every(x => +x.split(",")[1] > was.after);
+    if (more) was.at = at; return !more && !(performance.now() < gogHeld.get(key)?.until);
+  });
+}
+async function tellStands(mine, seats) {
+  for (const {key, at, hand, form} of gogDue(mine, seats)) {
+    const b = boot(), held = gogHeld.get(key);
+    try { await sendGog(form); gogKnown.set(key, {boot: b, at, hand, after: gogKnown.get(key)?.after ?? 0}); gogHeld.delete(key); }
+    catch (e) { if (e.status !== 409) throw e; const ms = Math.min(8000, (held?.ms || 500) * 2); gogHeld.set(key, {until: performance.now() + ms, ms}); }   // it has counted a pass that is not here yet, or has no such round: a later answer tells
+  }
+}
 async function syncGog() {   // on every answer; sends only what differs
   if (gogBusy || performance.now() < gogWait || !gog || !st?.slots || reading || behind || !online() || ties?.aside || !listRead()) return;
-  const mine = gogMine(); if (!mine.length) return gogDo.clear();
-  const seats = gogSeats(), now = {}, todo = [...gogDo];
+  const mine = gogMine(); if (!mine.length) { gogFresh = false; return gogKnown.clear(); }
+  const seats = gogSeats(), now = {}, fresh = gogFresh, came = mine.filter(id => seats.some((x, i) => x === id && gog.seats[i] !== id));
   if (seats.some((id, i) => id !== "*" && (id || null) !== gog.seats[i])) now.seats = seats.join();
   if (gog.min_lap !== prefs.minLap || gog.max_lap !== prefs.maxLap) Object.assign(now, {min_lap: prefs.minLap, max_lap: prefs.maxLap});
-  if (gogDo.has("fresh")) now.fresh = mine.join();
-  if (!todo.length && !Object.keys(now).length) return;
-  gogDo.clear();
+  if (fresh) now.fresh = mine.join();
+  if (!Object.keys(now).length && !gogDue(mine, seats).length) return;
+  gogFresh = false;
   try {
     if (Object.keys(now).length) await sendGog(now);
+    const after = Math.round(timerNow());   // it counts only what is flown from here on for whoever got a channel or began anew
+    if (fresh) for (const id of mine) gogKnown.set(id, {boot: boot(), at: [], hand: "", after});
+    for (const [k, was] of gogKnown) if (came.includes(k.split(" ")[0])) was.after = after;
     if (now.seats) gog.seats = seats.map((id, i) => id === "*" ? gog.seats[i] : id || null);
     if (now.max_lap) gog.min_lap = now.min_lap, gog.max_lap = now.max_lap;
-    if (todo.includes("best")) for (const pilot of mine) { await sendGog({pilot, best: bestOf((flown().get(pilot) || []).map(x => x.unsure ? 0 : x.lap))}); }
-  } catch (e) { console.warn(e); todo.forEach(x => gogDo.add(x)); gog = null; gogWait = performance.now() + 10000; }   // asked anew: another phone can have removed a pilot
+    await tellStands(mine, seats);
+  } catch (e) { console.warn(e); gogFresh ||= fresh; gogKnown.clear(); gog = null; gogWait = performance.now() + 10000; }   // asked anew: another phone can have removed a pilot
 }
 // A binding phrase opens the pilot's radio as well: hidden while it is typed, and it never leaves the page. What goes to
 // the dongle is the UID that ExpressLRS makes of it: the first six bytes of its MD5.
@@ -74,6 +113,7 @@ function gogWhy(e, typed) {
   return /^(a UID is|not a pilot id|give uid)/.test(e.message) ? "The page could not hand it to the dongle. Nothing is wrong with what you typed." : `${cap(e.message)}.`;
 }
 async function setGog(data, say, f, ms) {
+  if (data.uid || data.phrase || data.forget || data.to) for (const k of [...gogKnown.keys()]) if ([data.pilot, data.to].includes(k.split(" ")[0])) gogKnown.delete(k);   // it counts from nothing for them
   if (f) sayPhrase(f, "");
   while (gogBusy) await new Promise(r => setTimeout(r, 100));   // what the page sends by itself; given up after LOST_MS
   let good = true;
@@ -81,3 +121,33 @@ async function setGog(data, say, f, ms) {
   await askGog(); return good;
 }
 
+// ---------- what they show ----------
+// Up to three things, chosen for each pilot and kept on the dongle: [bit, name, note, how it looks]. The line itself is always the dongle's own.
+const GOG_SHOWS = [[1, "Lap number", "", "LAP 7"], [2, "Last lap", "The only time without a word", "12.34"], [4, "Gap to best", "+ is slower, - is a new best. Not on the first lap.", "+0.35"],
+  [8, "Best lap", "", "BEST 11.99"], [16, "3 in a row", "The best three laps in a row. From the third lap.", "3 IN ROW 36.90"]];
+const gogWant = new Map();   // {pilot: {show}}: pressed, and not yet answered
+const showOf = id => gogWant.get(id)?.show ?? gog.show[gog.pilots.indexOf(id)], showsN = show => GOG_SHOWS.filter(([bit]) => show & bit).length;
+const gogSilent = id => gog.silent?.includes(id) ? `<p class="note bad gsilent" role="status">The goggles do not answer. Are they on, near the dongle, and set to the same binding phrase?</p>` : "";
+const sentAgo = s => s < 90 ? `${s} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`;
+function gogCard(p) {
+  const show = showOf(p.id), n = showsN(show), [line, ago] = n ? gog.lines[gog.pilots.indexOf(p.id)] : ["", null];
+  return `<section class="gview" aria-label="Goggles"><b>${esc(p.name)}'s goggles</b><p>Shown for 5 seconds after each lap.</p>
+    <div class="gsight" style="--row:${gog.row};--n:${Math.max(line.length, 1)}"><span>${esc(line)}</span></div>
+    <p>${!n ? "Nothing is shown." : ago == null ? "An example." : `Sent ${sentAgo(ago)} ago.`}</p>${gogSilent(p.id)}
+    <div class="gshows">${GOG_SHOWS.map(([bit, name, note, text]) => { const on = !!(show & bit); return `<button role="checkbox" data-gshow="${bit}" aria-checked="${on}" ${!on && n > 2 ? "disabled" : ""}>
+      <i>${icon(`<path d="m5 12.5 4.5 4.5L19 7.5"/>`, 14)}</i><span><b>${name}</b>${note ? `<small>${note}</small>` : ""}</span><code>${text}</code></button>`; }).join("")}</div>
+    <div class="gfoot"><span role="status">${n > 2 ? "Three at most: turn one off to choose another." : "Up to three."}</span><div class="btns"><button class="btn" data-gog="test" ${n ? "" : "disabled"}>Test goggles</button><button class="btn" data-gog="forget">Remove goggles</button></div></div></section>`;
+}
+async function pickShow(id, bit) {
+  const now = showOf(id), show = now ^ bit; if (showsN(show) > 3) return;
+  const mine = {show}; gogWant.set(id, mine); renderPilots();
+  while (gogBusy) await new Promise(r => setTimeout(r, 50));
+  if (gogWant.get(id) !== mine) return;   // pressed again meanwhile: that one has it all
+  await setGog({pilot: id, show}); if (gogWant.get(id) === mine) { gogWant.delete(id); renderPilots(); }
+}
+function testGog(id) {
+  const [line, ago] = gog.lines?.[gog.pilots.indexOf(id)] || ["LAP TIMES HERE", null];
+  return setGog({pilot: id, test: 1}, ago == null ? `Sent. The goggles should show ${line.replaceAll(" ", "\u00a0")}` : "Sent. The goggles should show an example.");
+}
+// While a pilot's goggles are open here: what was sent last.
+const gogShown = () => view === "settings" && !!gog?.show && gog.pilots.includes(pilotOpen) && !!document.querySelector(".gview")?.offsetParent;

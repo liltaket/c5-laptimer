@@ -79,9 +79,9 @@ function startSession() {
   if (prefs.raced || raceOwns()) toPractice();   // raced is one for all timers, the hold each timer's own
   const wasActive = practiceView().active, b = boot(), {from, stops: were} = practiceIs();
   const lastBootMs = passes.reduce((m, p) => p.boot === boot() && p.ms > m ? p.ms : m, 0);
-  setPractice({from: Math.max(1, Math.round(timerNow()), lastBootMs + 1), stops: []}); gogDo.add("fresh"); renderTiming();
+  setPractice({from: Math.max(1, Math.round(timerNow()), lastBootMs + 1), stops: []}); gogFresh = true; renderTiming();
   const sb = $("psbar"); if (sb) replay(sb, "fresh");
-  if (wasActive) toast("New practice session", {act: "Undo", ms: 10000, run: () => { if (b !== boot()) return; setPractice({from, stops: were || []}); gogDo.add("best"); if (view === "timing") renderTiming(); }});
+  if (wasActive) toast("New practice session", {act: "Undo", ms: 10000, run: () => { if (b !== boot()) return; setPractice({from, stops: were || []}); if (view === "timing") renderTiming(); }});
   else toast("Practice session started");
   playPracticeTone();
   if (prefs.callouts.on) say(wasActive ? "New session" : "Practice started", [wasActive ? "new_session" : "practice_started"]);
@@ -202,17 +202,18 @@ const PRESS = {   // the first of them that is there: (its value, the element, t
   arch(v) { const d = pastSessions().find(x => x.key === v); if (d) download(csvName(d), sessionCsv(d)); },
   cstep(k, el) {
     const [lo, hi, step] = k === "minLap" ? [1000, Math.min(60000, prefs.maxLap), 500] : [shortestMax(), 600000, 10000];
-    prefs[k] = Math.min(hi, Math.max(lo, prefs[k] + step * +el.dataset.d)); savePrefs(); gogDo.add("best"); renderTiming();
+    prefs[k] = Math.min(hi, Math.max(lo, prefs[k] + step * +el.dataset.d)); savePrefs(); renderTiming();
   },
   chon(v) { draft[v].on = !draft[v].on; renderPilots(); },
   pmore(v) { pilotOpen = pilotOpen === v ? null : v; gogOpen = false; renderPilots(); },
   gog(how) {
-    if (how !== "add") return setGog({pilot: pilotOpen, [how]: 1}, how === "test" ? "Sent. The goggles should show LAP TIMES HERE." : "Goggles removed");
+    if (how !== "add") return how === "test" ? testGog(pilotOpen) : setGog({pilot: pilotOpen, [how]: 1}, "Goggles removed");
     gogOpen = !gogOpen; phraseSeen = false; gogSaid = ""; renderPilots(); $("gogform")?.querySelector("input").focus();
   },
   chanoff: v => chanOff(+v),
   hunt: v => v === "start" ? startHunt() : v === "end" ? endHunt() : takeFound(+v),
   eye(v, el) { phraseSeen = !phraseSeen; el.setAttribute("aria-pressed", phraseSeen); el.parentElement.classList.toggle("hid", !phraseSeen); },
+  gshow: v => pickShow(pilotOpen, +v),
   gogrow(v, el) { gog.row += +el.dataset.d; renderPilots(); setGog({row: gog.row}); },
   spot: v => tapSpot(v),
   nheat(v, el) { moving = null; setHeats(prefs.heats.length + +el.dataset.d); renderTiming(); },

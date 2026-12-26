@@ -20,7 +20,7 @@ function takeOut(ids, out, say) {
   if (say) { const b = boot(); toast(say, {act: "Undo", ms: 10000, run: () => { if (b === boot()) takeOut(ids, !out); }}); }
 }
 function keepPass(id) { setPractice({ok: {...keptIn(), [id]: 1}}); passTold(); }
-function passTold() { gogDo.add("best"); if (view === "timing") renderTiming(); }
+function passTold() { if (view === "timing") renderTiming(); }
 function stopSession() {
   const s = stops();
   setPractice({stops: [...s, Math.max(Math.round(timerNow()), s.at(-1) || 0)]}); tickPractice(true);

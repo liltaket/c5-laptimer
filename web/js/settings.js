@@ -23,12 +23,12 @@ function renderPilots() {
         <label class="field">The voice says<span class="inp"><input value="${esc(p.say || "")}" data-field="say" maxlength="40" placeholder="${name}" autocomplete="off"></span></label>
         <input type="file" accept="audio/*" hidden><button class="btn" data-clip="pick">${has ? "Replace recording" : "Add recording"}</button>
         ${has ? `<button class="btn" data-clip="play">Play</button><button class="btn" data-clip="clear">Delete recording</button>` : ""}
-        ${!gog ? "" : gog.pilots.includes(p.id) ? `<button class="btn" data-gog="test">Test goggles</button><button class="btn" data-gog="forget">Remove goggles</button>`
+        ${!gog ? "" : gog.pilots.includes(p.id) ? gog.show ? "" : `<button class="btn" data-gog="test">Test goggles</button><button class="btn" data-gog="forget">Remove goggles</button>`
           : `<button class="btn" data-gog="add" aria-expanded="${gogOpen}">Laps in goggles</button>`}
         <button class="btn danger" data-clip="remove">Delete pilot</button>
         ${gog && gogOpen && !gog.pilots.includes(p.id) ? `<form id="gogform">${phraseBox("inp", "UID or binding phrase")}<button class="btn">Save</button>${phraseWhy()}</form>
-          <p>HDZero goggles show each lap and the gap to the best. Type the six UID numbers from their Connections page, or the ExpressLRS binding phrase. Only the UID is saved, in the dongle.</p>` : ""}
-        <p>A recording of up to 16 KB is played instead of the name in the callouts.</p></div>` : ""}</div>`;
+          <p>HDZero goggles show each lap. Type the six UID numbers from their Connections page, or the ExpressLRS binding phrase. Only the UID is saved, in the dongle.</p>` : ""}
+        <p>A recording of up to 16 KB is played instead of the name in the callouts.</p>${!gog || !gog.pilots.includes(p.id) ? "" : gog.show ? gogCard(p) : gogSilent(p.id)}</div>` : ""}</div>`;
   }).join(""));
   morph($("gogbox"), !gogMine().length ? "" : `<div class="card xp">${srow("Lap times in goggles", "The line they are shown on, for every pilot.", stepper("data-gogrow", gog.row + 1, "line", gog.row < 1, gog.row > 16))}</div>${gog.radio.error ? `<p class="note bad" role="alert">${esc(cap(gog.radio.error))}</p>` : ""}`);
   renderChannels();
