@@ -68,6 +68,7 @@
 #include "base_link.h"
 #include "goggle_radio.h"
 #include "goggles.h"
+#include "closed_ports.h"
 #include "course_board.h"
 #include "kept.h"
 #include "lap_part.h"
@@ -1214,6 +1215,11 @@ void loop() {
     statusLed::tick(now, updating || selfFlash::restarting());
     fromUsb();
     followGoggles();
+    static uint32_t releasedAt = 0;
+    if (now - releasedAt >= 1000) {
+        releasedAt = now;
+        closedPorts::release();
+    }
     web.handleClient();
     answerHeld();
     delay(1);
