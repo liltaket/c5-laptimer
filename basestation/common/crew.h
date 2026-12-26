@@ -40,11 +40,14 @@
 // A timer from before this, or a single one: always the usual speed.
 //
 // GET /api/timers: {"ok":true,"max":4,"near":false,"snr_floor":-15.0,"timers":[{"id":"1A2B3C4D","name":"Gate 2","use":false,
+//     "mine":true,"owner":"","guest":null or {"by":"Alex","round":true,"age_s":3} (as in /api/pair),
+//     "start":true,"start_why":null or "guest", "round" or "link","board":null,
 //     "why":null or "channel" (its pair is on another one, see pairs.h) or "room" (kAtOnce are followed)
 //     or "memory" (too little is free here to follow one more),
 //     "up":true,"boot":7,"run":123,"next":12,"sent_to":81234 or null,"race":0,"age":310,
 //     "battery":true,"bat_pct":81,"charge":"none","source":"battery","low":false,"turning_off":false,"resting":false,
-//     "to_timer":{"loss":0,"rssi":-60,"snr":9.5},"from_timer":{"loss":0,"rssi":-61,"snr":9.0}}]}
+//     "to_timer":{"loss":0,"rssi":-60,"snr":9.5},"from_timer":{"loss":0,"rssi":-61,"snr":9.0}}],
+//     and of friends' timers near: "others" and "back", see Pairs::around()}
 //   near: at the faster speed; snr_floor: of the speed there is now; next: the number its next
 //   pass gets here; sent_to: all its passes up to then, on its own clock, are here. age: ms since its last
 //   answer. What follows is what it said last, as in /api/state, and stays when it is not up; null: not said.

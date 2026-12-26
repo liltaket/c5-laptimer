@@ -164,8 +164,8 @@ int Link::clearSaved(const char* form, uint32_t nowMs, char* out, size_t cap, si
     long area;
     if (!formInt(form, "clear", &to) || to < 1 || !formInt(form, "area", &area)) return error("need clear=<newest>&area=<area>", out, cap, len);
     if (updating_) return error("the timer's firmware is being updated", out, cap, len);
-    if (lent_.on) return error("the timer is lent: take it back first", out, cap, len);
-    if (borrowed()) return error("the timer is borrowed: only its owner may", out, cap, len);
+    if (guest_.on) return error(kGuestThere, out, cap, len);
+    if (visits()) return error(kOwners, out, cap, len);
     // The timer has them too, and would give them again.
     if (!linkUp(nowMs) || !haveStatus_) return error("the timer does not answer, and it has them too", out, cap, len);
     if (!givesSaved_) return error("the timer saves no laps", out, cap, len);
@@ -182,7 +182,12 @@ int Link::cmd(const char* form, uint32_t nowMs, char* out, size_t cap, size_t* l
     char name[12];
     if (!formText(form, "cmd", name, sizeof name)) return error("need cmd", out, cap, len);
     if (updating_) return error("the timer's firmware is being updated", out, cap, len);
-    if (lent_.on) return error("the timer is lent: take it back first", out, cap, len);
+    if (guest_.on) return error(kGuestThere, out, cap, len);
+    if (visits()) {   // as gate::forGuests, which the timer goes by
+        bool may = false;
+        for (const char* k : {"start", "stop", "format", "slot", "find", "listen"}) may |= !strcmp(name, k);
+        if (!may) return error(kOwners, out, cap, len);
+    }
     bool ok;
     if (!strcmp(name, "start")) {
         long delay = -1, final = 0, laps = 0;
@@ -535,8 +540,8 @@ int Link::state(const char* form, uint32_t nowMs, char* out, size_t cap, size_t*
     uint32_t n = first;
     for (; n < nextN_ && shown < kPassesPerAnswer; ++n, ++shown) {
         const StoredPass& s = *pass(n);
-        j.add("%s{\"n\":%lu,\"boot\":%u,\"id\":%u,\"seat\":%u,\"ms\":%lu,\"peak\":%u}", shown ? "," : "",
-              (unsigned long)n, s.boot, s.id, s.seat, (unsigned long)s.ms, s.peak);
+        j.add("%s{\"n\":%lu,\"boot\":%u,\"id\":%u,\"seat\":%u,\"ms\":%lu,\"peak\":%u%s}", shown ? "," : "",
+              (unsigned long)n, s.boot, s.id, s.seat, (unsigned long)s.ms, laprf::levelOf(s.peak), s.peak & laprf::kDoubt ? ",\"doubt\":1" : "");
     }
     j.add("],\"next\":%lu}", (unsigned long)(n - 1));
     if (j.full) return reply(500, "{\"ok\":false,\"error\":\"answer too long\"}", out, cap, len);

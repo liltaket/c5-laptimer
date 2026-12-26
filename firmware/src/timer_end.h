@@ -27,6 +27,11 @@ public:
         virtual gate::State state() = 0;   // for a reply
         virtual bool racing() = 0;         // or about to: nothing of a pair changes
         virtual uint8_t round() = 0;       // gate::kRaceStopped...
+        virtual void stopRound() = 0;      // its owner has said so, whoever's it is
+        // Somebody else than its owner uses it from now on: what they set is
+        // not stored. False: all is as its owner had it. The answer is false if
+        // that cannot be done now; asked again, and the same twice does nothing.
+        virtual bool guest(bool) = 0;
         virtual bool raceFrom(uint32_t* ms) = 0;   // one is on, since then: a base station that starts now is given its passes only
         virtual bool dark() = 0;           // the lights have no power
         virtual uint8_t badCrc() { return 0; }
@@ -53,8 +58,8 @@ public:
         bool poll = false;   // a base station polls it, or is about to: a hello
     };
     Heard hears(const uint8_t* air, size_t n, uint8_t (&out)[sx::kMaxPayload], uint32_t nowMs);
-    // The channel to be on (keeper.h).
-    uint8_t channel(uint32_t nowMs) { return keeper_.channel(device_.updateMode() || device_.onTrial(), nowMs); }
+    // Often: the channel to be on (keeper.h). A guest's time ends here.
+    uint8_t channel(uint32_t nowMs);
 
     // Whether the radio is at air::kNear and not at air::kModulation. Its base
     // station said from when on, and it lasts only as long as its polls come:
@@ -69,22 +74,31 @@ private:
     ota::Device& device_;
     Rest& rest_;
     uint16_t seq_ = 0;
-    // Whom the timer follows: 0 its owner or anybody, else a borrower. Laps
-    // from before a loan are not the borrower's. After a start there are none.
-    unsigned serves() const { return keeper_.lent() ? keeper_.made() + 1 : 0; }
+    // Whom the timer follows: 0 its owner or anybody, else a guest. Laps from
+    // before a guest are not theirs. After a start there are none.
+    unsigned serves() const { return keeper_.guest() ? keeper_.made() + 1 : 0; }
     unsigned serves_;
-    bool lentSince_ = false;   // since the start, at lentMs_
-    uint32_t lentMs_ = 0;
+    bool guestSince_ = false;   // since the start, at guestMs_
+    uint32_t guestMs_ = 0;
+    uint16_t ownFrom_ = 1;      // the first pass since then: on its owner's channels, if there is no guest
+    uint16_t flewS(uint32_t nowMs);
     void follow(uint32_t nowMs);
+    // The rest of the timer has to know of a guest, and of each new one: they
+    // begin with the owner's settings. Until it does, no command is carried out.
+    bool settle();
+    bool settled_ = true, told_ = false, afresh_ = false;
+    gate::Slot own_[gate::kSeats];   // the owner's seats, while there is a guest
+    bool ownIsOn(unsigned seat, const gate::Slot (&now)[gate::kSeats]) const;
+    uint8_t ownOff(const gate::State& s) const;
     gate::SavedPage page_;   // for the poll in hand, if havePage_
     bool havePage_ = false;
     bool near_ = false;        // from nearFromMs_, and until nearHoldMs_ after the last poll
     uint32_t nearFromMs_ = 0;  // then the last poll since
     uint16_t nearHoldMs_ = 0;
-    bool mayBeNear() const { return keeper_.paired() && !keeper_.lent() && !device_.updateMode(); }
+    bool mayBeNear() const { return keeper_.paired() && !keeper_.guest() && !device_.updateMode(); }
     bool goNear(const gate::Poll& q, uint32_t nowMs);
     bool saved(const gate::Poll& q, gate::Refusal& why);
-    pairing::No against();
+    pairing::Keeper::Now now(uint32_t nowMs);
     bool execute(const gate::Poll& q, gate::Refusal& why, uint32_t nowMs);
     bool update(const lorapkt::Packet& d, Heard& h, uint8_t (&out)[sx::kMaxPayload], uint32_t nowMs);
     size_t poll(const gate::Poll& q, uint8_t (&reply)[sx::kMaxPayload], uint32_t nowMs);

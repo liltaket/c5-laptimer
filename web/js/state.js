@@ -14,7 +14,7 @@ let reading = true;
 let stale = false;   // the dongle answers, but reads the timer anew: what is here of it is from before
 const online = () => reachable && !stale && !!st && !flying() && tieStep() !== "forgetting" && (direct() || !!st.link?.up);   // the timer can be reached now, and is not being forgotten: the link is another one's after that
 // The 5.8 GHz receiver is stopped, so no pass is found. With no channel on it rests, which is no fault. Over the gate link older timers do not say.
-// A start that failed leaves the timer in safe mode at the next one: no scanning and no LoRa.
+// After two starts that failed the next one is safe mode: no scanning and no LoRa.
 const unread = () => !direct() && ties?.state === "damaged";   // what was stored of the pair: nothing comes of it until it is forgotten
 const safeMode = () => direct() && st.safe_mode === true;
 const resting = () => online() && st.timer?.resting === true;   // on battery with nothing going on: the levels stand still

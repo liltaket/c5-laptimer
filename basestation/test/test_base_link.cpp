@@ -86,7 +86,7 @@ static void testPassesArriveOnceInOrder() {
     // Replies lost: the passes come when the link is back, once each.
     a.loseDown = true;
     t.station.addPass(2, 70000, 800);
-    t.station.addPass(3, 71000, 800);
+    t.station.addPass(3, 71000, 800 | laprf::kDoubt);
     a.run(1000);
     CHECK(a.link.passCount() == 5 && !a.link.linkUp(a.now + 2000));
     a.loseDown = false;
@@ -94,7 +94,7 @@ static void testPassesArriveOnceInOrder() {
     CHECK(a.link.passCount() == 7 && a.link.pass(7)->id == 7 && t.station.waiting() == 0);
     std::string s = a.api("GET", "/api/state", "since=5");
     CHECK(has(s, "\"passes\":[{\"n\":6,\"boot\":7,\"id\":6,\"seat\":2,\"ms\":70000,\"peak\":800},{\"n\":7,"));
-    CHECK(has(s, "\"next\":7}"));
+    CHECK(has(s, "\"seat\":3,\"ms\":71000,\"peak\":800,\"doubt\":1}],\"next\":7}"));
     s = a.api("GET", "/api/state", "since=7");
     CHECK(has(s, "\"passes\":[],\"next\":7}"));
 }
@@ -367,7 +367,7 @@ static void testSeatsAndClock() {
     slow.run(3000);
     uint32_t to;
     CHECK(slow.link.toLocalMs(51000, &local) && local >= 1000 && local <= 1000 + flight);
-    CHECK(slow.link.sentUpTo(&to) && to < 51000 && to > 50000);
+    CHECK(slow.link.sentUpTo(&to) && to + base::kTellMs < 54000 && to + base::kTellMs > 53000);
     a.link.toLocalMs(51000, &local);
     uint32_t first = local;
     a.run(25000);   // replies as quick as ever: the offset stays within its creep

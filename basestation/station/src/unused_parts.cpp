@@ -15,7 +15,7 @@
 // link fails on what is then there twice.
 //
 // Left out: WPA3 and "enhanced open" Wi-Fi (the base station has no network
-// and joins none), dial-up networking (PPP), USB as a host, the USB classes
+// and joins none), the ciphers ARIA and Camellia, which no Wi-Fi uses, dial-up networking (PPP), USB as a host, the USB classes
 // other than serial port, network and HID, the names of ESP-IDF's errors, the
 // Arduino core's report about the chip, and a second copy of printf.
 #include "unused_parts.h"
@@ -84,6 +84,21 @@ int sae_prepare_commit_pt(void) { refuse(__func__); return -1; }
 int sae_process_commit(void) { refuse(__func__); return -1; }
 int sae_write_commit(void) { refuse(__func__); return -1; }
 int sae_write_confirm(void) { refuse(__func__); return -1; }
+
+// ---------- ciphers (mbedtls, CONFIG_MBEDTLS_ARIA_C and _CAMELLIA_C) ----------
+// Its table of ciphers names them. init and free have nothing to do then.
+#define NO_CIPHER(name)                                                                      \
+    void mbedtls_##name##_init(void*) {}                                                     \
+    void mbedtls_##name##_free(void*) {}                                                     \
+    int mbedtls_##name##_setkey_enc(void) { return refuse(__func__), kNoCipher; }            \
+    int mbedtls_##name##_setkey_dec(void) { return refuse(__func__), kNoCipher; }            \
+    int mbedtls_##name##_crypt_ecb(void) { return refuse(__func__), kNoCipher; }             \
+    int mbedtls_##name##_crypt_cbc(void) { return refuse(__func__), kNoCipher; }             \
+    int mbedtls_##name##_crypt_cfb128(void) { return refuse(__func__), kNoCipher; }          \
+    int mbedtls_##name##_crypt_ctr(void) { return refuse(__func__), kNoCipher; }
+constexpr int kNoCipher = -0x6080;   // MBEDTLS_ERR_CIPHER_FEATURE_UNAVAILABLE
+NO_CIPHER(aria)
+NO_CIPHER(camellia)
 
 // ---------- PPP (components/esp_netif and lwip, CONFIG_LWIP_PPP_SUPPORT) ----------
 int ppp_init(void) { return 0; }   // lwip_init() calls it

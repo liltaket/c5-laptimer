@@ -1820,6 +1820,12 @@ void remotePassAndFrameTests() {
     CHECK(core.reportPass(3, 6000000, 1300));    // seats are independent
     CHECK(!core.reportPass(8, 9000000, 1300));
     CHECK(countFrames(port, kPassing) == 3 && local == 3 && core.seatInfo(2).passCount == 2);
+    // A doubtful one goes to LiveTime as any other.
+    static uint16_t peak;
+    core.onPass = [](uint8_t, uint64_t, uint16_t p) { peak = p; };
+    CHECK(core.reportPass(4, 7000000, 1300 | laprf::kDoubt) && peak == (1300 | laprf::kDoubt));
+    passing = lastFrame(port);
+    CHECK(passing.ok && passing.type == kPassing && records(passing.payload, &recs) && value16(recs[4].value) == 1300);
 
     uint8_t buf[128];
     size_t n = laprf::rfSetupFrame(4, true, 5843, 2600.0f, -1, buf, sizeof buf);
@@ -1847,7 +1853,60 @@ void remotePassAndFrameTests() {
     CHECK(esc.ok && esc.payload == std::vector<uint8_t>(payload, payload + 3));
 }
 
+// A guest's seats work, and are gone with the guest: nothing of them is stored.
+static void guestTests() {
+    Port port;
+    makeStoredConfiguration(port);
+    const std::vector<uint8_t> stored = port.storedConfiguration;
+    TestCore core(port);
+    core.begin(10000, true, 5800, 3200);
+    // The owner's own change that nobody asked to store comes back too.
+    configurePersistentSeat(core, 4, 2, 4, 50, 1500.0f, 5769, 20000);
+    laprf::SeatInfo before[laprf::kSeats];
+    for (unsigned i = 0; i < laprf::kSeats; ++i) before[i] = core.seatInfo(i);
+    const std::array<uint16_t, laprf::kSeats> slots = port.slots, gains = port.gainList;
+    const auto asBefore = [&] {
+        for (unsigned i = 0; i < laprf::kSeats; ++i) {
+            const laprf::SeatInfo s = core.seatInfo(i);
+            CHECK(s.enabled == before[i].enabled && s.frequency == before[i].frequency && s.gain == before[i].gain);
+            CHECK(s.threshold == before[i].threshold && s.band == before[i].band && s.channel == before[i].channel);
+        }
+        CHECK(port.slots == slots && port.gainList == gains && core.minimumLapMs() == 321);
+        CHECK(port.storedConfiguration == stored);
+    };
+
+    core.guest(true, 30000);
+    asBefore();   // the owner's, until the guest changes them
+    const unsigned writes = port.configurationWrites, bad = core.counters().badPackets;
+    configurePersistentSeat(core, 1, 2, 8, 30, 1000.0f, 5917, 40000);
+    configurePersistentSeat(core, 8, 2, 1, 70, 1100.0f, 5658, 40000);
+    std::vector<uint8_t> save;
+    tlv8(save, 0x25, 1);
+    tlv32(save, 0x26, 5000);
+    send(core, kSettings, save, 50000);
+    core.guest(true, 60000);   // the same once more: the guest's do not become the owner's
+    CHECK(core.seatInfo(0).frequency == 5917 && core.seatInfo(7).enabled && core.minimumLapMs() == 5000);
+    CHECK(port.slots[0] == 5917 && port.slots[7] == 5658 && port.gainList[0] == 30);
+    CHECK(port.storedConfiguration == stored && port.configurationWrites == writes && core.counters().badPackets == bad);
+
+    const unsigned retunes = core.finder.retunes, calls = port.frequencyCalls;
+    core.guest(false, 70000);
+    asBefore();
+    // Only the seats the guest had changed start over.
+    CHECK(core.finder.retunes == retunes + 2 && port.frequencyCalls == calls + 1);
+    core.guest(false, 80000);
+    CHECK(port.frequencyCalls == calls + 1);
+
+    // From now on a save is one again.
+    configurePersistentSeat(core, 1, 2, 8, 30, 1000.0f, 5917, 90000);
+    save.clear();
+    tlv8(save, 0x25, 1);
+    send(core, kSettings, save, 100000);
+    CHECK(port.configurationWrites == writes + 1 && port.storedConfiguration != stored);
+}
+
 int main() {
+    guestTests();
     finderHookTests();
     localDisplayTests();
     statusShapeAndDescriptorTests();

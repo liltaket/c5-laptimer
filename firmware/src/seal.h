@@ -55,8 +55,9 @@ constexpr size_t kAskBytes = lorapkt::kHeader + 2 + kHelloTagBytes;
 // mode, where none can start, uses a few hundred.
 constexpr uint16_t kRenewAt = 60000;
 
-// In the timer's hello: this pair only borrows it (keeper.h).
-constexpr uint8_t kBorrowed = 1, kKept = 2;
+// In the timer's hello: this pair is a guest's (keeper.h); older base stations
+// need not ask for the owner to be kept; it can be only its owner's, and is.
+constexpr uint8_t kBorrowed = 1, kKept = 2, kCanOnlyOwn = 4, kOnlyOwn = 8;
 
 struct Pair {
     uint16_t net = 0;
@@ -121,7 +122,7 @@ public:
     ~Timer() { unpair(); }
     void pair(const Pair& p, Random random, uint8_t says = 0);
     void unpair();
-    // From the next session on, which starts at once.
+    // From the next session on, which starts once the last packet is replied to.
     void says(uint8_t says);
     bool paired() const { return paired_; }
     bool inSession() const { return session_.on; }
@@ -139,7 +140,7 @@ private:
     Pair pair_;
     Random random_ = nullptr;
     uint8_t says_ = 0;
-    bool paired_ = false;
+    bool paired_ = false, renew_ = false;
     Session session_, next_;   // next_: said hello, no packet of it yet
     uint16_t counter_ = 0;     // of the last packet taken
     uint16_t acks_ = 0;        // of the last ack sent

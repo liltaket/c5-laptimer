@@ -328,7 +328,9 @@ def check():
     problems = []
     if cors != "*":
         problems.append(f"the page may not read latest.json (CORS: {cors})")
-    for entry, room in ((latest, ota_package.ALPHA9_ROOM), (latest.get("delta_package"), ota_package.DELTAS_ROOM)):
+    if latest["bytes"] > ota_package.ALPHA9_ROOM:   # said when it was published, too
+        print(f"note: a base station on alpha.9 cannot take this timer update of {latest['bytes']} bytes; it has to be updated first")
+    for entry, room in ((latest, ota_package.PACKAGE_ROOM), (latest.get("delta_package"), ota_package.DELTAS_ROOM)):
         if not entry:
             continue
         name = entry["package"]

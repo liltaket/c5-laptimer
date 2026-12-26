@@ -30,8 +30,8 @@ void Link::pair(const seal::Pair& p, seal::Random random, uint32_t id) {
     seal_.pair(p, random);
     timerId_ = id;
     ++timerNo_;
-    lent_ = Lent();
-    taking_ = false;
+    guest_ = Guest();
+    taking_ = Take::No;
     forgetTimer();
     turns().forget(place_);
     place_ = p.net;
@@ -120,28 +120,45 @@ void Link::change(Link& o) {
     std::swap(besideUp_, o.besideUp_), std::swap(besideBusy_, o.besideBusy_), std::swap(besideGapMs_, o.besideGapMs_), std::swap(besideTries_, o.besideTries_);
     // For each it is another timer.
     timerNo_ = o.timerNo_ = std::max(timerNo_, o.timerNo_) + 1;
-    for (Link* l : {this, &o}) l->taking_ = false, l->forgetSaved();
+    for (Link* l : {this, &o}) l->taking_ = Take::No, l->forgetSaved();
 }
 
 // What this one held is over: the timer's next rounds and passes are theirs.
-void Link::heardLent(const gate::Reply& r, uint32_t nowMs) {
-    if (!lent_.on) forgetTimer();
+void Link::heardGuest(const gate::Reply& r, uint32_t nowMs) {
+    if (!guest_.on) {
+        seatsWere_ = slotPages_ == kAllPages && !slotsStale_;
+        for (unsigned i = 0; i < gate::kSeats; ++i) seatMhz_[i] = slots_[i].on ? slots_[i].mhz : 0;
+        forgetTimer();
+    }
     awaiting_ = resync_ = false;   // no command waits for it
     endMs_ = nowMs;
     turns().ended(place_, true, nowMs);
     silent_ = 0;
-    lent_.on = true;
-    lent_.round = r.race != gate::kRaceStopped;
-    lent_.atMs = nowMs;
-    memcpy(lent_.to, r.lentTo, sizeof lent_.to);
+    guest_.on = true;
+    guest_.round = r.race != gate::kRaceStopped;
+    guest_.atMs = nowMs;
+    memcpy(guest_.by, r.lentTo, sizeof guest_.by);
+    guest_.other = r.lentMore && r.lentOff == gate::kLentOther;
+    guest_.stays = r.lentMore;
+    guest_.offKnown = r.lentMore && (seatsWere_ || !r.lentOff);
+    guest_.offs = 0;
+    for (unsigned i = 0; i < gate::kSeats && guest_.offKnown; ++i)
+        if (r.lentOff >> i & 1 && seatMhz_[i]) guest_.off[guest_.offs++] = seatMhz_[i];
+}
+
+int Link::ownerSeats() const {
+    if (!visits() || slotPages_ != kAllPages) return -1;
+    int seats = 0;
+    for (unsigned i = 0; i < gate::kSeats; ++i) seats |= slots_[i].owners << i;
+    return seats;
 }
 
 void Link::unpair() {
     seal_.unpair();
     timerId_ = 0;
     ++timerNo_;
-    lent_ = Lent();
-    taking_ = false;
+    guest_ = Guest();
+    taking_ = Take::No;
     forgetTimer();
     turns().forget(place_);
     place_ = net_;
@@ -218,7 +235,7 @@ void Link::lostPoll(uint32_t nowMs) {
     const unsigned places = turns().places(nowMs);
     const uint32_t spread = paired() ? kSearchGapMs / 4 : kSearchGapMs;
     searchMs_ = places ? kSearchGapMs + random() % (places * kSearchGapMs) : kSearchGapMs - spread / 2 + random() % spread;
-    // It may be lent, and then listens here for kCallMs at a time (keeper.h):
+    // It may have a guest, and then listens here for kCallMs at a time (keeper.h):
     // a poll is to begin in it. Two that call like that drift apart soon, as
     // a packet is shorter than the spread.
     if (paired() && !places && silent_ >= kAskInTurn) searchMs_ = kCallGapMs + random() % kCallSpreadMs;
@@ -421,11 +438,11 @@ void Link::giveUp(unsigned i) {
 // The next poll as soon as the last is answered or given up; slower while
 // idle (a command still at once), and while no timer answers. Beside others a
 // lost poll is most often one that met theirs. One that is silent beside
-// another timer of this base station is asked seldom, also if it is lent.
+// another timer of this base station is asked seldom, also if it has a guest.
 uint32_t Link::gap(uint32_t nowMs) const {
     const bool aside = silent_ >= besideTries_ && (besideUp_ || turns().ownBeside(place_, nowMs));
-    if (taking_ || ((resync_ || helloNow_) && !aside)) return kPollGapMs;
-    if (lent_.on) return !silent_ ? kLentGapMs : aside ? kBesideGapMs : kSeekGapMs;
+    if (calls() || ((resync_ || helloNow_) && !aside)) return kPollGapMs;
+    if (guest_.on) return !silent_ ? kGuestGapMs : aside ? kBesideGapMs : kSeekGapMs;
     const unsigned others = turns().others(nowMs);
     if (others && silent_ && silent_ < kAskInTurn && !aside) return kPollGapMs;
     if (!linkUp(nowMs)) return seeking_ ? kSeekGapMs : aside ? others && besideGapMs_ < kBesideSetsMs ? kBesideSetsMs : besideGapMs_ : searchMs_;
@@ -475,7 +492,7 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
         sending_ = true;
         if (polls_) cycleMs_ = nowMs - sentMs_;
         sentMs_ = nowMs;
-        sentKhz_ = taking_ ? 0 : turns().khz();   // it answers from where the borrower is, whatever is pressed meanwhile
+        sentKhz_ = taking_ != Take::No ? 0 : turns().khz();   // it answers from where the guest is, whatever is pressed meanwhile
         ++polls_;
         turns().sent(place_, nowMs, hello);
         helloNow_ = false;
@@ -492,8 +509,9 @@ size_t Link::poll(uint32_t nowMs, uint8_t* out, size_t cap) {
     // Commands wait for the first reply: it tells which sequence numbers the
     // timer has already used. Taking it back needs none: it is asked for
     // until a reply comes.
-    if (taking_) {
+    if (taking_ != Take::No) {
         p.cmd = gate::kCmdTake;
+        if (taking_ == Take::AfterRound) p.argLen = 1, p.args[0] = 1;
     } else if (cmdCount_ && boot_ && !resync_) {
         Cmd& c = cmds_[0];
         if (!c.seq) c.seq = takeSeq();
@@ -528,7 +546,7 @@ uint8_t Link::takeSeq() {
 
 // A clear somebody waits for, or passes without their channel: at the pace there is.
 bool Link::savedDue(uint32_t nowMs) const {
-    if (!copy_ || !copy_->works() || !givesSaved_ || !linkUp(nowMs) || resync_ || taking_ || fromStart_ || quiet_ || updating_ || raceHold() ||
+    if (!copy_ || !copy_->works() || !givesSaved_ || !linkUp(nowMs) || resync_ || taking_ != Take::No || fromStart_ || quiet_ || updating_ || raceHold() ||
         olderComing() || (clearTo_ || noChannel_ ? havePassMs_ && nowMs - lastPassMs_ < kOlderAfterMs : busy(nowMs)))
         return false;
     const bool whole = savedRead_ && !savedNew_ && !savedClearing_ && !savedMissing_ && !clearTo_;
@@ -619,7 +637,7 @@ bool Link::sendClear(laps::Place to, uint32_t nowMs) {
 
 // Only at the idle pace, and never while a round runs or is staged.
 bool Link::modesDue(uint32_t nowMs) const {
-    if (!modes_.copy || !modes_.copy->works() || !modes_.gives || !linkUp(nowMs) || resync_ || taking_ || fromStart_ || quiet_ || updating_ ||
+    if (!modes_.copy || !modes_.copy->works() || !modes_.gives || !linkUp(nowMs) || resync_ || taking_ != Take::No || fromStart_ || quiet_ || updating_ ||
         raceHold() || olderComing() || busy(nowMs))
         return false;
     return !modes_.read || modes_.changed || nowMs - modes_.ms >= kModesAgainMs;
@@ -794,11 +812,11 @@ void Link::received(const uint8_t* data, size_t n, int rssi, float snr, uint32_t
     gate::Reply r;
     if (!lorapkt::decode(data, n, pkt) || !gate::decodeReply(pkt, r) || r.net != net_)
         return hearOthers(data, n, nowMs);
-    if (r.type == lorapkt::kTypeGateLent) return heardLent(r, nowMs);
-    // The first one after a loan still comes from where the borrower is.
-    if (awaiting_ && !lent_.on) answered_ = {sentKhz_, sentMs_};
-    lent_ = Lent();
-    taking_ = false;
+    if (r.type == lorapkt::kTypeGateLent) return heardGuest(r, nowMs);
+    // The first one after a guest still comes from where that one is.
+    if (awaiting_ && !guest_.on) answered_ = {sentKhz_, sentMs_};
+    guest_ = Guest();
+    taking_ = Take::No;
     silent_ = 0;
     besideTries_ = kBesideTries;
     turns().ended(place_, true, nowMs);

@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "mdns.h"
@@ -166,6 +167,154 @@ int main() {
         pos = 12;
         CHECK(mdns::readName(ok.data(), ok.size(), &pos, out, 10) && !strcmp(out, "001.local") &&
               pos == ok.size());
+    }
+
+    // ---- who else has the name ----
+    {
+        uint8_t out[mdns::kMaxAnswer], ask[mdns::kMaxQuery];
+        uint32_t ip = 0, other = 0, their = 0;
+        memcpy(&ip, "\xC0\xA8\x01\x07", 4);
+        memcpy(&their, "\xC0\xA8\x01\x09", 4);
+        size_t n = mdns::buildQuery(ask, "timer");
+        CHECK(mdns::asked(ask, n, "timer", false).answer && !mdns::asked(ask, n, "timer", false).unicast);
+        CHECK(mdns::buildQuery(ask, std::string(32, 'a').c_str()) == mdns::kMaxQuery);
+        CHECK(!mdns::givenTo(ask, n, "timer", ip, &other));   // a question
+        n = mdns::buildAnswer(out, "timer", their, 0, false);
+        CHECK(mdns::givenTo(out, n, "timer", ip, &other) && other == their);
+        CHECK(!mdns::givenTo(out, n, "timer", their, &other));   // our own, heard again
+        CHECK(!mdns::givenTo(out, n, "001", ip, &other));
+        bool none = true;
+        for (size_t len = 0; len < 12 + 13 + 10 + 4; ++len) {
+            Bytes cut(out, out + len);   // of its own size, so that a read past it is caught
+            none = none && !mdns::givenTo(cut.data(), len, "timer", ip, &other);
+        }
+        CHECK(none);
+        // Behind a question, a record with a longer name than any of ours,
+        // and one that goes away; the name by a pointer.
+        Bytes b = header(0, 0x8400, 1);
+        b[7] = 3;
+        addName(b, "timer.local");
+        add16(b, 1), add16(b, 1);
+        addName(b, std::string(60, 'x') + "._http._tcp.local");
+        add16(b, 16), add16(b, 0x8001), add16(b, 0), add16(b, 120), add16(b, 1), b.push_back(0);
+        for (int ttl : {0, 120}) {
+            add16(b, 0xC00C), add16(b, 1), add16(b, 0x8001), add16(b, 0), add16(b, (uint16_t)ttl), add16(b, 4);
+            b.insert(b.end(), (uint8_t*)&their, (uint8_t*)&their + 4);
+            CHECK(mdns::givenTo(b.data(), b.size(), "timer", ip, &other) == (ttl > 0));
+            b[7] = 3;
+        }
+        Bytes loop = header(0, 0x8400, 0);
+        loop[7] = 1;
+        loop.push_back(0xC0), loop.push_back(12);   // points at itself
+        add16(loop, 1), add16(loop, 1), add16(loop, 0), add16(loop, 120), add16(loop, 4), add16(loop, 0), add16(loop, 0);
+        CHECK(!mdns::givenTo(loop.data(), loop.size(), "timer", ip, &other));
+    }
+
+    // ---- one name, several timers ----
+    {
+        struct Timer {
+            uint32_t ip = 0;
+            mdns::Shared name{"timer"};
+            bool on = false;
+            unsigned sent = 0;
+        };
+        // lost: so many of a hundred messages do not come. Every one hears the
+        // rest, and itself, one step after it was sent.
+        struct Net {
+            std::vector<Timer> t;
+            std::vector<std::pair<const Timer*, Bytes>> way;
+            uint32_t ms = 0xFFFFF000;   // the clock goes round meanwhile
+            unsigned lost = 0, seed = 1;
+            explicit Net(int n) : t(n) {
+                for (int i = 0; i < n; ++i) {
+                    const uint8_t a[4] = {192, 168, 1, (uint8_t)(20 - i)};   // the last one is the lowest
+                    memcpy(&t[i].ip, a, 4);
+                }
+            }
+            void send(Timer& from, const uint8_t* m, size_t n) {
+                ++from.sent;
+                way.push_back({&from, Bytes(m, m + n)});
+            }
+            void arrive() {
+                const auto now = std::move(way);
+                way.clear();
+                for (const auto& [from, m] : now)
+                    for (Timer& to : t) {
+                        seed = seed * 1103515245 + 12345;
+                        if (!to.on || (&to != from && (seed >> 16) % 100 < lost)) continue;
+                        to.name.heard(m.data(), m.size(), ms);
+                        if (to.name.ours() && mdns::asked(m.data(), m.size(), "timer", false).answer) answer(to);
+                    }
+            }
+            void answer(Timer& x) {
+                uint8_t m[mdns::kMaxAnswer];
+                send(x, m, mdns::buildAnswer(m, "timer", x.ip, 0, false));
+            }
+            void run(uint32_t forMs) {
+                for (uint32_t end = ms + forMs; ms != end; ms += 50) {
+                    arrive();
+                    for (Timer& x : t) {
+                        if (!x.on) continue;
+                        const mdns::Shared::Do now = x.name.step(ms);
+                        uint8_t m[mdns::kMaxQuery];
+                        if (now == mdns::Shared::Do::Ask) send(x, m, mdns::buildQuery(m, "timer"));
+                        if (now == mdns::Shared::Do::Announce) answer(x);
+                    }
+                }
+            }
+            void turn(int i, bool on) {
+                t[i].on = on;
+                t[i].name.start(on ? t[i].ip : 0, ms);
+            }
+            // Whose it is; -1 nobody's, -2 more than one's.
+            int whose() const {
+                int who = -1;
+                for (size_t i = 0; i < t.size(); ++i)
+                    if (t[i].on && t[i].name.ours()) who = who == -1 ? (int)i : -2;
+                return who;
+            }
+        };
+        Net one(1);
+        one.turn(0, true);
+        one.run(700);
+        CHECK(one.whose() == -1);   // it asks first
+        one.run(100);
+        CHECK(one.whose() == 0);
+        one.run(3600000);
+        CHECK(one.whose() == 0 && one.t[0].sent == 6);   // and is quiet afterwards
+
+        Net two(2);
+        two.turn(0, true);
+        two.run(5000);
+        two.turn(1, true);   // a lower address, but it came later
+        two.run(300000);
+        CHECK(two.whose() == 0);
+        two.turn(0, false);
+        two.run(61000);
+        CHECK(two.whose() == 1);
+        two.turn(0, true);
+        two.run(5000);
+        CHECK(two.whose() == 1);
+
+        Net many(4);   // a switch gives them power at once
+        for (int i = 0; i < 4; ++i) many.turn(i, true);
+        many.run(5000);
+        CHECK(many.whose() == 3);
+        const unsigned sent = many.t[3].sent;
+        many.run(3600000);
+        CHECK(many.whose() == 3 && many.t[3].sent - sent <= 4 * 3 * 60);   // the rest ask once a minute
+
+        // A bad network: soon one has it, and the same one afterwards.
+        int settled = 0;
+        for (unsigned seed = 1; seed <= 200; ++seed) {
+            Net bad(4);
+            bad.lost = 30, bad.seed = seed;
+            for (int i = 0; i < 4; ++i) bad.turn(i, true);
+            bad.run(180000);
+            settled += bad.whose() >= 0;
+        }
+        printf("  one name on a bad network: settled %d times of 200\n", settled);
+        CHECK(settled >= 198);
     }
 
     printf("mdns: %d checks, %d failed\n", checks, fails);

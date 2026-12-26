@@ -65,9 +65,9 @@ const char* calName(Cal c) {
 void Detector::begin() {
     common_ = Common{};
     for (auto& s : seats_) s = Seat{};
-    dirty_ = false;
+    dirty_ = guest_ = false;
     uint8_t blob[kStoredSize];
-    if (store_ && store_->load(blob, sizeof blob) && restore(blob, sizeof blob)) return;
+    if (store_ && store_->load(blob, sizeof blob) && restore(blob)) return;
     uint16_t drop;
     if (store_ && store_->loadLegacyDrop(&drop) && validDrop(drop)) {
         common_.drop = drop;
@@ -103,6 +103,7 @@ void Detector::clear(Seat& s) {
     s.crossing = s.armed = s.waits = false;
     s.finder.stop();
     s.found = s.offLaps = 0;
+    s.judge = PassJudge();
 }
 
 bool Detector::setShared(const Settings& s) {
@@ -193,20 +194,44 @@ bool Detector::apply(const Change& c, uint64_t nowUs) {
 void Detector::tick(uint64_t nowUs, bool maySave, bool liveTime) {
     if (liveTime && !liveTime_) liveTimeUs_ = nowUs;
     liveTime_ = liveTime;
-    round_ = liveTime || !maySave;
+    const bool round = liveTime || !maySave;
+    if (round && !round_)
+        for (auto& s : seats_) s.judge.round();
+    round_ = round;
     for (auto& s : seats_)
         if (s.cal == Cal::Fly && nowUs > s.calStartUs + kFlyCalUs) s.cal = Cal::Failed;
     // A failed save stays due and is tried again kSaveRetryUs later.
     if (dirty_ && maySave && store_ && (!saveFailed_ || nowUs - failedSaveUs_ >= kSaveRetryUs)) {
         uint8_t blob[kStoredSize];
-        const size_t n = serialize(blob);
-        saveFailed_ = !store_->save(blob, n);
+        if (!guest_) serialize(blob);
+        saveFailed_ = !store_->save(guest_ ? owners_ : blob, kStoredSize);
         if (saveFailed_) {
             failedSaveUs_ = nowUs;
             ++saveFailures_;
         } else {
             dirty_ = false;
         }
+    }
+}
+
+void Detector::guest(bool on) {
+    if (on == guest_) return;
+    if (on) serialize(owners_);
+    guest_ = on;
+    Kept kept[kSeats];
+    Common common;
+    if (on || !read(owners_, &common, kept)) return;
+    setMode(common.mode);
+    common_ = common;
+    for (unsigned i = 0; i < kSeats; ++i) {
+        Seat& s = seats_[i];
+        s.own = kept[i].own;
+        s.set = kept[i].set;
+        if (s.known != kept[i].known) s.hasCalAt = false;
+        s.known = kept[i].known;
+        s.cal = s.known ? Cal::Done : Cal::Idle;
+        // From the owner's fly-through on, not from the guest's passes.
+        if (common.mode == Mode::Tuned && s.known) s.finder.reset();
     }
 }
 
@@ -250,7 +275,7 @@ uint8_t Detector::holding(uint64_t sinceUs, uint64_t nowUs) const {
     uint8_t seats = 0;
     for (unsigned i = 0; i < kSeats; ++i) {
         const Seat& s = seats_[i];
-        if (common_.mode == Mode::Manual ? waiting(s, nowUs) && s.waitUs >= sinceUs : s.finder.held(sinceUs, nowUs) != 0)
+        if (common_.mode == Mode::Manual ? (waiting(s, nowUs) && s.waitUs >= sinceUs) || s.judge.holds(sinceUs) : s.finder.held(sinceUs, nowUs) != 0)
             seats |= (uint8_t)(1u << i);
     }
     return seats;
@@ -289,13 +314,19 @@ bool Detector::sample(unsigned seat, uint16_t wire, uint64_t tUs, float threshol
             s.waitTop = out->peak;
             s.waitFromUs = s.crossUs;
             s.waitForUs = tUs - s.crossUs;
+            s.waitFresh = s.fresh;
         }
     }
     AutoFinder::Hump hump;
     s.finder.sample(wire, tUs, strongestOther(s, tUs), &s.shape, &hump);
     AutoFinder::Pass seen;
     if (s.finder.next(&seen)) agree(s, seen);
-    return timed(s, tUs, out);
+    if (timed(s, tUs, out)) s.judge.add({out->peakUs, out->peak, s.waitFresh, s.finder.stoodOut()}, (int)threshold);
+    PassJudge::Pass told;
+    if (!s.judge.next(tUs, s.crossing || s.waits, &told) || fromBefore(told.us)) return false;
+    out->peakUs = told.us;
+    out->peak = told.doubt ? told.top | laprf::kDoubt : told.top;
+    return true;
 }
 
 // Manual's pass that waits, once its whole top has been heard.
@@ -331,14 +362,23 @@ void Detector::handOver(Seat& s, laprf::PassFinder::Pass* out) {
 }
 
 bool Detector::last(unsigned seat, laprf::PassFinder::Pass* out) {
-    if (seat >= kSeats || common_.mode != Mode::Manual || !waiting(seats_[seat], seats_[seat].lastUs)) return false;
-    handOver(seats_[seat], out);
+    if (seat >= kSeats || common_.mode != Mode::Manual) return false;
+    Seat& s = seats_[seat];
+    if (waiting(s, s.lastUs)) {
+        handOver(s, out);
+        s.judge.add({out->peakUs, out->peak, s.waitFresh, s.finder.stoodOut()}, (int)s.threshold);
+    }
+    PassJudge::Pass told;
+    if (!s.judge.last(&told)) return false;
+    out->peakUs = told.us;
+    out->peak = told.doubt ? told.top | laprf::kDoubt : told.top;
     return true;
 }
 
 bool Detector::sampleManual(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFinder::Pass* out) {
     // Whole numbers are over a level when they are over its whole part.
     const int start = (int)s.threshold, end = (int)exitFor(s.threshold);
+    s.judge.hears(wire > end, tUs);
     if (s.crossing) {
         if (wire > s.top) {
             s.top = wire;
@@ -359,6 +399,7 @@ bool Detector::sampleManual(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFin
         if (s.armed) {
             s.crossing = true;
             s.crossUs = tUs;
+            s.fresh = s.judge.arrived();
             s.top = wire;
             s.topFirstUs = s.topLastUs = tUs;
         }
@@ -388,7 +429,7 @@ bool Detector::sampleFinder(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFin
     }
     AutoFinder::Pass p;
     if (!s.finder.next(&p)) return false;
-    if (p.held && liveTime_ && p.us + kBeforeRaceUs < liveTimeUs_) return false;
+    if (p.held && fromBefore(p.us)) return false;
     out->peakUs = p.us;
     out->peak = (uint16_t)p.top;
     return true;
@@ -420,6 +461,8 @@ SeatState Detector::stateOf(const Seat& s) const {
 
 void Detector::stop(unsigned seat, bool armed) {
     if (seat >= kSeats) return;
+    // What is left of the pass broken off comes from as far away as it did.
+    if (seats_[seat].crossing && seats_[seat].fresh) seats_[seat].judge.brokenOff();
     seats_[seat].crossing = false;
     seats_[seat].armed = armed;
     seats_[seat].finder.stop();
@@ -437,7 +480,7 @@ void Detector::retuned(unsigned seat) {
     s.shape = Shape();
 }
 
-size_t Detector::serialize(uint8_t* out) const {
+void Detector::serialize(uint8_t* out) const {
     size_t n = 0;
     out[n++] = kStoredVersion;
     out[n++] = (uint8_t)((common_.linked ? 1 : 0) | (uint8_t)common_.mode << 1);
@@ -453,29 +496,38 @@ size_t Detector::serialize(uint8_t* out) const {
         n += 2;
     }
     put16(out + n, laprf::crc16Arc(out, n));
-    return n + 2;
 }
 
-bool Detector::restore(const uint8_t* in, size_t size) {
-    if (size != kStoredSize || in[0] != kStoredVersion || in[1] >> 1 > (uint8_t)Mode::Tuned) return false;
-    if (get16(in + size - 2) != laprf::crc16Arc(in, size - 2)) return false;
-    Common common;
-    common.mode = (Mode)(in[1] >> 1);
-    common.linked = in[1] & 1;
-    common.drop = get16(in + 5);
-    if (!getSettings(in + 2, &common.set) || !validDrop(common.drop)) return false;
-    Seat seats[kSeats];
+bool Detector::read(const uint8_t* in, Common* common, Kept (&seats)[kSeats]) {
+    if (in[0] != kStoredVersion || in[1] >> 1 > (uint8_t)Mode::Tuned) return false;
+    if (get16(in + kStoredSize - 2) != laprf::crc16Arc(in, kStoredSize - 2)) return false;
+    common->mode = (Mode)(in[1] >> 1);
+    common->linked = in[1] & 1;
+    common->drop = get16(in + 5);
+    if (!getSettings(in + 2, &common->set) || !validDrop(common->drop)) return false;
     size_t n = 7;
     for (auto& s : seats) {
         if (in[n] > 1 || !getSettings(in + n + 1, &s.set)) return false;
         s.own = in[n];
         s.known = get16(in + n + 4);
         if (s.known > 4095) return false;
-        if (s.known) s.cal = Cal::Done;
         n += 6;
     }
+    return true;
+}
+
+// Into seats that are new.
+bool Detector::restore(const uint8_t* in) {
+    Kept kept[kSeats];
+    Common common;
+    if (!read(in, &common, kept)) return false;
     common_ = common;
-    for (unsigned i = 0; i < kSeats; ++i) seats_[i] = seats[i];
+    for (unsigned i = 0; i < kSeats; ++i) {
+        seats_[i].own = kept[i].own;
+        seats_[i].set = kept[i].set;
+        seats_[i].known = kept[i].known;
+        if (kept[i].known) seats_[i].cal = Cal::Done;
+    }
     return true;
 }
 

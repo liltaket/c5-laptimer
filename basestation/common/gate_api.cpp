@@ -82,8 +82,8 @@ int Gate::api(const char* method, const char* path, const char* form, bool trial
     if (is("/api/timers") && !post) return crew.api(out, cap, len, nowMs);
     // Pairing has the radio: a round would start long after it was asked for.
     // Or on another timer, the one being forgotten.
-    if ((pairs.active() || pairs.forgetting()) && post && (is("/api/ota") || is("/api/cmd") || is("/api/laps"))) {
-        return error(pairs.active() ? "a timer is being paired" : "a timer is being forgotten", out, cap, len);
+    if ((pairs.busy() || pairs.forgetting()) && post && (is("/api/ota") || is("/api/cmd") || is("/api/laps"))) {
+        return error(pairs.busy() ? "a timer is being paired" : "a timer is being forgotten", out, cap, len);
     }
     uint32_t id;
     const bool one = named(form, &id);
@@ -117,9 +117,9 @@ const char* Gate::simAgainst(bool ownUpdate, uint32_t nowMs) const {
     if (link.linkUp(nowMs) && link.roundOn()) return "a round is staged or runs: stop it first";
     if (const char* race = crew.raceHold(nowMs)) return race;
     if (updater.active()) return "the timer's update is running";
-    if (pairs.active()) return "a timer is being paired: finish or cancel that first";
+    if (pairs.busy()) return "a timer is being paired: finish or cancel that first";
     if (pairs.forgetting()) return "a timer is being forgotten: try again in a moment";
-    if (pairs.taking()) return "a timer is being taken back: wait for that or cancel it first";
+    if (pairs.stopping()) return "a friend's round is being stopped: wait for that or cancel it first";
     return ownUpdate ? "the base station is changing its own firmware: try again in a minute" : nullptr;
 }
 

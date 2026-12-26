@@ -63,9 +63,9 @@ const char* resetReason();
 // A random nonzero number for this start. Passes are numbered from 1 in each
 // start; the page and a base station tell the starts apart by it.
 uint16_t bootId();
-bool safeMode();   // the previous start failed: network and web server only
+bool safeMode();   // the starts before failed (boot_policy.h): network and web server only
 // This run is fine (online for a while), or ends on purpose (an update, a
-// planned restart): the next start is a normal one, not safe mode.
+// planned restart): no start has failed any more, so the next is a normal one.
 void markGood();
 size_t logRead(size_t from, char* out, size_t cap);  // from the oldest byte
 void logPanic(const char* text);   // from the panic handler only (crashlog.cpp)
@@ -149,6 +149,9 @@ bool queueChange(const detect::Change& c);
 // page's POST /api/cmd cmd=slot is (seat 0-7, gain -1 unchanged); false if
 // the queue stayed full.
 bool queueSlot(unsigned seat0Based, bool on, uint16_t mhz, uint16_t threshold, int gain);
+// timing::guest() for the seats and the pass finder, in turn with the changes
+// queued before and after it; false if the queue stayed full.
+bool queueGuest(bool on);
 }  // namespace webui
 
 namespace power {

@@ -99,7 +99,9 @@ no network to prove itself on.
 ## On the network
 
 The timer asks for an address over DHCP and answers to `<name>.local` (mDNS),
-`001.local` until a name is set in the web GUI. On a cable straight to a
+`001.local` until a name is set in the web GUI. It also answers to
+`timer.local`, the same for every timer: with several on one network one of them
+has it, and the others only their own names. On a cable straight to a
 computer, with no DHCP answer, it takes 192.168.4.1 and gives the computer an
 address: after 3 seconds if that computer is the only device on the cable and
 has asked twice, else after 15. It stops as soon as another DHCP server answers
@@ -110,7 +112,7 @@ has asked twice, else after 15. It stops as soon as another DHCP server answers
 | `http://<address>/` | web GUI |
 | `http://<address>/status` | firmware, network, LapRF client, battery, GPS and scan state |
 | `http://<address>/api/hw` | the board's peripherals as JSON (the web GUI's System view) |
-| `http://<address>/api/pair` | whose this timer is and who borrows it, opening it for a base station, keeping or removing its owner (see [Pairing](../basestation/README.md#pairing)) |
+| `http://<address>/api/pair` | whose this timer is and who uses it now, and removing its owner (see [Pairing](../basestation/README.md#pairing)) |
 | `http://<address>/api/laps` | the laps saved on the flash, from every start, and clearing them (see [Saved laps](../basestation/README.md#saved-laps)) |
 | `http://<address>/api/modes` | how the timer spent its time: awake, resting, on cable or off, and the battery (see [Power modes](../basestation/README.md#power-modes)) |
 | `http://<address>/log` | the log of this run and the ones before, crashes included |
@@ -150,8 +152,11 @@ because its own chip is hot. `POST /api/cmd` controls the battery on both:
 On its battery the timer cuts the cells off (ship mode) after about 20 s
 under 3.3 V, also across restarts; only PoE or USB power turns it on again
 (the board has no button). A reading under 2.5 V counts as no battery, so cells
-that empty are not cut off. In tests against a model of the charger, also with
-one answer in five missing or wrong, the cut-off came at 3.29 V or above. On
+that empty are not cut off. One wrong reading of the voltage or of the power
+source starts the 20 s anew. In tests against a model of the charger with one
+answer in five wrong, the cut-off came at 3.29 V on average, and at 3.20 V in
+the worst of 400 runs. `/status` counts the readings missed, and the settings
+of the charger that two reads in a row did not agree on ("differing"). On
 battery with no Ethernet cable for a minute it powers the Ethernet transceiver down (about 60 mA) and powers it up for 6 s
 in every 36 s to look for one, so a cable plugged in on battery is found
 within about 40 s. While a base station talks to it, it looks only every
@@ -171,12 +176,16 @@ a race, outside power or a cable. Passes are only timed awake, so a drone
 that comes in fast within about a second of being turned on can miss its
 first lap.
 
-If a run ends unplanned (a crash, a watchdog) before the timer has been
-online or timing for 90 seconds after boot, the next start is **safe mode**:
-only Ethernet, the battery guard and the web server run, so `/log` can be read
-and a fix uploaded. After 10 minutes online in safe mode the timer tries a
-normal start again, and also after 10 minutes with no Ethernet link, since
-nobody can reach it then. A failed update is no reason for safe mode: if a new
+If two runs in a row end unplanned (a crash, a watchdog) before the timer has
+been online or timing for 90 seconds after boot, the next start is **safe
+mode**: only Ethernet, the battery guard and the web server run, so `/log` can
+be read and a fix uploaded. The first of them alone gives a normal start: it
+may have been a dip in the supply. Safe mode always ends by itself, whatever
+the cable does: the timer tries a normal start 10 minutes after boot, after it
+was first online, or after somebody last opened `/log`, `/status` or `/update`,
+and after 30 minutes in any case (an upload that has begun gets 10 more). The
+timer's own page left open does not hold it back. A failed update is no reason
+for safe mode: if a new
 firmware crashes on trial, or the update over the gate link does, the
 firmware from before starts normally.
 

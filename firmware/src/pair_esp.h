@@ -17,23 +17,24 @@ uint32_t timerId();
 
 class Store : public pairing::Store {
 public:
-    // What is stored of one. n = 0: nothing.
+    // What is stored of its owner. n = 0: nothing.
     struct Loaded {
         uint8_t record[pairing::kRecordBytes] = {};
         size_t n = 0;
         char name[pairing::kOwnerBytes + 1] = "";
-        bool kept = false;
-        pairing::Keeper::Stored stored() const { return {record, n, name, kept}; }
+        bool onlyOwn = false;
+        pairing::Keeper::Stored stored() const { return {record, n, name, onlyOwn}; }
         ~Loaded();
     };
-    // A pair that cannot be read counts as damaged, size 1, and an owner as
-    // kept: a timer does not open because its storage failed.
-    void load(pairing::Slot slot, Loaded& out);
-    bool save(pairing::Slot slot, const uint8_t* record, size_t n) override;
-    bool saveName(pairing::Slot slot, const char* name) override;
-    bool keep() override;
+    // A pair that cannot be read counts as damaged, size 1: a timer does not
+    // become anybody's because its storage failed. What older firmware stored
+    // of a borrower, and that the owner is kept, goes.
+    void load(Loaded& out);
+    bool save(const uint8_t* record, size_t n) override;
+    bool saveName(const char* name) override;
     bool move(const uint8_t* record, size_t n) override;
-    bool erase(pairing::Slot slot) override;
+    bool saveOnlyOwn(bool on) override;
+    bool erase() override;
 };
 
 // The settings were erased at some start, a pair with them, and none has

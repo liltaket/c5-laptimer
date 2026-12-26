@@ -41,6 +41,11 @@ bool join(int sock, uint32_t ip) {
     return setsockopt(sock, IPPROTO_IP, IP_ADD_MEMBERSHIP, &m, sizeof m) == 0;
 }
 
+void ask(int sock, const char* name) {
+    uint8_t out[kMaxQuery];
+    send(sock, out, buildQuery(out, name), htonl(kGroup), kPort);
+}
+
 void announce(int sock, const char* name, uint32_t ip) {
     uint8_t out[kMaxAnswer];
     send(sock, out, buildAnswer(out, name, ip, 0, false), htonl(kGroup), kPort);

@@ -55,6 +55,10 @@ esp_err_t nvs_get_u8(nvs_handle_t, const char* key, uint8_t* out) {
     size_t n = 1;
     return fault("get u8") ? ESP_FAIL : get(key, out, &n);
 }
+esp_err_t nvs_find_key(nvs_handle_t, const char* key, nvs_type_t* type) {
+    CHECK(!type);
+    return open_.count(space + key) ? ESP_OK : ESP_ERR_NVS_NOT_FOUND;
+}
 esp_err_t nvs_erase_key(nvs_handle_t, const char* key) {
     if (fault(!strcmp(key, "owner") || !strcmp(key, "lentname") ? "erase name" : "erase")) return ESP_FAIL;
     return open_.erase(space + key) ? ESP_OK : ESP_ERR_NVS_NOT_FOUND;
@@ -76,61 +80,67 @@ void esp_rom_delay_us(uint32_t us) { waited += us; }
 static const uint8_t kOne[pairing::kRecordBytes] = {1, 2, 3}, kTwo[pairing::kRecordBytes] = {9, 8, 7};
 
 static void timer() {
-    using pairing::Slot;
     pairesp::Store s;
     pairesp::Store::Loaded got;
-    const auto holds = [&](Slot at, const uint8_t (&r)[pairing::kRecordBytes], const char* name, bool kept) {
-        s.load(at, got);
-        return got.n == sizeof r && !memcmp(got.record, r, sizeof r) && !strcmp(got.name, name) && got.kept == kept;
+    const auto holds = [&](const uint8_t (&r)[pairing::kRecordBytes], const char* name) {
+        s.load(got);
+        return got.n == sizeof r && !memcmp(got.record, r, sizeof r) && !strcmp(got.name, name);
     };
-    const auto size = [&](Slot at) { return s.load(at, got), got.n; };
+    const auto size = [&] { return s.load(got), got.n; };
     exists = false;
-    CHECK(!size(Slot::Owner) && !size(Slot::Borrower));
+    CHECK(!size());
     exists = true;
-    for (Slot at : {Slot::Owner, Slot::Borrower}) {
-        const bool owner = at == Slot::Owner;
-        CHECK(!size(at) && s.erase(at));
-        CHECK(s.save(at, kOne, sizeof kOne) && s.saveName(at, "Kim") && holds(at, kOne, "Kim", false));
-        CHECK(!owner || s.keep());
-        for (const char* f : {"open", "get"}) {
-            failOn = f;
-            CHECK(size(at) == 1);
-        }
-        failOn = "get u8";   // whether the owner is kept cannot be read: they are
-        CHECK(holds(at, kOne, "Kim", owner));
-        for (const char* f : {"open", "set", "commit"}) {
-            failOn = f;
-            CHECK(!s.save(at, kTwo, sizeof kTwo) && !s.saveName(at, "Bo") && !s.keep());
-        }
-        for (const char* f : {"open", "erase", "commit"}) {
-            failOn = f;
-            CHECK(!s.erase(at));
-        }
-        failOn = "";
-        CHECK(holds(at, kOne, "Kim", owner));
-        // The pair is gone but its name could not be erased: it is not the
-        // next pair's, and that one is not stored with it.
-        failOn = "erase name";
-        s.erase(at);
-        CHECK(!s.save(at, kTwo, sizeof kTwo));
-        failOn = "";
-        CHECK(s.save(at, kTwo, sizeof kTwo) && holds(at, kTwo, "", false));
+    CHECK(!size() && s.erase());
+    CHECK(s.save(kOne, sizeof kOne) && s.saveName("Kim") && holds(kOne, "Kim"));
+    for (const char* f : {"open", "get"}) {
+        failOn = f;
+        CHECK(size() == 1);
     }
-    // Moved: the name and that it is kept stay, and what cannot be stored changes nothing.
-    CHECK(s.saveName(Slot::Owner, "Kim") && s.keep());
     for (const char* f : {"open", "set", "commit"}) {
         failOn = f;
-        CHECK(!s.move(kOne, sizeof kOne));
+        CHECK(!s.save(kTwo, sizeof kTwo) && !s.saveName("Bo") && !s.move(kTwo, sizeof kTwo));
+    }
+    for (const char* f : {"open", "erase", "commit"}) {
+        failOn = f;
+        CHECK(!s.erase());
     }
     failOn = "";
-    CHECK(holds(Slot::Owner, kTwo, "Kim", true) && s.move(kOne, sizeof kOne) && holds(Slot::Owner, kOne, "Kim", true));
-    CHECK(s.save(Slot::Owner, kTwo, sizeof kTwo));
-    // Each its own.
-    CHECK(s.keep() && s.saveName(Slot::Owner, "Kim") && s.save(Slot::Borrower, kOne, sizeof kOne) && holds(Slot::Owner, kTwo, "Kim", true));
-    CHECK(s.erase(Slot::Borrower) && !size(Slot::Borrower) && holds(Slot::Owner, kTwo, "Kim", true));
-    CHECK(s.erase(Slot::Owner) && !size(Slot::Owner) && s.save(Slot::Owner, kOne, sizeof kOne) && holds(Slot::Owner, kOne, "", false));
+    CHECK(holds(kOne, "Kim"));
+    // Whether others may use it: kept as the name is, and not for the next owner.
+    CHECK(!got.onlyOwn && s.saveOnlyOwn(true) && holds(kOne, "Kim") && got.onlyOwn);
+    for (const char* f : {"open", "erase", "commit"}) {
+        failOn = f;
+        CHECK(!s.saveOnlyOwn(false));
+    }
+    failOn = "";
+    CHECK(s.move(kTwo, sizeof kTwo) && holds(kTwo, "Kim") && got.onlyOwn && s.saveOnlyOwn(false) && s.saveOnlyOwn(false) && holds(kTwo, "Kim") && !got.onlyOwn);
+    CHECK(s.saveOnlyOwn(true) && s.save(kOne, sizeof kOne) && holds(kOne, "") && !got.onlyOwn && s.saveName("Kim"));
+    // Moved: the name stays.
+    CHECK(s.move(kTwo, sizeof kTwo) && holds(kTwo, "Kim"));
+    // The pair is gone but its name could not be erased: it is not the next
+    // pair's, and that one is not stored with it.
+    failOn = "erase name";
+    s.erase();
+    CHECK(!s.save(kTwo, sizeof kTwo));
+    failOn = "";
+    CHECK(s.save(kTwo, sizeof kTwo) && holds(kTwo, ""));
+    // What firmware that lent the timer left behind goes at the first start,
+    // and the owner stays, whether they were kept or not.
+    CHECK(s.saveName("Kim"));
+    const auto whole = flash;
+    auto old = flash;
+    const std::string at = flash.begin()->first.substr(0, flash.begin()->first.find('/') + 1);
+    old[at + "lent"] = Bytes(kOne, kOne + sizeof kOne), old[at + "lentname"] = {'A', 0}, old[at + "kept"] = {1};
+    flash = old;
+    for (const char* f : {"erase", "commit"}) {   // not this time: the owner is there all the same
+        failOn = f;
+        CHECK(holds(kTwo, "Kim"));
+    }
+    failOn = "";
+    CHECK(holds(kTwo, "Kim") && flash == whole);
+    CHECK(s.erase() && !size() && flash.empty() && s.save(kOne, sizeof kOne) && holds(kOne, ""));
     pairesp::noteErased();
-    CHECK(pairesp::erased() && s.save(Slot::Owner, kOne, sizeof kOne) && !pairesp::erased());
+    CHECK(pairesp::erased() && s.save(kOne, sizeof kOne) && !pairesp::erased());
 }
 
 static void station() {

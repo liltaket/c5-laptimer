@@ -32,6 +32,9 @@ struct Pass {
     uint32_t ms;
 };
 
+// How long a round goes on at most, passes held back left aside.
+uint32_t mostOf(const Round& r) { return r.mins * 60000u + (r.endBy == EndBy::Time ? kGraceMs : 0); }
+
 // The laps of a seat in a round, as the page counts them: from its passes.
 unsigned lapsOf(const std::vector<Pass>& passes, unsigned seat, const Round& r, bool* done) {
     unsigned laps = 0;
@@ -39,7 +42,7 @@ unsigned lapsOf(const std::vector<Pass>& passes, unsigned seat, const Round& r, 
     uint32_t last = r.startMs;
     *done = false;
     for (const Pass& p : passes) {
-        if (p.seat != seat || (int32_t)(p.ms - r.startMs) < 0 || *done) continue;
+        if (p.seat != seat || (int32_t)(p.ms - r.startMs) < 0 || p.ms - r.startMs >= mostOf(r) || *done) continue;
         const bool clock = !in && r.holeshot;
         if (!clock && p.ms - last < r.minLapDs * 100u) continue;
         in = true, last = p.ms;
@@ -57,6 +60,7 @@ void session(uint64_t seed) {
     uint32_t lastPass[kSeats] = {};
     bool passed[kSeats] = {};
     bool blocked = false;
+    uint8_t held = 0;
     unsigned n = 0;   // of the round before
     for (int i = 0; i < 4000; ++i) {
         const State was = s.state();
@@ -84,10 +88,10 @@ void session(uint64_t seed) {
             if (did) CHECK(s.current()->startMs == now + delay);
         } else if (what < 0.865) {
             const bool ran = was == State::Running || was == State::Finishing;
-            const unsigned held = s.roundCount();
+            const unsigned kept = s.roundCount();
             s.stop(now);
             CHECK(s.state() == State::Idle);
-            CHECK(s.roundCount() == held - (was == State::Staging));
+            CHECK(s.roundCount() == kept - (was == State::Staging));
             ends = ran;
         } else if (what < 0.867) {
             const uint8_t id = s.id();
@@ -107,7 +111,8 @@ void session(uint64_t seed) {
         } else if (what < 0.91) {
             blocked = r.uniform() < 0.3;
         } else {
-            e = s.hold((uint8_t)(r.uniform() < 0.7 ? 0 : upTo(r, 256)));
+            held = (uint8_t)(r.uniform() < 0.7 ? 0 : upTo(r, 256));
+            e = s.hold(held);
         }
 
         const bool runs = s.state() == State::Running || s.state() == State::Finishing;
@@ -122,11 +127,7 @@ void session(uint64_t seed) {
             n = c.n;
             CHECK(c.endMs && (int32_t)(c.endMs - c.startMs) >= 0);
             CHECK((int32_t)(now - c.endMs) >= 0 || c.endMs == 1);
-            const uint32_t most = c.mins * 60000u + (c.endBy == EndBy::Time ? kGraceMs : 0);
-            // A pass after its last moment counts still, if it is told before the next step.
-            bool byPass = false;
-            for (const Pass& p : passes) byPass |= p.ms == c.endMs;
-            CHECK(ends || blocked || byPass || c.endMs - c.startMs <= most + 2);
+            CHECK(ends || blocked || c.endMs - c.startMs <= mostOf(c) + 2);
             for (unsigned k = 0; k < kSeats; ++k) {
                 bool done;
                 CHECK(lapsOf(passes, k, c, &done) == s.laps(k));
@@ -134,7 +135,7 @@ void session(uint64_t seed) {
         }
         // By now it must have come to its end by itself.
         if (runs && s.state() == was && what < 0.45 && !blocked)
-            CHECK(now - s.current()->startMs < s.current()->mins * 60000u + (s.current()->endBy == EndBy::Time ? kGraceMs : 0));
+            CHECK(now - s.current()->startMs < mostOf(*s.current()) + (held ? kHeldMs : 0));
         if (fails > 20) return;
     }
     // From wherever it got to, a round can be flown.

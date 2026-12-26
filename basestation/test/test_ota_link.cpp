@@ -71,11 +71,11 @@ static const Bytes& theRecord() {
     return b;
 }
 struct NoStore : pairing::Store {   // an update stores nothing of a pair
-    bool save(pairing::Slot, const uint8_t*, size_t) override { return false; }
-    bool saveName(pairing::Slot, const char*) override { return true; }
-    bool keep() override { return false; }
+    bool save(const uint8_t*, size_t) override { return false; }
+    bool saveName(const char*) override { return true; }
     bool move(const uint8_t*, size_t) override { return false; }
-    bool erase(pairing::Slot) override { return true; }
+    bool saveOnlyOwn(bool) override { return false; }
+    bool erase() override { return true; }
 };
 struct OnePair : base::Pairs::Keep {   // if the test is of a paired set
     size_t load(unsigned place, uint8_t (&out)[base::Pairs::kStored]) override {
@@ -88,6 +88,8 @@ struct OnePair : base::Pairs::Keep {   // if the test is of a paired set
     bool saveUse(uint8_t) override { return true; }
     void loadOwner(char (&name)[pairing::kOwnerBytes + 1]) override { name[0] = 0; }
     bool saveOwner(const char*) override { return false; }
+    bool loadOnlyOwn() override { return false; }
+    bool saveOnlyOwn(bool) override { return false; }
 };
 static void random(uint8_t* out, size_t n) {
     while (n--) *out++ = (uint8_t)(rnd() >> 11);
@@ -175,19 +177,10 @@ struct Timer : TimerEnd::Rest {
         flash.image = image;
         start(false, 0);
     }
-    bool isBorrowed = false;   // the base station here is not its owner's
-    bool isLent = false;       // it is, and somebody else borrows the timer
     void start(bool updateMode, uint32_t now) {
         station.reset(new gate::Station(gate::kDefaultNet, bootNo));
         keeper.reset(new pairing::Keeper(kId, gate::kDefaultNet, random, store));
-        const pairing::Keeper::Stored theirs{theRecord().data(), theRecord().size(), "", false}, broken{theRecord().data(), 1, "", false};
-        pairing::Record r;
-        CHECK(pairing::read(theRecord().data(), theRecord().size(), r));
-        r.pair.key[0] ^= 1, r.pair.net ^= 1;   // somebody else's
-        uint8_t other[pairing::kRecordBytes];
-        pairing::write(r, other);
-        const pairing::Keeper::Stored others{other, sizeof other, "", false};
-        if (paired) keeper->begin(isBorrowed ? broken : theirs, isBorrowed ? theirs : isLent ? others : pairing::Keeper::Stored());
+        if (paired) keeper->begin({theRecord().data(), theRecord().size(), ""});
         device.reset();   // frees the old ring first
         device.reset(new ota::Device(flash, key));
         says = gate::State();
@@ -235,6 +228,8 @@ struct Timer : TimerEnd::Rest {
     bool racing() override { return flash.racing; }
     uint8_t round() override { return flash.racing ? gate::kRaceRunning : gate::kRaceStopped; }
     bool raceFrom(uint32_t*) override { return false; }
+    void stopRound() override {}   // no guest here
+    bool guest(bool) override { return true; }
     bool dark() override { return false; }
 };
 
@@ -632,30 +627,6 @@ static void testRefusals() {
         a.runUpdate(60000);
         CHECK(a.updater.step() == base::Updater::Step::Failed && strstr(a.updater.error(), "race"));
         CHECK(t.boots == 1 && t.flash.kept.empty());
-    }
-    // Borrowed: only its owner's base station updates it.
-    if (paired) {
-        Timer t(620);
-        t.isBorrowed = true;
-        t.start(false, 0);
-        Air a(t);
-        const char* why = nullptr;
-        CHECK(a.updater.load(&a.store, &why));
-        for (uint32_t end = a.now + 20000; a.now < end && !a.link.linkUp(a.now);) a.step();
-        CHECK(a.link.linkUp(a.now) && a.link.borrowed() && !a.updater.start(a.now, &why) && strstr(why, "borrowed"));
-        for (uint32_t end = a.now + 5000; a.now < end;) a.step();
-        CHECK(a.link.otaKnown() && !a.updater.active());   // what it runs is known all the same
-    }
-    // Lent to somebody: said, and not that there is no link.
-    if (paired) {
-        Timer t(630);
-        t.isLent = true;
-        t.start(false, 0);
-        Air a(t);
-        const char* why = nullptr;
-        CHECK(a.updater.load(&a.store, &why));
-        for (uint32_t end = a.now + 120000; a.now < end && !a.link.lent().on;) a.step();
-        CHECK(a.link.lent().on && !a.updater.start(a.now, &why) && strstr(why, "lent"));
     }
     // LiveTime runs a race at this base station: refused with that reason.
     {
@@ -1114,7 +1085,7 @@ static void testCrowded() {
 // until that is done, however long it takes, and is in use again then. So it is
 // after a start of the base station at any step, and when the update fails.
 static void testPairAside() {
-    static const char kWaits[] = "\"aside\":{\"id\":", kPaired[] = "\"state\":\"paired\"", kNone[] = "\"aside\":null}";
+    static const char kWaits[] = "\"aside\":{\"id\":", kPaired[] = "\"state\":\"paired\"", kNone[] = "\"aside\":null,";
     const bool was = paired;
     const auto withPair = [](Timer& t, uint32_t now) {   // the pair is at this end only
         paired = true;

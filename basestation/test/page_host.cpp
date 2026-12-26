@@ -1,7 +1,7 @@
 // The base station's API behind a small web server on this computer: its own
 // code, from the answers of station/src/main.cpp (page_host.py cuts them out)
 // down to the link, over test_pairs.cpp's simulated air to three timers with
-// the timer's own code. test_mock.py compares the page's mock server with it,
+// the timer's own code, and a friend's base station if one is asked for. test_mock.py compares the page's mock server with it,
 // and the page's random presses run against it (firmware/webui-dev/
 // test_callouts.mjs, DONGLE=1).
 //
@@ -25,6 +25,7 @@
 
 #include "../../firmware/src/origin.h"
 #include "../../firmware/src/text_out.h"
+#include "dongle_number.h"
 #include "held_answers.h"
 #include "kept.h"
 #include "sim_mode.h"
@@ -159,6 +160,7 @@ struct Flyer : Timer {
         return session.state() == racelogic::State::Staging ? gate::kRaceStaging : session.busy() ? gate::kRaceRunning : gate::kRaceStopped;
     }
     bool racing() override { return session.busy(); }
+    void stopRound() override { session.stop(now); }
     uint8_t round() override { return race(); }
     void pass(unsigned seat, uint32_t at, uint16_t peak = 3000) {
         if (!seats[seat].on) return;
@@ -185,6 +187,7 @@ struct Dongle {
     World w;
     std::vector<std::unique_ptr<Flyer>> all;
     Set* set = nullptr;
+    Set* friends = nullptr;   // a second one, Alex's, from when it is first asked for
     FakeFlash keptFlash{8};
     std::unique_ptr<kept::Kept> kept;
     goggles::Goggles goggles;
@@ -332,6 +335,11 @@ static void follow(const sim::Choice&, const goggles::Uid&, uint32_t) {}
 static const sim::Pad& look(sim::View* v) { v->usb = true; return pad; }
 [[noreturn]] static void restartInto(const sim::Choice&) { esp_restart(); }
 }
+namespace ownNumber {
+static uint8_t number = 1, stored = 1;
+static uint8_t get() { return number; }
+static bool keep(uint8_t n) { return stored = n, true; }
+}
 // These four are only as self_flash.cpp and the others write them.
 namespace usbNet { static void describe(char* o, size_t n) { snprintf(o, n, "null"); } }
 namespace usbGuard { static void describe(char* o, size_t n) { snprintf(o, n, "null"); } }
@@ -389,9 +397,36 @@ static double wall() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.
 static double aheadMs = 0;   // simulated beside real time
 static void quick(uint32_t ms) { dongle->run(ms), aheadMs += ms; }
 
-// ?run=ms, pair=<n>, use=<n>, pass=<seat>&timer=<n>[&ago=ms], boot=<number>&timer=<n>, there=0|1&timer=<n>, flies=0|1, restart=1, sim=0|1, lend..
+// What a friend's base station does, called Alex: adds timer n as its owner, uses it as a guest,
+// takes its own back, gives another's back, runs a round or stops it, is switched off or on.
+static std::string friendDoes(const std::string& what, Flyer& t) {
+    Dongle& d = *dongle;
+    if (!d.friends) d.friends = &d.w.add(), d.w.post(*d.friends, "do=owner&name=Alex");
+    Set& s = *d.friends;
+    const auto asks = [&](const char* path, const char* form) {
+        static char out[16384];
+        size_t len = 0;
+        s.gate().api("POST", path, form, s.trial, s.sim, d.w.now, out, sizeof out, &len);
+        return std::string(out, len).find("\"ok\":true") != std::string::npos;
+    };
+    const uint32_t was = d.w.now;
+    bool ok = true;
+    if (what == "own") ok = d.w.pair(s, t), d.w.post(s, "do=cancel");
+    else if (what == "use") ok = d.w.visit(s, t);
+    else if (what == "take") ok = asks("/api/pair", "do=take");
+    else if (what == "leave") ok = asks("/api/pair", "do=forget");
+    else if (what == "start") ok = asks("/api/cmd", "cmd=start&delay=0");
+    else if (what == "stop") ok = asks("/api/cmd", "cmd=stop");
+    else if (what == "off") d.w.leaves(s);
+    else if (what == "on") s.sim = false;
+    else return "own, use, take, leave, start, stop, off or on";
+    aheadMs += d.w.now - was;
+    return ok ? "ok" : "refused";
+}
+// ?run=ms, pair=<n>, use=<n>, pass=<seat>&timer=<n>[&ago=ms][&doubt=1], boot=<number>&timer=<n>, there=0|1&timer=<n>, flies=0|1, restart=1, sim=0|1, friend=<what>[&timer=<n>]
 static void restartNow() {   // as esp_restart() does
     saveKept();
+    ownNumber::number = ownNumber::stored;
     dongle->restart();
 }
 static void simFollows() {   // as simHasBoard() has it
@@ -403,6 +438,8 @@ static void simFollows() {   // as simHasBoard() has it
     if (!simWanted && s.sim) s.sim = false, simOn = false;
     try { simStep(dongle->w.now); }
     catch (Restarts&) { restartNow(), simDue = false, s.sim = simOn = simWanted = simInto; }
+    try { numberStep(dongle->w.now); }
+    catch (Restarts&) { restartNow(), numberDue = false, s.sim = simOn = simWanted = false; }
 }
 // What the page's random test does to its mock, as far as it can happen here.
 static void asMock() {
@@ -446,10 +483,11 @@ static void control() {
         aheadMs += d.w.now - was;
         say = in ? "paired" : "not paired";
     }
+    if (web.hasArg("friend")) say = friendDoes(web.arg("friend"), t);
     if (web.hasArg("boot")) t.again(d.w.now, (uint16_t)num("boot"));
     if (web.hasArg("there")) t.there = num("there"), d.here();
     if (web.hasArg("flies")) for (auto& f : d.all) f->flies = num("flies");
-    if (web.hasArg("pass")) t.pass((unsigned)num("pass"), d.w.now - (uint32_t)num("ago"));
+    if (web.hasArg("pass")) t.pass((unsigned)num("pass"), d.w.now - (uint32_t)num("ago"), web.hasArg("doubt") ? 3000 | laprf::kDoubt : 3000);
     if (web.hasArg("sim")) simWanted = num("sim"), simFollows();
     if (web.hasArg("trial")) s.trial = num("trial");
     if (web.hasArg("lights")) t.noLights = num("lights");

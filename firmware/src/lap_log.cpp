@@ -65,7 +65,7 @@ class Timer : public laps::Source {
         }
         return laps::dateRecord(c5lt::bootId(), (uint32_t)(nowUs / 1000), utc, (uint8_t)from, out);
     }
-    bool lent() override { return lora::lent(); }
+    bool lent() override { return lora::guest(); }
 } timer;
 
 // What went wrong or right since the last look, once.

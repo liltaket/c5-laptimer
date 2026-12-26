@@ -7,8 +7,8 @@
 namespace radio {
 
 // Wi-Fi up (promiscuous, which keeps the PHY receiving), then the 5 GHz
-// band setup. Returns false if Wi-Fi fails.
-bool begin(int bwMode);
+// band setup. Returns false if Wi-Fi fails. step is told each part that is done.
+bool begin(int bwMode, void (*step)(const char*));
 // phy_set_chanfreq at 5180 MHz: calibrates the 5 GHz band and sets the
 // analog bandwidth (1 wide, 0 narrow).
 void bandSetup(int bwMode);

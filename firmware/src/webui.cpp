@@ -72,7 +72,7 @@ struct Pass {
 
 
 struct Command {
-    uint8_t size;
+    uint8_t size;   // 0: queueGuest(bytes[0])
     uint8_t bytes[96];
 };
 
@@ -101,15 +101,19 @@ walltime::Clock* wall;   // in begin()'s memory; the web server's task only
 
 // ---- LapRF frames from the page ----
 
+bool queueCommand(const Command& c) {
+    if (!commands || xQueueSend(commands, &c, pdMS_TO_TICKS(100)) != pdTRUE) return false;
+    ++framesQueued;
+    return true;
+}
+
 // Queues one escaped frame (laprf::rfSetupFrame, saveFrame) for the scan task.
 bool queueFrame(const uint8_t* frame, size_t n) {
     Command c = {};
     if (!n || n > sizeof c.bytes) return false;
     memcpy(c.bytes, frame, n);
     c.size = (uint8_t)n;
-    if (!commands || xQueueSend(commands, &c, pdMS_TO_TICKS(100)) != pdTRUE) return false;
-    ++framesQueued;
-    return true;
+    return queueCommand(c);
 }
 
 // ---- HTTP helpers ----
@@ -402,9 +406,9 @@ esp_err_t state(httpd_req_t* req) {
     }
     portEXIT_CRITICAL(&lock);
     for (unsigned i = 0; i < count; ++i)
-        out.add("%s{\"n\":%lu,\"boot\":%u,\"id\":%lu,\"seat\":%u,\"ms\":%lu,\"peak\":%u}",
+        out.add("%s{\"n\":%lu,\"boot\":%u,\"id\":%lu,\"seat\":%u,\"ms\":%lu,\"peak\":%u%s}",
                 i ? "," : "", (unsigned long)list[i].id, boot, (unsigned long)list[i].id, list[i].slot,
-                (unsigned long)list[i].atMs, list[i].peak);
+                (unsigned long)list[i].atMs, laprf::levelOf(list[i].peak), list[i].peak & laprf::kDoubt ? ",\"doubt\":1" : "");
     out.add("],\"next\":%lu}", (unsigned long)last);
     return out.finish();
 }
@@ -608,11 +612,11 @@ esp_err_t setLeds(httpd_req_t* req) {
 // GET /api/laps: how the saving of laps goes; with ?before=<place> (0: the
 // newest) also those saved, from every start, the newest first (lap_json.h).
 // They are history: never a pass of /api/state, which the page calls out.
-// While the timer is lent, neither this nor clearing them: they are its owner's.
-const char* const kLentLaps = "the timer is lent: what it has saved is its owner's";
+// While a friend uses the timer, neither this nor clearing them: they are its owner's.
+const char* const kGuestLaps = "a friend uses it: what it has saved is its owner's";
 
 esp_err_t savedLaps(httpd_req_t* req) {
-    if (lora::lent()) return replyOk(req, false, kLentLaps);
+    if (lora::guest()) return replyOk(req, false, kGuestLaps);
     char query[32], out[lapjson::kPartCap];
     long before = -1;
     if (httpd_req_get_url_query_str(req, query, sizeof query) == ESP_OK) intField(query, "before", &before);
@@ -645,7 +649,7 @@ esp_err_t clearLaps(httpd_req_t* req) {
     char form[24];
     long clear = 0;
     if (!body(req, form, sizeof form) || !intField(form, "clear", &clear) || clear < 1) return replyOk(req, false, "need clear=<newest>");
-    const char* why = lora::lent() ? kLentLaps : race::underWay();
+    const char* why = lora::guest() ? kGuestLaps : race::underWay();
     if (!why && !laplog::saved().works) why = "laps are not saved on this timer now";
     if (!why) laplog::clear((laps::Place)clear);
     return replyOk(req, !why, why);
@@ -653,7 +657,7 @@ esp_err_t clearLaps(httpd_req_t* req) {
 
 // GET /api/modes: how the timer spent its time (mode_json.h).
 esp_err_t savedModes(httpd_req_t* req) {
-    if (lora::lent()) return replyOk(req, false, kLentLaps);
+    if (lora::guest()) return replyOk(req, false, kGuestLaps);
     char query[32];
     long before = -1;
     if (httpd_req_get_url_query_str(req, query, sizeof query) == ESP_OK) intField(query, "before", &before);
@@ -743,14 +747,9 @@ void publish(const laprf::Core& core, const detect::Detector& detector, uint64_t
     portEXIT_CRITICAL(&lock);
 }
 
-bool drain(laprf::Core& core, detect::Detector& detector, uint64_t nowUs) {
+// The pass finder's changes. True if there were any.
+static bool drainChanges(detect::Detector& detector, uint64_t nowUs) {
     bool any = false;
-    Command c;
-    while (commands && xQueueReceive(commands, &c, 0) == pdTRUE) {
-        core.injectFrame(c.bytes, c.size, nowUs);
-        ++framesDrained;
-        any = true;
-    }
     detect::Change change;
     while (changes && xQueueReceive(changes, &change, 0) == pdTRUE) {
         // The page's handler checked the ranges: a refusal here is a defect.
@@ -764,6 +763,25 @@ bool drain(laprf::Core& core, detect::Detector& detector, uint64_t nowUs) {
         any = true;
     }
     return any;
+}
+
+bool drain(laprf::Core& core, detect::Detector& detector, uint64_t nowUs) {
+    bool any = false;
+    Command c;
+    while (commands && xQueueReceive(commands, &c, 0) == pdTRUE) {
+        if (c.size) {
+            core.injectFrame(c.bytes, c.size, nowUs);
+        } else {
+            drainChanges(detector, nowUs);   // whoever had the timer until now made them
+            // The seats first: other channels make the finder forget.
+            core.guest(c.bytes[0], nowUs);
+            detector.guest(c.bytes[0]);
+            changedDetect = true;
+        }
+        ++framesDrained;
+        any = true;
+    }
+    return drainChanges(detector, nowUs) || any;
 }
 
 bool seatSnapshot(laprf::SeatInfo out[laprf::kSeats], bool* current) {
@@ -804,6 +822,12 @@ bool queueChange(const detect::Change& c) {
 
 bool queueSlot(unsigned seat0Based, bool on, uint16_t mhz, uint16_t threshold, int gain) {
     return seat0Based < kSlots && slotFrame(seat0Based + 1, on, mhz, threshold, gain) && saveFrame();
+}
+
+bool queueGuest(bool on) {
+    Command c = {};
+    c.bytes[0] = on;
+    return queueCommand(c);
 }
 
 void pass(uint8_t slot, uint64_t peakMonoUs, uint16_t peak) {

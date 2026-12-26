@@ -1994,7 +1994,7 @@ const TESTS = {
     await sleep(500); same("no word of a restart", await t.js(`alerts().some(x => x.id === "restarted")`), false); same("a friend's is its owner's to update", await t.js("tmDiff()"), false); await settled();
     await press("row", id); await press("forget", id); await until("given back, and nothing asked", async () => (await pair()).timers.length === 2);
     await settled(); await set("fail=forgetting"); await press("row", "1A2B3C4D"); await press("edit", "owner"); await press("forget", "1A2B3C4D"); await press("yes"); await until("why, and this end alone?", async () => /The timer does not answer.*Forget it here anyway/.test(await text())); same("asked first", (await pair()).timers.length, 2); await press("yes"); await until("gone", async () => (await pair()).timers.length === 1);
-    await set("scene=one"); await settled();
+    await set("scene=one"); await until("read", () => t.js("ties.timers.length === 1")); await settled();
     await until("a name", () => t.js(`(e => !!e && (e.click(), true))($("mytimers").querySelector(".pown [data-tie=edit]"))`)); await t.js(`$("tieform").querySelector("input").value = "<b>Start</b>"; $("tieform").requestSubmit()`); await until("as text", () => t.js(`$("mytimers").querySelector(".pown").textContent.includes("<b>Start</b>")`));
   },
   async "pairing: the timer just chosen is connecting everywhere, and not heard only after a while"() {
@@ -2402,7 +2402,7 @@ const TESTS = {
     await until("asked", () => t.js("!!addr")); same("not on an ordinary day", await t.js(`$("s-address").checkVisibility()`), false); await t.js("flipExpert()"); same("with Expert", await t.js(`$("s-address").checkVisibility()`), true); same("its number", await chosen(), "1");
     await pick(2); same("where it will be", /laptimer-2\.local or 192\.168\.72\.1/.test(await text()), true); await act("addrno"); same("left as it was", [await chosen(), (await api("/api/address")).number], ["1", 1]);
     // Not now, and then not after all.
-    await t.js(`api("/api/pair", "do=find")`); await pick(2); await act("addrgo"); await until("why not", async () => /A timer is being paired\./.test(await text())); same("still the first", await chosen(), "1"); await t.js(`api("/api/pair", "do=cancel")`);
+    await t.js(`api("/api/pair", "do=find")`); await pick(2); await act("addrgo"); await until("why not", async () => /A timer is being paired: finish/.test(await text())); same("still the first", await chosen(), "1"); await t.js(`api("/api/pair", "do=cancel")`);
     await mock("address?refuse=a+round+began"); await pick(3); await act("addrgo"); await until("moves", () => t.js("!!addrGone")); await until("it did not", async () => /A round began\./.test(await text()), 20000); same("the first still", await chosen(), "1");
     // Its answer is lost: it can be at either. Then a page opened anew, and it moves.
     await mock("address"); await pick(2); await act("addrgo"); await until("moved", async () => /number 2 now/.test(await text())); await until("out of reach", () => t.js("!reachable"), 20000);

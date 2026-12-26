@@ -10,7 +10,9 @@
 //   (LiveTime's or the page's t=) and ends drop under it. That can be on the
 //   way to the top, or at a fade: so it is handed over kAfterTopUs after the
 //   top, or once the signal is gone, with the time of the whole top
-//   (pass_shape.h). More of them until then are the same pass.
+//   (pass_shape.h). More of them until then are the same pass. One much weaker
+//   than the seat's usual ones waits for a stronger one, and a drone that
+//   stays by the gate gives one, not many (pass_judge.h).
 // - Auto: no setting at all (auto_finder.h). The first passes of a seat are
 //   handed over late, once a later one shows that they were passes.
 // - Tuned: as Auto, but the passes' usual top is known from the start, from a
@@ -30,6 +32,7 @@
 
 #include "auto_finder.h"
 #include "laprf_usb.h"
+#include "pass_judge.h"
 #include "pass_shape.h"
 
 namespace detect {
@@ -180,6 +183,10 @@ public:
     // liveTime: a LapRF client runs a race: from its start on, no pass from
     // before it is handed over late.
     void tick(uint64_t nowUs, bool maySave = true, bool liveTime = false);
+    // A guest has the timer: from now on only what held at true is saved, and
+    // with false it holds again. A guest's channel would else make the owner's
+    // calibration forgotten for good (retuned()). The same twice does nothing.
+    void guest(bool on);
 
     SeatView view(unsigned seat) const;
     // Bit per seat with passes from sinceUs on that are held back, and may
@@ -201,6 +208,7 @@ private:
     struct Seat {
         AutoFinder finder;     // in every mode
         Shape shape;           // the hump under way
+        PassJudge judge;       // Manual
         uint64_t lastUs = 0;
         // Manual: the highest reading, first and last; its last pass since
         // the finder's last one.
@@ -223,6 +231,7 @@ private:
         Cal cal = Cal::Idle;
         bool own = false, sampled = false, hasFloor = false, hasCalAt = false;
         bool crossing = false, armed = true, waits = false;   // Manual
+        bool fresh = false, waitFresh = false;   // the drone came from away: for the crossing, and the pass that waits
     };
 
     Store* store_;
@@ -235,6 +244,8 @@ private:
     bool saveFailed_ = false;
     uint64_t failedSaveUs_ = 0;
     uint32_t saveFailures_ = 0;
+    bool guest_ = false;
+    uint8_t owners_[kStoredSize];   // while guest_, as it is stored
 
     float exitFor(float threshold) const;
     void trackFloor(Seat& s, uint32_t dtUs);
@@ -245,12 +256,20 @@ private:
     }
     bool timed(Seat& s, uint64_t tUs, laprf::PassFinder::Pass* out);
     void handOver(Seat& s, laprf::PassFinder::Pass* out);
+    bool fromBefore(uint64_t us) const { return liveTime_ && us + kBeforeRaceUs < liveTimeUs_; }
     bool sampleFinder(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFinder::Pass* out);
     void agree(Seat& s, const AutoFinder::Pass& p);
     SeatState stateOf(const Seat& s) const;
     void clear(Seat& s);
-    size_t serialize(uint8_t* out) const;
-    bool restore(const uint8_t* in, size_t size);
+    void serialize(uint8_t* out) const;   // kStoredSize bytes
+    // What is stored of a seat.
+    struct Kept {
+        bool own;
+        Settings set;
+        uint16_t known;
+    };
+    static bool read(const uint8_t* in, Common* common, Kept (&seats)[kSeats]);
+    bool restore(const uint8_t* in);
 };
 
 }  // namespace detect

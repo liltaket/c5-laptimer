@@ -206,6 +206,78 @@ static void testIdleAndStatus() {
     CHECK(answer(st, poll(5, 0), s).type == lorapkt::kTypeGatePasses);
 }
 
+// A new pass before every poll: the status with news goes after
+// kPassesBeforeNews replies with passes, any other after kPassesBeforeStatus,
+// and a pass waits for that one reply at most. With passes further apart
+// nothing waits but as before.
+static void testStatusBesidePasses() {
+    auto run = [](Station& st, State& s, uint16_t* ack, unsigned replies, unsigned every, uint8_t cmd = kCmdNone) {
+        std::string seen;
+        unsigned made[64] = {};
+        for (unsigned i = 0; i < replies; ++i) {
+            s.nowMs += 300;
+            if (i % every == 0) {
+                made[st.next() % 64] = i;
+                st.addPass(1, s.nowMs, 900);
+            }
+            Poll p = poll(st.boot(), *ack, cmd ? 9 : 0, cmd);
+            p.args[0] = cmd == kCmdGetRace ? kRaceHeader : 0;
+            p.argLen = cmd == kCmdGetFind || cmd == kCmdGetHeard ? 0 : cmd == kCmdGetOlder ? 2 : 1;
+            st.accept(p);
+            const Reply r = answer(st, p, s);
+            const bool passes = r.type == lorapkt::kTypeGatePasses, status = r.type == lorapkt::kTypeGateStatus;
+            seen += passes ? 'P' : status ? 'S' : r.type == lorapkt::kTypeGateIdle ? 'I' : '?';
+            // A page is never promised with a reply that is not it.
+            CHECK(!cmd || st.answers(p, s) == (seen.back() == '?'));
+            if (status) CHECK(r.waiting == st.waiting());
+            for (unsigned k = 0; passes && k < r.count; ++k) {
+                CHECK(r.passes[k].id == (uint16_t)(*ack + 1));   // each once, in order
+                CHECK(i - made[r.passes[k].id % 64] <= 1);
+                ++*ack;
+            }
+        }
+        return seen;
+    };
+    State s;
+    s.slotsCurrent = s.detectCurrent = true;
+    Station st(kDefaultNet, 5);
+    uint16_t ack = 0;
+    // Until nothing waits and a status that was only due has just gone. Then there is news.
+    auto newsAfterRest = [&] {
+        for (uint8_t type = 0, last = 0; type != lorapkt::kTypeGateStatus || last != lorapkt::kTypeGateIdle;) {
+            st.accept(poll(st.boot(), ack));
+            const Reply r = answer(st, poll(st.boot(), ack), s);
+            if (r.type == lorapkt::kTypeGatePasses) ack = (uint16_t)(ack + r.count);
+            last = type, type = r.type;
+        }
+        s.race = s.race == kRaceRunning ? kRaceStopped : kRaceRunning;
+    };
+    const std::string twelve(12, 'P');
+    CHECK(run(st, s, &ack, 37, 1) == "PPPSPPPS" + twelve + "S" + twelve + "SPPP");
+    newsAfterRest();
+    CHECK(run(st, s, &ack, 10, 1) == "PPPSPPPSPP");
+    // The base station has started again: it knows nothing of the timer yet.
+    st.accept(poll(0, 0));
+    CHECK(st.again());
+    CHECK(answer(st, poll(0, 0), s).type == lorapkt::kTypeGateStatus);
+    CHECK(answer(st, poll(st.boot(), ack), s).type == lorapkt::kTypeGateStatus);
+    st.accept(poll(st.boot(), ack));
+    CHECK(!st.waiting());
+    // Asked for a page meanwhile: that waits for the passes, as before.
+    for (uint8_t cmd : {kCmdGetRace, kCmdGetDetect, kCmdGetFind, kCmdGetHeard, kCmdGetOlder, kCmdGetSaved, kCmdGetModes}) {
+        SavedPage page;
+        newsAfterRest();
+        s.saved = &page;
+        CHECK(run(st, s, &ack, 10, 1, cmd) == "PPPSPPPSPP");
+        s.saved = nullptr;
+    }
+    // The passes further apart.
+    newsAfterRest();
+    CHECK(run(st, s, &ack, 12, 2) == "PSPSPIPIPIPS");
+    newsAfterRest();
+    CHECK(run(st, s, &ack, 12, 6) == "PSSIIIPSIIIS");
+}
+
 static void testOverflowDropsOldest() {
     Station st(kDefaultNet, 1);
     CHECK(st.next() == 1 && !st.kept(0) && !st.kept(1));
@@ -705,6 +777,23 @@ static void testOlderPasses() {
     CHECK(r.type == lorapkt::kTypeGateOlder && r.count == 3 && r.passes[0].id == 46);
     for (uint16_t none : {46, 45, 1, 0, 303, 60000}) CHECK(older(st, 301, none).type == lorapkt::kTypeGateOlder && !older(st, 301, none).count);
     CHECK(older(st, 301, 302).count == 5);
+    // Its owner had not read them all when friends took it: there still are more, not for the friends, and none twice.
+    Station lent(kDefaultNet, 77);
+    for (unsigned i = 1; i <= 20; ++i) lent.addPass(0, i, 5);
+    lent.accept(poll(77, 20));
+    lent.accept(poll(0, kNewestFirst));
+    CHECK(nextStatusAfter(lent, 20).olderKept);
+    for (int friends = 0; friends < 2; ++friends) {
+        lent.serve(true);
+        lent.accept(poll(0, kNewestFirst));
+        lent.addPass(0, 21 + friends, 5);
+        CHECK(!nextStatusAfter(lent, (uint16_t)(21 + friends)).olderKept);
+    }
+    lent.serve(false);
+    CHECK(ask(lent, poll(77, 20)).passes[0].id == 21 && nextStatusAfter(lent, 22).olderKept && !lent.waiting());
+    do r = older(lent, 22, 16);
+    while (r.type == lorapkt::kTypeGateStatus);
+    CHECK(r.type == lorapkt::kTypeGateOlder && r.count == 5 && r.passes[4].id == 15);
     // Those from before a race that no base station has had go along with it.
     Station had(kDefaultNet, 78);
     for (unsigned i = 1; i <= 20; ++i) had.addPass(0, i, 5);
@@ -906,12 +995,22 @@ static void testRace() {
 static void testLent() {
     uint8_t out[sx::kMaxPayload];
     lorapkt::Packet pkt;
-    for (const char* name : {"", "Alex", "123456789012345678901234", "1234567890123456789012345"}) {
-        const size_t n = encodeLent(kDefaultNet, 77, kRaceRunning, name, 5, out, sizeof out);
+    const struct { const char *name, *arrives; } names[] = {{"", ""}, {"Alex", "Alex"}, {"1234567890123456789012", "1234567890123456789012"},
+        {"123456789012345678901234", "1234567890123456789012"}, {"123456789012345678901\xC3\xA5" "4", "123456789012345678901"}};
+    for (const auto& c : names) {
+        const uint8_t off = (uint8_t)(strlen(c.name) * 37);
+        const size_t n = encodeLent(kDefaultNet, 77, kRaceRunning, c.name, off, 5, out, sizeof out);
         Reply r;
         CHECK(n && n <= kLongestReply && lorapkt::decode(out, n, pkt) && decodeReply(pkt, r));
         CHECK(r.type == lorapkt::kTypeGateLent && r.net == kDefaultNet && r.boot == 77 && r.race == kRaceRunning && !r.cmdAck);
-        CHECK(!strncmp(r.lentTo, name, kLentName) && strlen(r.lentTo) <= kLentName);
+        CHECK(!strcmp(r.lentTo, c.arrives) && r.lentMore && r.lentOff == off);
+    }
+    // From a timer before that.
+    for (const char* name : {"", "Alex", "123456789012345678901234"}) {
+        memcpy(pkt.body + 6, name, strlen(name));
+        pkt.len = (uint8_t)(6 + strlen(name));
+        Reply r;
+        CHECK(decodeReply(pkt, r) && !strcmp(r.lentTo, name) && !r.lentMore);
     }
     Reply r;
     pkt.len = 6 + kLentName + 1;   // a longer name than there is
@@ -1009,6 +1108,7 @@ int main() {
     testRoundTrip();
     testPassesAckAndResend();
     testIdleAndStatus();
+    testStatusBesidePasses();
     testOverflowDropsOldest();
     testCommandsOnce();
     testSlots();

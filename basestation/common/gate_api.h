@@ -57,7 +57,8 @@ struct Gate {
     // A request with timer=<id> of another timer than the one in use: the
     // refusal is in out. What it asks for is never done to the one in use.
     bool otherTimer(const char* form, char* out, size_t cap, size_t* len) const;
-    // Why the simulator may not have the board now, or null. ownUpdate: this
+    // Why the simulator may not have the board now, nor the base station
+    // restart for it or for a new number (dongle_number.h), or null. ownUpdate: this
     // base station's own new firmware comes in, waits or is on trial.
     const char* simAgainst(bool ownUpdate, uint32_t nowMs) const;
 

@@ -227,6 +227,11 @@ static void renewed() {
     CHECK(openAt(q.t, later) == poll);          // the old one until then
     Bytes fresh = closeAt(q.b, poll);
     CHECK(openAt(q.t, fresh) == poll && openAt(q.t, later).empty() && openAt(q.t, fresh).empty());
+    // It says something new of itself: the reply to that still goes, and the next poll asks for a session.
+    q.t.says(seal::kOnlyOwn);
+    CHECK(openAt(q.b, closeAt(q.t, status)) == status && !(q.b.said() & seal::kOnlyOwn));
+    CHECK(openAt(q.t, closeAt(q.b, poll)).empty() && !q.t.inSession());
+    CHECK(begins(q.b, answer(q.t, hello(q.b))) && q.b.said() & seal::kOnlyOwn);
 }
 
 // The format, against Python's hmac and hashlib (the numbers below).

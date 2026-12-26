@@ -43,7 +43,7 @@ struct Gate {   // a timer with its storage
     seal::Pair kept;
     uint8_t channel = 0xFF;
     No no = No::None;
-    uint32_t rowMs = pairing::kRowMs;
+    bool guest = false;       // it has an owner who is away: whoever comes is a guest
     int rows = 0, abandoned = 0, stores = 0;
     float rssi = -50;
     explicit Gate(uint32_t i) : id(i) { start(); }
@@ -51,8 +51,12 @@ struct Gate {   // a timer with its storage
     void hears(const Bytes& d, uint32_t now) {
         lorapkt::Packet p;
         if (!lorapkt::decode(d.data(), d.size(), p)) return;
-        No why = no != No::None ? no : have ? No::Paired : No::None;
-        switch (end->hear(p, have ? &kept : nullptr, channel, have, owner, why, rowMs, now)) {
+        Timer::Asked asked;
+        if (have) asked.kept = &kept, asked.keptChannel = channel;
+        asked.owned = have || guest;
+        asked.owner = owner;
+        asked.no = no != No::None ? no : have ? No::Paired : No::None;
+        switch (end->hear(p, asked, now)) {
         case Timer::Event::Row: ++rows; break;
         case Timer::Event::Abandoned: ++abandoned; break;
         case Timer::Event::Store:
@@ -148,7 +152,6 @@ static void pairs(unsigned loss, int times) {
     int shown = 0;
     for (int i = 0; i < times; ++i) {
         Gate g(0x10000000u + (uint32_t)i);
-        if (i % 2) g.rowMs = pairing::kRowPageMs;   // opened on its page
         World w;
         w.gates = {&g};
         w.lossPct = loss;
@@ -156,7 +159,7 @@ static void pairs(unsigned loss, int times) {
         while (!w.base->found() && w.now < 80000) w.step();
         CHECK(w.base->found() == 1 && w.base->at(0).id == g.id && w.base->at(0).no == No::None);
         uint32_t from = w.now;
-        w.base->start(g.id, w.now);
+        w.base->start(g.id, 0, w.now);
         if (!w.until(Base::State::Row, 30000)) {
             CHECK(loss && w.base->state() == Base::State::Failed && w.base->why() == Base::Why::Silent);
             continue;
@@ -167,9 +170,9 @@ static void pairs(unsigned loss, int times) {
         // Both ends count from the moment the timer shows its row. After a lost
         // answer the base station begins later.
         const int32_t late = (int32_t)(w.base->rowLeftMs(w.now) - g.end->rowLeftMs(w.now));
-        CHECK(w.base->rowLeftMs(w.now) + w.base->rowAgeMs(w.now) == g.rowMs && g.end->rowLeftMs(w.now) <= g.rowMs);
+        CHECK(w.base->rowLeftMs(w.now) + w.base->rowAgeMs(w.now) == pairing::kRowMs && g.end->rowLeftMs(w.now) <= pairing::kRowMs);
         CHECK(loss ? late >= -5 : late >= -5 && late <= 5);
-        w.run(i % 2 ? pairing::kRowPageMs - 1000 : 5000);
+        w.run(i % 2 ? pairing::kRowMs - 1000 : 5000);
         from = w.now;
         CHECK(w.base->add(2, w.now));
         CHECK(w.until(Base::State::Added, 60000));
@@ -220,7 +223,7 @@ static void finds(unsigned count) {
             CHECK(by.count(f.id));
             if (!by.count(f.id)) continue;
             CHECK(f.rssi == by[f.id]->rssi && (f.no == No::Round) == (f.id == 106) && (f.no == No::Paired) == (f.id == 103) && f.owned == (f.id == 103));
-            CHECK(!strcmp(f.owner, by[f.id]->owner));
+            CHECK(f.guests && !f.use.guest && f.use.flewS == pairing::kNotFlown && !strcmp(f.owner, !*by[f.id]->owner ? "" : round % 2 ? "Kim" : "abcdefghijklmnopqr"));   // a long name cut
             CHECK(!i || w.base->at(i - 1).rssi >= f.rssi);
         }
     }
@@ -268,7 +271,7 @@ static void asksAfter() {
     w.gates = {&g};
     w.base->find(w.now);
     CHECK(asks(w));
-    w.base->start(7, w.now);
+    w.base->start(7, 0, w.now);
     CHECK(w.until(Base::State::Row, 30000));
     w.gates.clear();   // it does not hear that Add was pressed
     CHECK(w.base->add(2, w.now));
@@ -307,7 +310,7 @@ static void inBetween() {
         // A timer to the base station, a base station to the timer.
         Gate falseGate(7);
         Base falseBase(random);
-        falseBase.start(7, w.now);
+        falseBase.start(7, 0, w.now);
         Bytes toBase;
         w.between = [&](const Bytes& d, int sender) -> Bytes {
             uint8_t out[sx::kMaxPayload];
@@ -326,7 +329,7 @@ static void inBetween() {
             falseBase.received(p, 0, w.now);
             return toBase;
         };
-        w.base->start(7, w.now);
+        w.base->start(7, 0, w.now);
         if (!w.until(Base::State::Row, 14000) || !real.rows) continue;
         ++shown;
         alike += w.base->row() == real.end->row();
@@ -392,14 +395,13 @@ static void hurried() {
 static void guesses() {
     for (bool calledOff : {false, true}) {
         Gate g(18);
-        g.rowMs = calledOff ? pairing::kRowMs : pairing::kRowPageMs;
         World w;
         w.gates = {&g};
         int started = 0, told = 0;
         const uint32_t from = w.now;
-        while (w.now - from < 15000 + g.rowMs) {   // as long as a page tries and shows its row
+        while (w.now - from < 15000 + pairing::kRowMs) {   // as long as a page tries and shows its row
             const int rows = g.rows;
-            w.base->start(18, w.now);
+            w.base->start(18, 0, w.now);
             if (calledOff) {
                 w.until(Base::State::Row, 15000);
                 started += g.rows != rows;
@@ -414,13 +416,13 @@ static void guesses() {
         }
         CHECK(started == 1 && told);
         w.now = from + pairing::kUnseenMs;   // and over in time
-        w.base->start(18, w.now);
+        w.base->start(18, 0, w.now);
         CHECK(w.until(Base::State::Row, 11000));
         // Called off after it was shown once through: again soon.
         w.run(pairing::kTurnMs);
         w.base->stop();
         w.run(500);
-        w.base->start(18, w.now);
+        w.base->start(18, 0, w.now);
         CHECK(w.until(Base::State::Row, 11000));
     }
 }
@@ -431,7 +433,7 @@ static void inHaste() {
     Gate g(19);
     World w;
     w.gates = {&g};
-    w.base->start(19, w.now);
+    w.base->start(19, 0, w.now);
     CHECK(w.until(Base::State::Row, 3000));
     const uint32_t shown = w.now;
     CHECK(w.base->add(2, w.now));
@@ -465,10 +467,10 @@ static void refused() {
     World w;
     w.gates = {&g};
     g.no = No::Trial;
-    w.base->start(11, w.now);
+    w.base->start(11, 0, w.now);
     CHECK(w.until(Base::State::Failed, 3000) && w.base->why() == Base::Why::Refused && w.base->refusal() == No::Trial);
     g.no = No::None;
-    w.base->start(11, w.now);
+    w.base->start(11, 0, w.now);
     CHECK(w.until(Base::State::Row, 3000));
     g.no = No::Round;
     w.base->add(3, w.now);
@@ -480,13 +482,12 @@ static void refused() {
     g.storeFails = false;
     CHECK(w.until(Base::State::Added, 10000) && g.have && g.channel == 3);
     // Nobody presses anything: the page's row ends first, then the timer's.
-    for (uint32_t rowMs : {pairing::kRowMs, pairing::kRowPageMs}) {
+    {
         Gate h(12);
-        h.rowMs = rowMs;
         w.gates = {&h};
-        w.base->start(12, w.now);
+        w.base->start(12, 0, w.now);
         CHECK(w.until(Base::State::Row, 3000));
-        CHECK(w.until(Base::State::Failed, rowMs + 10) && w.base->why() == Base::Why::Late && h.end->busy());
+        CHECK(w.until(Base::State::Failed, pairing::kRowMs + 10) && w.base->why() == Base::Why::Late && h.end->busy());
         w.run(pairing::kAddMoreMs);
         CHECK(!h.end->busy() && !h.have && h.abandoned == 1);
         CHECK(!w.base->add(1, w.now) && w.base->state() == Base::State::Failed);   // no row, no Add
@@ -501,14 +502,14 @@ static void strangers() {
     Gate g(16);
     World w;
     w.gates = {&g};
-    w.base->start(16, w.now);
+    w.base->start(16, 0, w.now);
     CHECK(w.until(Base::State::Row, 3000));
     const pairing::Row row = g.end->row();
     World other;   // the same timer, another base station, on the same clock
     other.gates = {&g};
     other.now = w.now;
     for (int i = 0; i < 3; ++i) {
-        other.base->start(16, other.now);
+        other.base->start(16, 0, other.now);
         CHECK(other.until(Base::State::Failed, 5000) && other.base->why() == Base::Why::Refused && other.base->refusal() == No::Busy);
         CHECK(g.end->row() == row && g.rows == 1 && !g.abandoned);
         w.now = other.now;
@@ -536,7 +537,7 @@ static void cancelled() {
         World w;
         w.gates = {&g};
         w.lossPct = i < 50 ? 0 : 20;
-        w.base->start(17, w.now);
+        w.base->start(17, 0, w.now);
         if (!w.until(Base::State::Row, 15000)) continue;
         w.run(pairing::kTurnMs);
         w.said.clear();
@@ -550,7 +551,7 @@ static void cancelled() {
         if (w.lossPct) continue;
         // At once again, and the old Cancel is worth nothing for the new row.
         const Bytes old = w.said[0];
-        w.base->start(17, w.now);
+        w.base->start(17, 0, w.now);
         CHECK(w.until(Base::State::Row, 11000) && g.rows == 2 && g.end->row() == w.base->row());
         g.hears(old, w.now);
         g.hears(make(lorapkt::kTypePairCancel, 17, some(8)), w.now);
@@ -558,13 +559,39 @@ static void cancelled() {
         // Another search or try at once: the timer is told first.
         w.run(pairing::kTurnMs);
         if (i % 4 < 2) w.base->find(w.now);
-        else w.base->start(17, w.now);
+        else w.base->start(17, 0, w.now);
         CHECK(w.base->leaving() && !w.base->channel(w.now));
         w.run(1000);
         CHECK(g.abandoned == 2 && !w.base->leaving());
         CHECK(i % 4 < 2 ? w.base->state() == Base::State::Finding : w.until(Base::State::Row, 11000));
     }
     CHECK(heard >= 90);
+}
+
+// A guest of a timer whose owner is away: nothing is compared, so Add counts at
+// once, and an exchange nobody saw keeps the next no longer than any other. An
+// older base station is told that it has an owner.
+static void guests() {
+    Gate g(19);
+    g.guest = true, g.owner = "Kim";
+    World w;
+    w.gates = {&g};
+    w.base->find(w.now);
+    while (!w.base->found() && w.now < 80000) w.step();
+    CHECK(w.base->found() == 1 && w.base->at(0).owned && w.base->at(0).no == No::None && w.base->at(0).guests && !strcmp(w.base->at(0).owner, "Kim"));
+    const Bytes& here = w.said.back();
+    CHECK(here[2] == lorapkt::kTypePairHere && here[lorapkt::kHeader + 4] == ((uint8_t)No::Paired | 0x80) && !strcmp((const char*)&here[lorapkt::kHeader + 5], "Kim"));
+    for (int i = 0; i < 3; ++i) {   // given up at once
+        w.base->start(19, 0, w.now);
+        CHECK(w.until(Base::State::Row, 11000));
+        w.base->stop();
+        w.run(500);
+        CHECK(!g.end->busy());
+    }
+    w.base->start(19, 0, w.now);
+    CHECK(w.until(Base::State::Row, 11000));
+    const uint32_t from = w.now;
+    CHECK(w.base->add(3, w.now) && w.until(Base::State::Added, 1000) && w.now - from < 500 && g.stores == 1 && g.channel == 3 && samePair(g.kept, w.base->pair()));
 }
 
 // Either end starts again while the pair is added: both end up with it, or neither.
@@ -575,7 +602,7 @@ static void restarts() {
         World w;
         w.gates = {&g};
         w.lossPct = 30;
-        w.base->start(13, w.now);
+        w.base->start(13, 0, w.now);
         if (!w.until(Base::State::Row, 15000)) continue;
         const seal::Pair pending = w.base->pair();   // stored by the base station first
         w.base->add(1, w.now);
@@ -592,13 +619,13 @@ static void restarts() {
     Gate g(14);
     World w;
     w.gates = {&g};
-    w.base->start(14, w.now);
+    w.base->start(14, 0, w.now);
     CHECK(w.until(Base::State::Row, 3000));
     w.base->add(1, w.now);
     CHECK(w.until(Base::State::Added, pairing::kTurnMs + 3000));
     w.base.reset(new Base(random));
     w.run(pairing::kEveryMs);
-    w.base->start(14, w.now);
+    w.base->start(14, 0, w.now);
     CHECK(w.until(Base::State::Failed, 3000) && w.base->refusal() == No::Paired);
 }
 
@@ -611,7 +638,7 @@ static void junk() {
         const uint32_t now = i * 37;
         Bytes d = make((uint8_t)(lorapkt::kTypePairFind + rnd() % 9), rnd() % 4 ? 15 : rnd(), some(rnd() % 60));
         g.hears(d, now);
-        if (i % 5000 == 0) b.start(15, now);
+        if (i % 5000 == 0) b.start(15, 0, now);
         if (i % 7000 == 0) b.find(now);
         lorapkt::Packet p;
         if (lorapkt::decode(d.data(), d.size(), p)) b.received(p, 0, now);
@@ -633,6 +660,7 @@ int main() {
     refused();
     strangers();
     cancelled();
+    guests();
     guesses();
     inHaste();
     rooms();

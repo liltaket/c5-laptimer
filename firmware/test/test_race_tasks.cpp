@@ -4,6 +4,7 @@
 #include <stdio.h>
 
 #include <functional>
+#include <vector>
 
 #include "gate_link.h"
 #include "leds.h"
@@ -22,12 +23,24 @@ static int64_t clockUs = 5000000;
 int64_t esp_timer_get_time() { return clockUs; }
 
 uint32_t esp_random() { return 4; }
-// No settings stored.
-esp_err_t nvs_open(const char*, nvs_open_mode_t, nvs_handle_t*) { return ESP_ERR_NVS_NOT_FOUND; }
+// The storage: nothing in it at the start. The format comes last (race.cpp).
+static std::vector<uint8_t> stored;
+static bool storageFails = false;
+esp_err_t nvs_open(const char*, nvs_open_mode_t, nvs_handle_t* h) { return *h = 1, ESP_OK; }
 void nvs_close(nvs_handle_t) {}
-esp_err_t nvs_commit(nvs_handle_t) { return ESP_FAIL; }
-esp_err_t nvs_set_blob(nvs_handle_t, const char*, const void*, size_t) { return ESP_FAIL; }
+esp_err_t nvs_commit(nvs_handle_t) { return ESP_OK; }
+esp_err_t nvs_set_blob(nvs_handle_t, const char*, const void* d, size_t n) {
+    if (storageFails) return ESP_FAIL;
+    stored.assign((const uint8_t*)d, (const uint8_t*)d + n);
+    return ESP_OK;
+}
 esp_err_t nvs_get_blob(nvs_handle_t, const char*, void*, size_t*) { return ESP_ERR_NVS_NOT_FOUND; }
+static bool isStored(const racelogic::Format& f) {
+    racelogic::Format s;
+    if (stored.size() < sizeof s) return false;
+    memcpy(&s, stored.data() + stored.size() - sizeof s, sizeof s);
+    return s == f;
+}
 
 // The start timer: due at dueUs, 0 none.
 static int64_t dueUs = 0;
@@ -149,6 +162,85 @@ int main() {
     clockUs += (int64_t)(gate::kLapRFRaceForgetMs + 1000) * 1000;
     race::poll();
     check(race::lapRFRace() == 0, "one that is not is forgotten", __LINE__, -1);
+
+    // A guest's format is the guest's alone, whatever another task does while
+    // the timer changes hands.
+    racelogic::Format mine, theirs;
+    mine.laps = 7;
+    theirs.laps = 12;
+    theirs.autoS = 10;
+    race::setFormat(mine);
+    race::guest(true);   // before it was saved
+    race::setFormat(theirs);
+    race::poll();
+    check(race::format() == theirs && isStored(mine), "the owner's is saved, the guest's in force", __LINE__, -1);
+    race::guest(false);
+    race::poll();
+    check(race::format() == mine && isStored(mine), "and the owner's again afterwards", __LINE__, -1);
+    const auto afterwards = [&](int at) {
+        race::poll();
+        check(isStored(mine), "the owner's stays saved", __LINE__, at);
+        race::stop();
+        race::poll();
+        check(race::format() == mine && isStored(mine), "and is in force when the round is over", __LINE__, at);
+        clockUs += 20000000;
+        race::poll();
+        check(!stagedAt(), "with no round of itself", __LINE__, at);
+    };
+    const auto theGuest = [&] {
+        race::stop();
+        race::guest(false);
+        race::poll();
+        race::guest(true);
+        race::setFormat(theirs);
+    };
+    atEveryPlace(theGuest, [] { race::guest(false); }, [] { race::start(3000); }, afterwards);
+    atEveryPlace(theGuest, [] { race::guest(false); }, [] { race::poll(); }, afterwards);
+    atEveryPlace(theGuest, [] { race::poll(); }, [] { race::guest(false); }, afterwards);
+    atEveryPlace(
+        [&] {
+            theGuest();
+            race::start(0);
+            clockUs += 1000;
+            race::poll();
+        },
+        [] { race::guest(false); }, [] { race::stop(); }, afterwards);
+
+    // The guest's round goes on under the guest's rules, and no other follows it.
+    theGuest();
+    race::start(0);
+    clockUs += 1000;
+    race::poll();
+    race::guest(false);
+    race::poll();
+    check(race::format() == theirs && isStored(mine), "the round that runs keeps its format", __LINE__, -1);
+    clockUs += (int64_t)(theirs.mins + 1) * 60000000;
+    race::poll();
+    check(race::format() == mine && !race::active(), "the owner's holds after it, and no round follows", __LINE__, -1);
+
+    // The owner's auto-start ends when a guest comes.
+    racelogic::Format again = mine;
+    again.autoS = 10;
+    race::setFormat(again);
+    race::start(0);
+    clockUs += (int64_t)(again.mins + 1) * 60000000;
+    race::poll();
+    check(race::active(), "a round of the owner's is to follow", __LINE__, -1);
+    race::guest(true);
+    check(!race::active() && race::format() == again, "but not in the guest's turn", __LINE__, -1);
+
+    // What could not be saved is tried again, also in the guest's turn.
+    race::guest(false);
+    storageFails = true;
+    race::setFormat(mine);
+    race::poll();
+    race::guest(true);
+    race::setFormat(theirs);
+    race::poll();
+    storageFails = false;
+    race::poll();
+    check(isStored(mine), "the owner's is saved when it can be", __LINE__, -1);
+    race::guest(false);
 
     printf("test_race_tasks: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

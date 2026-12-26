@@ -23,7 +23,10 @@ racelogic::Session session;
 uint8_t lapRFHere = 0, lapRFLink = 0;
 uint32_t lapRFLinkMs = 0;   // when a base station last told it
 uint8_t lapRF = 0;   // either's, what the rounds wait for
-bool unsaved = false;
+bool unsaved = false;   // the owner's format
+bool guested = false;   // a guest has the timer
+bool owed = false;      // it left in a round, and its format is still in force
+racelogic::Format owners;   // while guested or owed
 esp_timer_handle_t startTimer;
 
 const char* const kLapRFRuns = "a LapRF client (LiveTime) runs a race";
@@ -37,6 +40,9 @@ bool joinLapRF() {
     lapRF = lapRFHere ? lapRFHere : lapRFLink;
     return lapRF != was;
 }
+
+// The owner's format, with the lock held.
+const racelogic::Format& ownersFormat() { return guested || owed ? owners : session.format(); }
 
 uint32_t nowMs() { return (uint32_t)(esp_timer_get_time() / 1000); }
 
@@ -68,7 +74,7 @@ void armStart(uint32_t startMs) {
 
 void save() {
     portENTER_CRITICAL(&lock);
-    Stored s = {kStoredVersion, session.format()};
+    Stored s = {kStoredVersion, ownersFormat()};
     bool toSave = unsaved && !blockedBy();   // a flash write stalls the scan
     portEXIT_CRITICAL(&lock);
     if (!toSave) return;
@@ -78,7 +84,7 @@ void save() {
     failed = !ok;
     if (!ok) return;
     portENTER_CRITICAL(&lock);
-    if (session.format() == s.format) unsaved = false;   // not changed meanwhile
+    if (ownersFormat() == s.format) unsaved = false;   // not changed meanwhile
     portEXIT_CRITICAL(&lock);
 }
 
@@ -132,7 +138,8 @@ const char* start(int32_t delayMs, bool final, uint8_t finalLaps) {
     portEXIT_CRITICAL(&lock);
     if (why) return why;
     prepareStaged();
-    ESP_LOGW(kTag, "%s starts in %lu ms", final ? "final" : "round", (unsigned long)(startMs - nowMs()));
+    const int32_t wait = (int32_t)(startMs - nowMs());   // without a delay it has started by now
+    ESP_LOGW(kTag, "%s starts in %ld ms", final ? "final" : "round", (long)(wait > 0 ? wait : 0));
     return nullptr;
 }
 
@@ -165,9 +172,28 @@ bool clear() {
 bool setFormat(const racelogic::Format& f) {
     portENTER_CRITICAL(&lock);
     bool ok = session.setFormat(f);
-    if (ok) unsaved = true;
+    if (ok && !guested) unsaved = true, owed = false;
     portEXIT_CRITICAL(&lock);
     return ok;
+}
+
+// With the lock held.
+static void giveBack() {
+    if (!owed || !session.setFormat(owners)) return;
+    owed = false;
+    if (session.state() == racelogic::State::Waiting) session.stop(nowMs());
+}
+
+void guest(bool on) {
+    portENTER_CRITICAL(&lock);
+    if (on != guested) {
+        if (on && !owed) owners = session.format();
+        guested = on;
+        owed = !on;
+        giveBack();
+        if (session.state() == racelogic::State::Waiting) session.stop(nowMs());
+    }
+    portEXIT_CRITICAL(&lock);
 }
 
 racelogic::Format format() {
@@ -195,6 +221,7 @@ void poll() {
     uint32_t r = esp_random();
     portENTER_CRITICAL(&lock);
     uint8_t e = session.step(nowMs(), r, lapRF != 0);
+    giveBack();
     portEXIT_CRITICAL(&lock);
     after(e);
     if (e & racelogic::kStaged) {

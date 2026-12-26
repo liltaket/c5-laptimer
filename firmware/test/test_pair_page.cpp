@@ -20,11 +20,11 @@ static int checks = 0, fails = 0;
 
 static bool running = true, wiped = false;
 static lora::Paired shown;
-static std::vector<lora::Pair> asked;
+static int removed = 0;
 static const char* refused = nullptr;
 namespace lora {
 bool paired(Paired& out) { return running ? out = shown, true : false; }
-const char* pairFromPage(Pair what) { return asked.push_back(what), refused; }
+const char* removeOwner() { return ++removed, refused; }
 }
 namespace pairesp { bool erased() { return wiped; } }
 
@@ -38,16 +38,16 @@ static httpd_req_t ask(httpd_method_t method, const std::string& body = "", cons
 }
 
 static void looks() {
-    CHECK(ask(HTTP_GET).answer == "{\"ok\":true,\"state\":\"unpaired\",\"id\":\"00000000\",\"owner\":\"\",\"kept\":false,\"lent\":null,\"khz\":0,\"open_s\":0,"
+    CHECK(ask(HTTP_GET).answer == "{\"ok\":true,\"state\":\"unpaired\",\"id\":\"00000000\",\"owner\":\"\",\"guest\":null,\"khz\":0,"
                                   "\"look\":\"none\",\"row\":null,\"row_s\":0,\"made\":0,\"erased\":false}");
     shown.is = pairing::Keeper::Is::Damaged, shown.look = pairing::Keeper::Look::Row;
     shown.id = 0xA1B2C3D4, shown.khz = 2483200, shown.made = 4000000000u;
     shown.row = pairing::row(0x55);   // the longest name of a colour
-    shown.lent = shown.kept = wiped = true;
-    shown.openLeftMs = shown.rowLeftMs = 0xFFFFFFFF;
-    memset(shown.owner, 'o', sizeof shown.owner - 1), memset(shown.borrower, 'b', sizeof shown.borrower - 1);
+    shown.guest = wiped = true;
+    shown.rowLeftMs = 0xFFFFFFFF;
+    memset(shown.owner, 'o', sizeof shown.owner - 1), memset(shown.guestName, 'b', sizeof shown.guestName - 1);
     const std::string all = ask(HTTP_GET).answer, name(pairing::kOwnerBytes, 'b');
-    CHECK(all.find("\"lent\":{\"to\":\"" + name + "\"},") != std::string::npos);   // whole, with the longest of everything
+    CHECK(all.find("\"guest\":{\"by\":\"" + name + "\"},") != std::string::npos);   // whole, with the longest of everything
     CHECK(all.find("\"row\":[\"yellow\",\"yellow\",\"yellow\",\"yellow\"]") != std::string::npos && all.substr(all.size() - 15) == ",\"erased\":true}");
     CHECK(ask(HTTP_GET).answered["Cache-Control"] == "no-store");
     running = false;
@@ -56,17 +56,12 @@ static void looks() {
 }
 
 static void acts() {
-    using lora::Pair;
-    const struct { const char* form; Pair what; } kAll[] = {{"do=open", Pair::Open}, {"do=close", Pair::Close}, {"do=keep", Pair::Keep}, {"do=remove", Pair::Remove}};
-    for (const auto& a : kAll) {
-        asked.clear();
-        CHECK(ask(HTTP_POST, a.form).answer == "{\"ok\":true}" && asked.size() == 1 && asked[0] == a.what);
-    }
-    asked.clear();
-    for (const std::string form : {"", "do=", "do=opens", "open", "do=remove&why=a-long-story-of-some-more-bytes"}) CHECK(ask(HTTP_POST, form).status == "400 Bad Request");
-    CHECK(asked.empty());
+    CHECK(ask(HTTP_POST, "do=remove").answer == "{\"ok\":true}" && removed == 1);
+    for (const std::string form : {"", "do=", "do=removes", "remove", "do=open", "do=close", "do=keep", "do=remove&why=a-long-story-of-some-more-bytes"})
+        CHECK(ask(HTTP_POST, form).status == "400 Bad Request");
+    CHECK(removed == 1);
     refused = "a round is on";
-    httpd_req_t r = ask(HTTP_POST, "do=open");
+    httpd_req_t r = ask(HTTP_POST, "do=remove");
     CHECK(r.status == "400 Bad Request" && r.answer == "{\"ok\":false,\"error\":\"a round is on\"}");
     refused = nullptr;
 }
@@ -80,14 +75,14 @@ static void guarded() {
     const Headers kBad[] = {{{"Host", "192.168.4.1"}, {"Origin", "https://evil.example"}}, {{"Host", "evil.example"}, {"Origin", "http://evil.example"}},
                             {{"Origin", "http://192.168.4.1"}}, {{"Host", "192.168.4.1"}, {"Origin", "null"}},
                             {{"Host", "192.168.4.1"}, {"Origin", "http://" + std::string(200, 'a')}}, {{"Host", "192.168.4.1" + std::string(200, '1')}, {"Origin", "http://192.168.4.1"}}};
-    asked.clear();
-    for (const Headers& h : kGood) CHECK(ask(HTTP_POST, "do=open", h).status == "200 OK" && ask(HTTP_POST, "", h, "/other").answer == "done");
-    CHECK(asked.size() == 4);
+    removed = 0;
+    for (const Headers& h : kGood) CHECK(ask(HTTP_POST, "do=remove", h).status == "200 OK" && ask(HTTP_POST, "", h, "/other").answer == "done");
+    CHECK(removed == 4);
     for (const Headers& h : kBad) {
         CHECK(ask(HTTP_POST, "do=remove", h).status == "403 Forbidden" && ask(HTTP_POST, "", h, "/other").answer.find("another site") != std::string::npos);
         CHECK(ask(HTTP_GET, "", h).status == "200 OK");   // reading is the browser's to stop
     }
-    CHECK(asked.size() == 4);
+    CHECK(removed == 4);
 }
 
 // Only the end of an answer is sent at once, and the caller hears if it failed.

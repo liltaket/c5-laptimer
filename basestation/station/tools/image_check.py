@@ -18,7 +18,7 @@ ROOM = 64 * 1024
 LEFT_OUT = {
     "wpa_supplicant": {"sae", "sae_pk", "dragonfly", "comeback_token", "esp_wpa3", "esp_owe", "crypto_mbedtls-ec",
                        "crypto_mbedtls-bignum"},
-    "mbedcrypto": {"ecp", "ecp_curves", "ecdh", "ecdsa", "rsa", "bignum", "pk"},
+    "mbedcrypto": {"ecp", "ecp_curves", "ecdh", "ecdsa", "rsa", "bignum", "pk", "aria", "camellia"},
     "arduino_tinyusb": {"usbh", "hub", "hcd_dwc2", "hid_host", "msc_host", "cdc_host", "msc_device", "midi_device",
                         "video_device", "vendor_device", "dfu_device", "dfu_rt_device"},
     "esp_netif": {"esp_netif_lwip_ppp"},

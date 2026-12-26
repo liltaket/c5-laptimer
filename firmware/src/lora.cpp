@@ -48,6 +48,7 @@
 #include "esp_rom_gpio.h"
 #include "esp_rom_sys.h"
 #include "esp_system.h"
+#include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -142,6 +143,7 @@ constexpr TickType_t kTick = pdMS_TO_TICKS(100);   // the task's wake without a 
 SemaphoreHandle_t lock;   // the radio: the LoRa task and the transmit test
 volatile bool rxDone;     // DIO1 rose
 TaskHandle_t waiter;      // the LoRa task, woken by DIO1
+std::atomic<bool> watched{false};   // by the task watchdog: watch()
 
 // Shown by /api/hw; written under lock.
 struct Shown {
@@ -195,7 +197,7 @@ unsigned unsentPasses() {
     return n;
 }
 
-std::atomic<bool> isLent{false};   // for lent()
+std::atomic<bool> hasGuest{false};   // for guest()
 
 // Of timer_end.h: a command that is neither about a pair nor an update.
 bool execute(const gate::Poll& q, gate::Refusal& why) {
@@ -462,6 +464,8 @@ public:
         race::snapshot(&round, &since);
         return round;
     }
+    void stopRound() override { race::stop(nullptr); }
+    bool guest(bool on) override { return timing::guest(on); }
     bool raceFrom(uint32_t* ms) override {
         uint8_t round;
         race::snapshot(&round, ms);
@@ -519,7 +523,6 @@ void showPairing() {
     sig::Pairing p = sig::Pairing::None;
     switch (look) {
     case Keeper::Look::None: break;
-    case Keeper::Look::Open: p = sig::Pairing::Open; break;
     case Keeper::Look::Row: p = sig::Pairing::Row; break;
     case Keeper::Look::Tried: p = sig::Pairing::Tried; break;
     }
@@ -530,7 +533,7 @@ void showPairing() {
 
 // An answer of pairing that is due, and the channel this timer belongs on.
 void followPairing() {
-    isLent = keeper->lent();
+    hasGuest = keeper->guest();
     showPairing();
     if (!radio.ready()) return;
     uint8_t out[sx::kMaxPayload];
@@ -539,7 +542,7 @@ void followPairing() {
     if (keeper->waits() || !radio.ready()) return;
     const uint32_t khz = pairing::khz(timerEnd->channel(nowMs()));
     if (khz == radio.khz()) return;
-    if (!keeper->lent()) ESP_LOGW(kTag, "now at %lu kHz", (unsigned long)khz);   // else every few seconds
+    if (!keeper->guest()) ESP_LOGW(kTag, "now at %lu kHz", (unsigned long)khz);   // else every few seconds
     radio.setKhz(khz);
     if (!radio.startReceive(true)) failed("SX1281 channel");
 }
@@ -626,6 +629,10 @@ void poll(int64_t nowUs) {
     followModulation();
     followPairing();
     xSemaphoreGive(lock);
+    // Only after a whole round with the lock: a transfer that never ends
+    // (the driver waits for ever) or a task that keeps the radio would
+    // leave the timer silent until its power is cut.
+    if (watched) esp_task_wdt_reset();
 }
 
 // The LoRa task: the radio served on a packet and every kTick.
@@ -663,10 +670,9 @@ bool setUp() {
         return false;
     }
     {
-        pairesp::Store::Loaded owner, borrower;
-        store.load(pairing::Slot::Owner, owner);
-        store.load(pairing::Slot::Borrower, borrower);
-        kept->begin(owner.stored(), borrower.stored());
+        pairesp::Store::Loaded owner;
+        store.load(owner);
+        kept->begin(owner.stored());
     }
     if (kept->is() == pairing::Keeper::Is::Damaged) ESP_LOGE(kTag, "the stored pair cannot be read: closed until it is removed on the timer's page");
     keeper = kept;
@@ -708,6 +714,12 @@ void begin() {
     setUp();
 }
 
+void watch() {
+    // Not when setUp() failed: then there is no task.
+    if (waiter && esp_task_wdt_add(waiter) == ESP_OK) watched = true;
+    else ESP_LOGE(kTag, "the LoRa task is not watched");
+}
+
 bool beginUpdate(const uint8_t* manifest) {
     ota::Device& d = theDevice();
     if (!d.startUpdate(manifest, nowMs())) {
@@ -724,6 +736,7 @@ bool beginUpdate(const uint8_t* manifest) {
         ESP_LOGE(kTag, "update: no memory for the worker task: a normal start");
         esp_restart();   // the LoRa task alone would wait two minutes for it
     }
+    watch();
     ESP_LOGW(kTag, "update mode: waiting for the base station");
     return true;
 }
@@ -756,34 +769,20 @@ bool paired(Paired& out) {
     out.look = keeper->look(nowMs());
     out.row = keeper->row();
     out.id = keeper->id();
-    out.kept = keeper->kept(), out.lent = keeper->lent(), out.made = keeper->made();
+    out.guest = keeper->guest(), out.made = keeper->made();
     snprintf(out.owner, sizeof out.owner, "%s", keeper->owner());
-    snprintf(out.borrower, sizeof out.borrower, "%s", keeper->borrower());
-    out.openLeftMs = keeper->openLeftMs(nowMs());
+    snprintf(out.guestName, sizeof out.guestName, "%s", keeper->guestName());
     out.rowLeftMs = keeper->rowLeftMs(nowMs());
     out.khz = radio.khz();
     xSemaphoreGive(lock);
     return true;
 }
 
-const char* pairFromPage(Pair what) {
+const char* removeOwner() {
     if (!lock || !keeper) return "LoRa not running";
-    if ((what == Pair::Remove || what == Pair::Open) && race::active()) return "a round is on";
-    const char* why = nullptr;
+    if (race::active()) return "a round is on";
     xSemaphoreTake(lock, portMAX_DELAY);
-    switch (what) {
-    case Pair::Open: keeper->openUp(nowMs()); break;
-    case Pair::Close: keeper->shut(); break;
-    case Pair::Keep:
-        if (keeper->is() != pairing::Keeper::Is::Owned) why = "it has no owner";
-        else if (!keeper->keep()) why = "the storage does not take it";
-        break;
-    case Pair::Remove:
-        if (keeper->is() == pairing::Keeper::Is::Unowned) why = "it has no owner";
-        else if (!keeper->mayRemove()) why = "its owner is kept: only their base station can remove them";
-        else if (!keeper->remove()) why = "the storage does not take it";
-        break;
-    }
+    const char* why = keeper->is() == pairing::Keeper::Is::Unowned ? "it has no owner" : keeper->remove() ? nullptr : "the storage does not take it";
     xSemaphoreGive(lock);
     return why;
 }
@@ -867,6 +866,6 @@ bool heardWithin(uint32_t ms) {
     return at && nowMs() - at + 1 <= ms;   // | 1 may put it a millisecond ahead
 }
 
-bool lent() { return isLent; }
+bool guest() { return hasGuest; }
 
 }  // namespace lora

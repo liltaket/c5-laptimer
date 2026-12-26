@@ -229,7 +229,7 @@ void Timer::unpair() {
 }
 
 void Timer::says(uint8_t says) {
-    if (says != says_) says_ = says, endSession();
+    if (says != says_) says_ = says, renew_ = true;
 }
 
 void Timer::endSession() { end(session_), end(next_); }
@@ -237,6 +237,7 @@ void Timer::endSession() { end(session_), end(next_); }
 Timer::Got Timer::open(const uint8_t* in, size_t n, uint8_t* out, size_t* m) {
     *m = 0;
     if (!paired_ || !ours(pair_, in, n)) return Got::Nothing;
+    if (renew_) renew_ = false, endSession();
     if (in[2] == lorapkt::kTypeHello) {
         if (!goodHello(in[2], pair_, in, n, nullptr)) return Got::Nothing;
         uint8_t nonce[kNonceBytes];

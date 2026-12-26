@@ -30,6 +30,8 @@ void esp_log_level_set(const char* tag, esp_log_level_t level);
 inline const char* esp_err_to_name(esp_err_t e) { return e == ESP_ERR_NO_MEM ? "ESP_ERR_NO_MEM" : "ESP_ERR"; }
 
 // Tasks and the queue.
+int esp_task_wdt_add(TaskHandle_t);
+int esp_task_wdt_reset();
 void vTaskDelete(TaskHandle_t);
 void vTaskSuspend(TaskHandle_t);
 struct Queue { std::deque<std::vector<uint8_t>> items; size_t max, size; };

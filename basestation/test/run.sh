@@ -3,7 +3,8 @@
 # the timer's own gate link code, paired and not, and many of them on one
 # channel, a scoring program with everything on the way going wrong, the modem's UART frames, its own update, lap times for goggles,
 # splits and speeds on a course, the web server's silent connections and its
-# held answers, how a stuck USB endpoint looks, and the simulator receiver:
+# held answers, how a stuck USB endpoint looks, what the USB
+# network adapter answers, its number and address, and the simulator receiver:
 # its radio protocol against the vectors in elrs_vectors/, its clock, the game
 # controller, and the receiver board's whole program on a virtual board.
 # Warnings are errors; address and undefined-behaviour sanitizers on.
@@ -29,9 +30,10 @@ course=(-I ../firmware/test/third_party/miniz "${ends[@]}" common/base_link.cpp 
        ../firmware/src/power_logic.cpp ../firmware/src/hw_json.cpp ../firmware/src/race_json.cpp ../firmware/src/form.cpp ../firmware/src/channel_finder.cpp ../firmware/src/who_flies.cpp ../firmware/src/detect.cpp ../firmware/src/auto_finder.cpp ../firmware/src/pass_shape.cpp ../firmware/src/detect_json.cpp ../firmware/src/wall_time.cpp
        ../firmware/src/laprf_usb.cpp ../firmware/src/laprf_outbox.cpp common/course_board.cpp common/splits.cpp common/goggles.cpp test/test_pairs.cpp)
 # run.sh sets [how many]: only what test_pairs measures, over so many sets of random numbers. 32 take four minutes, four at a time.
-if [[ ${1:-} == sets ]]; then
+# run.sh takeovers [how many]: only the tests of who has the timer, which must hold with all of them. 32 take three minutes.
+if [[ ${1:-} == sets || ${1:-} == takeovers ]]; then
     "$CXX" -std=c++17 -O2 -Wall -Wextra -Werror -I common -I ../firmware/src "${course[@]}" -o "$out/test_pairs_sets"
-    exec python3 -B test/over_sets.py "$out/test_pairs_sets" "${2:-32}"
+    exec python3 -B test/over_sets.py "$out/test_pairs_sets" "${2:-32}" $([[ $1 == sets ]] || echo "$1")
 fi
 "$CXX" "${flags[@]}" common/modem_frame.cpp ../firmware/src/lora_air.cpp test/test_modem_frame.cpp -o "$out/test_modem_frame"
 "$CXX" "${flags[@]}" common/base_link.cpp common/base_api.cpp "${laps[@]}" common/turns.cpp ../firmware/src/gate_link.cpp ../firmware/src/lora_packet.cpp "${seal[@]}" ../firmware/src/lora_air.cpp ../firmware/src/ota_proto.cpp \
@@ -70,6 +72,8 @@ fi
 "$CXX" "${flags[@]}" test/test_silent_clients.cpp -o "$out/test_silent_clients"
 "$CXX" "${flags[@]}" test/test_held_answers.cpp -o "$out/test_held_answers"
 "$CXX" "${flags[@]}" common/usb_stuck.cpp test/test_usb_stuck.cpp -o "$out/test_usb_stuck"
+"$CXX" "${flags[@]}" common/ncm_requests.cpp test/test_ncm_requests.cpp -o "$out/test_ncm_requests"
+"$CXX" "${flags[@]}" common/dongle_number.cpp ../firmware/src/form.cpp test/test_dongle_number.cpp -o "$out/test_dongle_number"
 "$CXX" "${flags[@]}" common/kept.cpp test/test_kept.cpp -Wl,--wrap=malloc,--wrap=realloc,--wrap=free -o "$out/test_kept"
 "$CXX" "${flags[@]}" common/voice_flash.cpp test/test_voice_store.cpp -o "$out/test_voice_store"
 "$CXX" "${flags[@]}" common/elrs_air.cpp common/elrs_follow.cpp test/test_elrs.cpp -o "$out/test_elrs"
@@ -98,6 +102,8 @@ fi
 "$out/test_silent_clients"
 "$out/test_held_answers"
 "$out/test_usb_stuck"
+"$out/test_ncm_requests"
+"$out/test_dongle_number"
 "$out/test_kept"
 "$out/test_voice_store"
 "$out/test_elrs"

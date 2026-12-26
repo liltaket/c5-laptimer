@@ -182,6 +182,7 @@ void Core::begin(uint64_t nowUs, bool radioReady, uint16_t startupFrequency,
     nextRssiUs_ = 0;
     rtcAnchorMonoUs_ = rtcAnchorEpochUs_ = 0;
     counters_ = Counters{};
+    guest_ = false;
     restoreConfiguration();
     nextStatusUs_ = deadlineAfter(nowUs, (uint64_t)statusIntervalMs_ * 1000);
     uint16_t frequencies[kSeats];
@@ -362,6 +363,7 @@ bool Core::restoreConfiguration() {
 }
 
 bool Core::persistConfiguration(uint16_t statusIntervalMs, uint32_t minimumLapMs) const {
+    if (guest_) return true;   // the owner's stay stored
     uint8_t blob[kStoredConfigurationSize] = {};
     blob[0] = 'L'; blob[1] = 'R'; blob[2] = 'F'; blob[3] = 'C';
     blob[4] = 1;
@@ -380,6 +382,54 @@ bool Core::persistConfiguration(uint16_t statusIntervalMs, uint32_t minimumLapMs
     put32(blob + kStoredSettingsOffset + 2, minimumLapMs);
     put16(blob + kStoredCrcOffset, crc16Arc(blob, kStoredCrcOffset));
     return port_.saveConfiguration(blob, sizeof blob);
+}
+
+// Every seat's settings from now on, on the radio too.
+void Core::take(const Setup (&next)[kSeats], uint64_t nowUs) {
+    bool tuneChange = false;
+    bool gainChange = false;
+    for (unsigned i = 0; i < kSeats; ++i) {
+        const Setup& old = seats_[i];
+        const Setup& to = next[i];
+        const bool tuned = old.enabled != to.enabled || old.frequency != to.frequency;
+        // Only this seat: the others may be in the middle of a pass.
+        if (tuned || old.gain != to.gain || (old.threshold != to.threshold && finder_ && finder_->usesThreshold())) {
+            PassFinder::Pass pass;
+            while (finder_ && finder_->last(i, &pass)) reportPass((uint8_t)i, pass.peakUs, pass.peak);
+            seats_[i].settleStartUs = nowUs;
+            if (finder_) finder_->stop(i, true);
+        }
+        tuneChange |= tuned;
+        if (old.gain != to.gain) gainChange = true;
+        // Turning a seat off and on (a heat without it) keeps what
+        // its finder learned; another channel or gain does not.
+        if (finder_ && (old.frequency != to.frequency || old.gain != to.gain)) finder_->retuned(i);
+        seats_[i].setup() = to;
+        if (!to.enabled) {
+            seats_[i].rssi = 0;
+            seats_[i].forgetReadings();
+        }
+    }
+    if (tuneChange) {
+        uint16_t frequencies[kSeats];
+        frequencyList(frequencies);
+        port_.frequencies(frequencies);
+    }
+    if (gainChange) sendGains();
+}
+
+void Core::guest(bool on, uint64_t nowUs) {
+    if (on == guest_) return;
+    guest_ = on;
+    if (on) {
+        for (unsigned i = 0; i < kSeats; ++i) owners_.seats[i] = seats_[i];
+        owners_.statusIntervalMs = statusIntervalMs_;
+        owners_.minimumLapMs = minimumLapMs_;
+        return;
+    }
+    take(owners_.seats, nowUs);
+    statusIntervalMs_ = owners_.statusIntervalMs;
+    minimumLapMs_ = owners_.minimumLapMs;
 }
 
 void Core::setRaceState(uint8_t state) {
@@ -524,7 +574,7 @@ bool Core::sendPassing(uint8_t slot, uint64_t peakMonoUs, uint16_t peak) {
         !out.add64(2, protocolTimeUs(peakMonoUs)) ||
         !out.add32(0x20, decoderId_) ||
         !out.add32(0x21, sequence_) ||
-        !out.add16(0x22, peak) ||
+        !out.add16(0x22, levelOf(peak)) ||
         !out.add16(0x23, 0)) return false;
     return sendFrame(kTypePassing, out.bytes, out.size);
 }
@@ -647,36 +697,7 @@ bool Core::handlePacket(uint16_t type, const uint8_t* payload, size_t size, uint
                 // it must never enable the scanner at an invalid frequency.
                 if (staged[i].enabled && !clampFrequency(staged[i].frequency)) return false;
             }
-            bool tuneChange = false;
-            bool gainChange = false;
-            for (unsigned i = 0; i < kSeats; ++i) {
-                const Setup& old = seats_[i];
-                const Setup& next = staged[i];
-                const bool tuned = old.enabled != next.enabled || old.frequency != next.frequency;
-                // Only this seat: the others may be in the middle of a pass.
-                if (tuned || old.gain != next.gain || (old.threshold != next.threshold && finder_ && finder_->usesThreshold())) {
-                    PassFinder::Pass pass;
-                    if (finder_ && finder_->last(i, &pass)) reportPass((uint8_t)i, pass.peakUs, pass.peak);
-                    seats_[i].settleStartUs = nowUs;
-                    if (finder_) finder_->stop(i, true);
-                }
-                tuneChange |= tuned;
-                if (old.gain != next.gain) gainChange = true;
-                // Turning a seat off and on (a heat without it) keeps what
-                // its finder learned; another channel or gain does not.
-                if (finder_ && (old.frequency != next.frequency || old.gain != next.gain)) finder_->retuned(i);
-                seats_[i].setup() = next;
-                if (!next.enabled) {
-                    seats_[i].rssi = 0;
-                    seats_[i].forgetReadings();
-                }
-            }
-            if (tuneChange) {
-                uint16_t frequencies[kSeats];
-                frequencyList(frequencies);
-                port_.frequencies(frequencies);
-            }
-            if (gainChange) sendGains();
+            take(staged, nowUs);
         }
 
         if (!size || (!hasSelector && !setter) || allRequested || hasSelector) {

@@ -19,7 +19,7 @@ a 5.8 GHz receiver fault (back with ?state=scanning):
 
     curl -X POST 'http://localhost:8080/mock/scan?state=RADIO%20FAULT'
 
-the timer in safe mode after a failed start (cmd=restart leaves it; ?on=stuck: the next restart never comes back):
+the timer in safe mode after two failed starts (cmd=restart leaves it; ?on=stuck: the next restart never comes back):
 
     curl -X POST 'http://localhost:8080/mock/safe?on=1'
 
@@ -1166,6 +1166,12 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.none()
 
+    def restart_against(self):
+        """Why the base station does not restart for the simulator or a new number now, or None (Gate::simAgainst())."""
+        b = self.board
+        return ("a round is staged or runs: stop it first" if b.session.state != "idle" else "LiveTime runs a race" if b.laprf["race"]
+                else "the timer's update is running" if self.ota.blocks() else None)
+
     def do_POST(self):
         b = self.board
         url = urlparse(self.path)
@@ -1495,11 +1501,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.sim_busy()
             if path == "/api/address" and b.gate and not b.address_old:
                 n = self.form().get("number", "")
-                why = ("the simulator is on" if b.sim.on else "a round is staged or runs: stop it first" if b.session.state != "idle" else "an update is running" if self.ota.blocks()
-                       else "a timer is being paired" if b.pair.radio() else None if n in list("123456789") else "the number is 1 to 9")
-                if why:
-                    return self.ok(False, why)
+                if n not in list("123456789"):
+                    return self.ok(False, "number must be 1 to 9")
                 moves = int(n) != b.address
+                why = ("the base station is a simulator's game controller now: turn that off first" if b.sim.on else self.restart_against()
+                       or ("a timer is being paired: finish or cancel that first" if b.pair.radio() else None))
+                if moves and why:
+                    return self.ok(False, why)
                 if moves:   # nobody is at the old address any more, unless it is refused after all (/mock/address?refuse=)
                     b.offline_until = time.monotonic() + (2 if b.address_why else float("inf"))
                     b.address = b.address if b.address_why else int(n)
@@ -1508,9 +1516,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 return self.send(200, json.dumps({"ok": True, "restarting": moves, **address(int(n))}))
             if path == "/api/sim" and b.gate and not b.sim.old:
-                against = ("a round is staged or runs: stop it first" if b.session.state != "idle" else "LiveTime runs a race" if b.laprf["race"]
-                           else "the timer's update is running" if self.ota.blocks() else None)
-                why, restarts = b.sim.change(self.form(), b.goggles.pilots, against)
+                why, restarts = b.sim.change(self.form(), b.goggles.pilots, self.restart_against())
                 return self.ok(False, why) if why else self.send(200, json.dumps({"ok": True, "restarting": restarts}))
             if path == "/api/cmd":
                 if b.gate and (b.pair.radio() or b.pair.step == "forgetting"):
