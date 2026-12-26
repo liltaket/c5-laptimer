@@ -389,13 +389,17 @@ void task(void*) {
             if (bootWindow && waitMs > kBootDarkMs) waitMs = kBootDarkMs;
         } else {
             const bool changed = memcmp(st->frame.grb, st->pixels, sizeof st->pixels);
-            if ((changed || again || now - sentMs >= kRefreshMs) && send(st->frame.grb)) {
+            // One reading for both: were the wait worked out from a later one, a
+            // millisecond in between could make it a whole kRefreshMs too long.
+            uint32_t agoMs = now - sentMs;
+            if ((changed || again || agoMs >= kRefreshMs) && send(st->frame.grb)) {
                 again = changed || !again;   // the second time comes with the next frame
                 memcpy(st->pixels, st->frame.grb, sizeof st->pixels);
                 sentMs = now;
+                agoMs = 0;
             }
             if (again && waitMs > sig::kFrameMs) waitMs = sig::kFrameMs;
-            waitMs = sig::waitUntilDue(waitMs, nowMs() - sentMs, kRefreshMs);
+            waitMs = sig::waitUntilDue(waitMs, agoMs, kRefreshMs);
         }
         if (st->frame.toneHz != st->toneHz) {
             st->toneHz = st->frame.toneHz;
