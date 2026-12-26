@@ -1,0 +1,14 @@
+# ESP-IDF reads the flash's id at the start of the application, over the same
+# pins that the cache reads code from, with the two functions that do it in
+# flash themselves. After some resets (a dip in voltage, the USB port's) the
+# first code read after it had a wrong half word in it, and the start failed.
+# In RAM there is nothing to read meanwhile.
+[mapping:early_flash]
+archive: libbootloader_support.a
+entries:
+    bootloader_flash_config_esp32c5:bootloader_flash_update_id (noflash)
+
+[mapping:early_start]
+archive: libesp_system.a
+entries:
+    cpu_start:mspi_init (noflash)
