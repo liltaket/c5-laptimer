@@ -55,6 +55,41 @@ function sit(id, seat, back, from) {
   savePrefs(); arrange();
 }
 
+// ---------- laps that were somebody else's ----------
+// Their passes in this session, but those of a round: its line-up says whose they are. gone: taken out.
+function ownLaps(key) {
+  const at = flown().get(key) || [], rounds = flownRounds();
+  return [...at, ...(at.out || []).map(x => ({...x, gone: true}))].filter(x => !rounds.some(r => r.s[x.seat] && x.ms >= r.start && x.ms <= r.end)).sort((a, b) => a.ms - b.ms);
+}
+// Who flew in between, on another channel: the laps of two at once would break each other.
+function flewThen(id, key) { const all = ownLaps(key); return !!all.length && (flown().get(id) || []).some(x => x.ms > all[0].ms && x.ms < all.at(-1).ms); }
+// Rows from the moments that theirs are from, of which the last one counts. Whoever is on those channels now stays, and the pilot
+// begins there with nothing.
+function giveLaps(key, to) {
+  const log = flewLog(), all = ownLaps(key), given = new Map(), from = sessionFrom(), now = Math.max(Math.round(timerNow()), all.at(-1).ms + 1);
+  for (const x of all) { const k = log.findLastIndex(y => y[1] === x.seat && y[0] <= x.ms); given.set(`${x.seat} ${k}`, [Math.max(from, log[k]?.[0] ?? 0), x.seat, to]); }
+  if (to && !profile(to).mhz) profile(to).mhz = slotsNow()[all.at(-1).seat].mhz;
+  noteAnew([...given.values()]); for (const i of new Set(all.map(x => x.seat))) if (flewLog().findLast(x => x[1] === i)[2] !== prefs.seated[i]) noteAnew([[now, i, prefs.seated[i]]]);
+  savePrefs(); arrange();
+}
+// Said by hand, now. Each a row of its own after what is there from the same moment, or the same one written before would count for it.
+function noteAnew(rows) {
+  const now = Math.round(timerNow()); for (const [at, seat, id] of rows) { let ms = at; while (flewLog().some(x => x[1] === seat && x[0] === ms)) ms++; noteFlew([ms, seat, id, Math.max(0, now - ms)]); }
+}
+// Runs what changes whose the laps or the channels are, and gives what takes it back: false when somebody has changed them since,
+// here or on another page. What was flown meanwhile goes back too.
+function undoable(run) {
+  const KEYS = ["seated", "benched", "heats", "heatNext", "heatsSet"], shot = () => JSON.stringify(KEYS.map(k => prefs[k])), b = boot(), log = flewLog(), was = shot(), places = prefs.profiles.map(p => [p.id, p.mhz]);
+  run();
+  const then = flewLog(), now = shot(), ms = passes.findLast(x => x.boot === b)?.ms ?? 0, mine = then.filter(x => !log.some(y => alike(x, y)));
+  return () => {
+    const same = passes.every(x => x.boot !== b || x.ms > ms || satBy(x, flewLog()) === satBy(x, then));
+    if (b !== boot() || !same || shot() !== now) return false;
+    noteAnew(mine.map(([at, seat]) => [at, seat, satBy({seat, ms: at}, log.filter(x => x[1] >= 0))]));
+    JSON.parse(was).forEach((x, i) => { prefs[KEYS[i]] = x; }); for (const [id, mhz] of places) if (profile(id)) profile(id).mhz = mhz;
+    savePrefs(); arrange(); return true;
+  };
+}
 
 // ---------- one's pilots on a friend's timer ----------
 // Its owner's channels stay on, and the owner gets their laps afterwards. So one's own pilots, with the channel that each flies, get the
