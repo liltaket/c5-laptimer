@@ -8,12 +8,14 @@ pilot's browser, which has the timer's page open, sends the laps. Everything on 
 | `worker/` | The server: a Cloudflare Worker, and one Durable Object for each link |
 | `site/` | The pages: `/l` a live link, `/r` a pack report, `/h` a history, `/` only the name |
 | `page/` | What the timer's page takes in: `share.js` sends, `view.js` says what to send |
+| `return/` | The way back from Spotify: one page of its own, not part of the server |
 | `prototype/` | The timer's page over its mock, with a history put into it, and invented pilots |
 
 ```
 npm ci
 npm run check               # types, and the tests in the Workers runtime
 node test/browser.mjs       # the whole way in Chrome, about a minute
+node test/return.mjs        # the way back from Spotify, in Chrome
 npm run prototype           # http://127.0.0.1:8085/
 ```
 
@@ -78,6 +80,28 @@ comes with it, in the same commit: a test sees to that. The tests and the protot
 
 To do before they open: making one takes no code yet, only a link does. A lap that the timer doubts (`unsure`) is stored with its mark, but the history's page is not told, and still
 counts it as a best lap.
+
+## The way back from Spotify
+
+Somebody who connects the timer's page to Spotify is sent back by Spotify, and only to an https address. The timer's page is http. So
+`return/` is a page on an address of its own that sends them on. It is files only: nothing runs and nothing is stored there.
+
+- It takes `?code=…&state=<host>~<random>`, or `?error=…` with the same `state`, and goes to `http://<host>/#spotify?code=…&state=…`. What
+  comes after `#` is sent to no server.
+- It goes only to a host in the list in `return/site/return.js`: the addresses a dongle and a timer give themselves. Everything else
+  gets a line of text.
+- The timer's page makes `state`, and must check that what comes back is its own. The code is worth nothing without the PKCE verifier,
+  which stays in that page.
+- The page also holds the privacy text that is to be shown before somebody connects.
+- The address goes into each person's app at Spotify as Redirect URI, letter for letter. So it must not change.
+
+```
+npm run return -- <account id>              # try it here, deploy this commit, and compare what the address serves with it
+npm run return -- <account id> --remove     # the page and its address go; nothing is stored there
+```
+
+It uses the account in `~/.config/c5-laptimer/cloud.json`, and the address is `c5-laptimer-return.<subdomain>.workers.dev`. Not the
+server's address: that one is not to be guessed, and this one stands in the timer's page. `--dry-run` changes nothing.
 
 ## For the timer's page
 

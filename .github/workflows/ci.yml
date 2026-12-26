@@ -65,6 +65,8 @@ jobs:
         run: npm run check
       - name: The whole way in headless Chrome
         run: node test/browser.mjs
+      - name: The way back from Spotify in headless Chrome
+        run: node test/return.mjs
 
   firmware-build:
     runs-on: ubuntu-latest

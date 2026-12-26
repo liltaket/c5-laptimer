@@ -1,0 +1,10 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "c5-laptimer-return",
+  "compatibility_date": "2026-12-17",
+  // Files only: no "main", so nothing runs and nothing is stored. An address that is no file gets an empty 404.
+  "assets": { "directory": "./site", "not_found_handling": "none" },
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false }
+}
