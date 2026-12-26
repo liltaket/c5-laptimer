@@ -395,6 +395,7 @@ void task(void*) {
                 sentMs = now;
             }
             if (again && waitMs > sig::kFrameMs) waitMs = sig::kFrameMs;
+            waitMs = sig::waitUntilDue(waitMs, nowMs() - sentMs, kRefreshMs);
         }
         if (st->frame.toneHz != st->toneHz) {
             st->toneHz = st->frame.toneHz;
