@@ -1,6 +1,10 @@
 // ---------- shared ----------
 // A message stands over a warning, not on it.
 function overWarning() { const b = document.querySelector(".banner"); if (!$("toast").hidden) $("toast").style.setProperty("--ban", b?.offsetHeight && getComputedStyle(b).position === "fixed" ? `${b.offsetHeight + 8}px` : "0px"); }
+function copyText(text) {   // no clipboard for a page over plain http. -> whether it went
+  const t = Object.assign(document.createElement("textarea"), {value: text}); t.style.position = "fixed"; document.body.append(t); t.select();
+  const ok = document.execCommand("copy"); t.remove(); return ok;
+}
 function toast(t, {act, run, ms = 2200} = {}) {   // act: a button in it, and what it does
   if (t === SIM_ON) { ms = 5000; act = "Stop simulator"; run = SIM.turn; }
   const el = $("toast"); el.textContent = t; el.hidden = false; overWarning(); clearTimeout(toast.h); toast.h = setTimeout(() => el.hidden = true, ms);
@@ -8,7 +12,7 @@ function toast(t, {act, run, ms = 2200} = {}) {   // act: a button in it, and wh
 }
 function placeKnob(id, sel) { const seg = $(id), on = seg?.querySelector(sel); if (!on) return; const k = seg.querySelector("i"); k.style.width = `${on.offsetWidth}px`; k.style.transform = `translateX(${on.offsetLeft - 3}px)`; seg.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b === on)); }
 const viewOf = () => HASH_VIEWS[location.hash] || "timing";   // as `view` starts
-let gotoSec = location.hash === "#update" || fwChain ? "update" : null;   // the Settings section to show once Settings is drawn
+let gotoSec = location.hash === "#update" || fwChain ? "update" : spotCame && !setupCame ? "music" : null;   // the Settings section to show once Settings is drawn
 // A section asked for from elsewhere stays in view while the sections above it fill in (the timer's
 // settings and hardware report arrive a moment later), for 3 s or until the user scrolls.
 let pinSec = null;
@@ -185,6 +189,8 @@ const PRESS = {   // the first of them that is there: (its value, the element, t
   test: v => hwTest(v),
   call(v, el) { if (v === "on") return flipCallouts(); prefs.callouts[v] = !prefs.callouts[v]; savePrefs(); el.setAttribute("aria-checked", prefs.callouts[v]); $("lapnote").textContent = sampleNote(); },
   names: v => namesPress(v), su: (v, el) => SETUP_DO[v](el.dataset.id),
+  mus: v => MUS_DO[v](),
+  "mus-how": v => musPut({how: v}), "mus-by": v => musPut({by: +v}), "mus-fade": v => musPut({fade: v}),
   tstep: (v, el) => stepTrigger(+v, DB * +el.dataset.d),
   sigof(v) { sigAt = v; renderSignal(); },
   sync: (v, el) => syncPress(v, el.dataset.id),
@@ -267,7 +273,7 @@ document.addEventListener("click", e => {
   }
   if ((el = d("[data-clip]"))) { clipAction(el).catch(voiceError); return; }
   if ((el = d("[data-act]"))) return el.disabled || e.isTrusted && misTap(el) || ACT[el.dataset.act]?.(el);
-  for (const k in PRESS) if ((el = d(`[data-${k}]`))) return el.disabled || PRESS[k](el.dataset[k], el, e);
+  for (const k in PRESS) if ((el = d(`[data-${k}]`))) return el.disabled || PRESS[k](el.getAttribute(`data-${k}`), el, e);
   if (d("#live")) { openPop(!popOpen()); return; }
   if (d("[data-alerts]")) { openPop(true); return; }
 });
@@ -296,6 +302,7 @@ document.addEventListener("toggle", e => {
 }, true);
 document.addEventListener("submit", e => {
   if (e.target.id === "setwho") { e.preventDefault(); return crewAdd(); }
+  if (e.target.id === "setspot") { e.preventDefault(); return spotGo(); }
   if (/^(pairown|pairname|pairgog|tieform|ownform)$/.test(e.target.id)) {
     e.preventDefault(); if (e.target.id === "pairname") return pairNamed(); if (e.target.id === "pairgog") return pairPhrase(e.target);
     const v = tieText(e.target.querySelector("input").value); if (e.target.id === "tieform") { tieEdit = null; tieDo(`do=name&id=${e.target.dataset.id}&name=${v}`); return; }

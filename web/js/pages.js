@@ -2,7 +2,7 @@
 // Settings is a short list of pages: each opens on its own, and the list says what it is set to now.
 // An old link to a section (data-sec="battery") opens the page that holds it.
 const timerPage = () => ["link", ties?.timers.length > 1 ? "Timers" : "Timer"];
-const dayPages = () => [["pilots", "Pilots"], ["callouts", "Callouts"],
+const dayPages = () => [["pilots", "Pilots"], ["callouts", "Callouts"], ["music", "Music"],
   ...(direct() ? [["timer", "Timer"], ["dongle", "Dongle"]] : [timerPage(), ...(simPage() ? [["sim", "Simulator"]] : []), ["update", "Update"]])];
 // What nobody needs on an ordinary day is shown with Expert on (prefs.expert), and is .xp in the pages above. Hidden never
 // means changed: what is set stays, and hiddenSays() tells of it. A link to something hidden shows all until Settings is left.
@@ -22,7 +22,7 @@ function flipExpert() {
   prefs.expert = !expert(); lentExpert = false; savePrefs();
   $("setwrap").classList.toggle("expert", prefs.expert); document.querySelector("[data-act=expert]").setAttribute("aria-checked", prefs.expert);
   if (!setPages().some(([p]) => p === setPage)) { if (setNarrow.matches) keepWrite("setPage", setPage = "pilots", true); else openPage("pilots"); }
-  tickSetNav(); renderDetect(); renderBattery(); renderSaving();   // what was hidden had no width
+  tickSetNav(); renderDetect(); renderBattery(); renderSaving(); drawMusicSet();   // what was hidden had no width
 }
 let setPage = keepRead("setPage", true) || "pilots";   // the page open
 let setList = true;   // below 1000 px wide the list and a page take turns: the list first
@@ -36,6 +36,7 @@ function pageIcon(id) {
     case "detect": return icon(`<path d="M3 18h4c3 0 3-12 5-12s2 12 5 12h4"/><path d="M3 11h4M17 11h4"/>`);
     case "race": return icon(`<path d="M5 21V4M5 4c4-2 7 2 14 0v9c-7 2-10-2-14 0"/>`);
     case "callouts": return soundIcon(prefs.callouts.on);
+    case "music": return icon(`<path d="M9 18V5.500l11-2V16"/><circle cx="6.500" cy="18" r="2.500"/><circle cx="17.500" cy="16" r="2.500"/>`);
     case "channels": return icon(`<path d="M12 21v-9M8.500 8.500a5 5 0 0 1 7 0M5.500 5.500a9.200 9.200 0 0 1 13 0"/>`);
     case "power": return icon(`<path d="M13 3 5.500 13.500H12L11 21l7.500-10.500H12z"/>`);
     case "link": case "timer": return noBatt(p) && direct() ? icon(SYS.power) : p && !noBatt(p) ? `<span class="pm pmset ${modeCls(p)} ${online() || timerOff() ? "" : "si stale"}">${modeRing(p)}</span>` : barsIcon(L?.up ? Math.min(linkQuality(L).to, linkQuality(L).from) : 0);
@@ -55,6 +56,7 @@ function pageSum(id) {
     case "detect": return !st || D === null ? "" : detCalibrating() ? "Waiting for a fly-through" : MODES[detMode()][0];
     case "race": return reading ? "" : `Start tone after ${f.delay_min}–${f.delay_max} s`;
     case "callouts": return c.on ? LAP_SAYS.filter(([k]) => c[k]).map(([, t], i) => i ? t.toLowerCase() : t).join(", ") || "Only the chime" : "Off";
+    case "music": return musSum();
     case "power": { if (noBatt(p)) return ""; const c = setNow("power"), s = setNow("saving"); return [c && (c.charge ? `${c.max_ma} mA` : "Charging off"), s && (s.rest ? `rest ${s.rest_min} min` : "never rests")].filter(Boolean).join(", "); }
     case "link": { const t = inUse(), n = crewSum(); return n ? n.n === n.of ? `${n.n} connected` : `${n.n} of ${n.of} connected` : t ? esc(t.guest ? guestSay(t.guest) : tieName(t)) : ties?.state === "damaged" ? "Cannot be read" : st?.link || flying() ? linkQuality(st?.link).word : ""; }
     case "sim": return flying() ? simWord() : sim == null ? "" : simOld() ? "Needs newer firmware" : "Off";
@@ -81,6 +83,7 @@ function openPage(id) {
   $("setwrap")?.classList.remove("list");
   if (moved && (setNarrow.matches || scrollY > 0)) scrollTo(0, 0);
   if (id === "detect") renderDetect();
+  if (id === "music") drawMusicSet();
   renderBattery(); renderSaving();   // a hidden page's choices have no width to mark
 }
 // On a phone a page opened from the list is a step of its own, so the browser's Back returns to the list.
@@ -119,6 +122,7 @@ function drawSettings() {
     ${page("detect", `<section class="sec" id="s-detect"><h2>Detection</h2><p>How the timer decides that a pilot passed the gate. Saved on the timer.</p>
       <div id="detbox"></div></section>`)}
     ${page("race", raceSection())}
+    ${page("music", `<section class="sec" id="s-music"><h2>Music</h2><div id="musbox"></div></section>`)}
     ${page("callouts", `<section class="sec" id="s-callouts"><h2>Callouts</h2><p>Spoken by this device. Keep the page open.</p>
       <p class="note" id="speaks">${speaksNote()}</p>
       <div id="namecard"></div>
@@ -148,7 +152,7 @@ function drawSettings() {
     <section class="sec xp" id="s-link"><h2>Link</h2><div class="card"><dl class="kvl" id="linkrows"></dl></div><p class="note" data-clock>${clockText()}</p></section>${linkSection()}<section class="sec xp" id="s-address" hidden></section>`) + page("sim", `<section class="sec" id="s-sim"></section>`) + page("update", updateSection())}
   </div></div>`;
   if (typed) $("npilot").value = typed;
-  renderLink(); renderPilots(); renderPack(); renderHw(); renderSaving(); renderBattery(); renderUpdate(); renderRaceLocks(); renderDetect(); renderRestart(); drawTies(); drawCourse(); drawSimSet(); drawLink(); drawAddress();
+  renderLink(); renderPilots(); renderPack(); renderHw(); renderSaving(); renderBattery(); renderUpdate(); renderRaceLocks(); renderDetect(); renderRestart(); drawTies(); drawCourse(); drawSimSet(); drawMusicSet(); drawLink(); drawAddress();
   if (gotoSec) { showSec(gotoSec); gotoSec = null; }
 }
 // The timer's battery, how it spent the day, and the way to turn it off.

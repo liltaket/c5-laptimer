@@ -37,5 +37,5 @@ async function loop() {
 }
 const pokeRefresh = () => { clearTimeout(loopT); loopT = setTimeout(loop, 40); };
 { const q = new URLSearchParams(location.search), is = q.get("tv"); if (is !== null) showTv(is === "light" ? "light" : "dark", q.get("pilot")); }
-loop();
+loop(); startMusic();
 setInterval(() => { drawTv(); if (view !== "timing") return; if (mode === "practice") tv === null && tickPractice(); else { tickPanel(); if (tv === null && (raceState() || busyState(session().state))) renderBoard(); } }, 100);
