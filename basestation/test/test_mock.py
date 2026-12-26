@@ -269,19 +269,27 @@ def number():
 
 def a_friend_uses_mine():
     with Pair(1) as p:
+        # The owner's asks again after half a minute if it missed the timer's word.
+        guest = lambda on: p.until("/api/pair", lambda j: j["timers"][0]["guest"] and j["timers"][0]["guest"]["round"] == on)
         here = [*(q for q in READ if "wait" not in q[1]), *((O, "/api/cmd", f"cmd={c}&timer={{use}}") for c in ("stop", "start&delay=0", "find&on=1", "saving&rest_min=5", "x")),
                 (O, "/api/ota", "action=start&timer={use}"), (O, "/api/laps", "clear={newest}&area={area}&timer={use}"), (O, "/api/pair", "do=forget&id={use}")]
         p.mock("pair?friend=owner")   # nobody else's can be used: it is not told of
-        p.real("friend=use&timer=0", "run=8000")
+        p.real("friend=use&timer=0")
+        guest(False)
         p.mock("pair?guest=Alex")
         p.same("a friend uses it", *here)
-        p.real("friend=start&timer=0", "run=8000")
+        p.real("friend=start&timer=0")
+        guest(True)
         p.mock("pair?guest=Alex&round=1")
         p.same("a friend's round", *here, (O, "/api/pair", "do=take&id={use}"), (G, "/api/pair"), (G, "/api/timers"))
         p.real("friend=stop&timer=0", "run=15000")
+        p.until("/api/state?since=0", lambda j: j.get("link") and j["link"]["from_timer"]["loss"] is not None and j["link"]["to_timer"]["loss"] is not None)
         p.mock("pair?guest=")
         p.same("taken back after the round", (G, "/api/pair"), (G, "/api/timers"), (G, "/api/state?since=0"))
-        p.real("friend=use&timer=0", "run=5000", "friend=start&timer=0", "run=8000")
+        p.real("friend=use&timer=0")
+        guest(False)
+        p.real("friend=start&timer=0")
+        guest(True)
         p.mock("pair?guest=Alex&round=1")
         p.same("a friend's round is stopped", (O, "/api/pair", "do=stop&id={use}"))
         p.real("run=60000")
