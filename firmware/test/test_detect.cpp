@@ -766,6 +766,53 @@ void retuneForgets() {
     CHECK(d.view(0).state == detect::SeatState::Learning);   // as Auto from now on
 }
 
+// The readings stop at the top of a pass, for as long as 32 bits of
+// microseconds take to turn over: all is as after any other long silence.
+void silentForATurn() {
+    constexpr double kTurnS = 4294.967296;
+    for (detect::Mode mode : {detect::Mode::Manual, detect::Mode::Auto, detect::Mode::Tuned}) {
+        std::vector<double> after[2];
+        for (int turn = 0; turn < 2; ++turn) {
+            detect::Detector d;
+            d.begin();
+            d.setMode(mode);
+            const double onS = 26.01 + (turn ? kTurnS + 0.1 : 3600);
+            Trace trace;
+            for (double t : {8.0, 14.0, 20.0, 26.0}) trace.pass(t, 6, 40);
+            play(d, trace, 0, 26.01);
+            Trace later;
+            for (double t : {8.0, 14.0, 20.0}) later.pass(onS + t, 6, 40);
+            for (const Pass& p : play(d, later, onS, onS + 26)) after[turn].push_back(p.us / 1e6 - onS);
+        }
+        CHECK(after[0].size() >= 3 && after[0].size() == after[1].size());
+        for (size_t i = 0; i < after[0].size() && i < after[1].size(); ++i)
+            CHECK(after[0][i] < 0 || fabs(after[0][i] - after[1][i]) < 0.02);   // else from before the silence
+    }
+}
+
+// The readings stop somewhere on a pass's way down, for a few seconds or for
+// long: how long says nothing about the pass.
+void silentOnTheWayDown() {
+    unsigned told = 0;
+    for (double stopS = 14.002; stopS < 14.4; stopS += 0.002) {
+        unsigned found[2] = {};
+        for (int longer = 0; longer < 2; ++longer) {
+            detect::Detector d;
+            d.begin();
+            d.setMode(detect::Mode::Tuned);
+            d.setPeak(0, wireOf(40));
+            Trace trace;
+            for (double t : {8.0, 14.0}) trace.pass(t, 6, 40);
+            for (const Pass& p : play(d, trace, 0, stopS)) found[longer] += p.us > 12000000;
+            const double onS = stopS + (longer ? 40 : 9);
+            for (const Pass& p : play(d, trace, onS, onS + 2)) found[longer] += p.us > 12000000;
+        }
+        CHECK(found[0] == found[1]);
+        told += found[1];
+    }
+    CHECK(told > 50);
+}
+
 // A guest's channel makes the timer forget a fly-through, but not the owner's.
 void guestLeavesNothing() {
     Store store;
@@ -1295,6 +1342,81 @@ void breaks() {
                 CHECK(sameTimes(timesOf(d, all, 0, s + 3), due));
                 CHECK(d.view(0).state == detect::SeatState::Ok && d.view(0).held == 0);
             }
+}
+
+// Set down near the timer long before the flight: that hump tells how strong a
+// pass is, so the first of the flight counts at once, but it is not one itself.
+void longBeforeTheFlight() {
+    for (double agoS : {60.0, 89.0, 91.0, 3000.0}) {
+        detect::Detector d;
+        d.begin();
+        d.setMode(detect::Mode::Auto);
+        const std::vector<Gate> all = {{9, 27}, {9 + agoS, 29}, {14 + agoS, 28}, {19 + agoS, 27}};
+        const std::vector<Gate> due(all.begin() + (agoS > 90), all.end());
+        CHECK(sameTimes(timesOf(d, std::vector<Gate>(all.begin(), all.begin() + 2), 0, all[1].s + 2.5),
+                        std::vector<Gate>(due.begin(), due.end() - 2)));
+        CHECK(d.view(0).state == detect::SeatState::Ok && d.view(0).held == 0);
+        detect::Detector whole;
+        whole.begin();
+        whole.setMode(detect::Mode::Auto);
+        CHECK(sameTimes(timesOf(whole, all, 0, all[3].s + 3), due));
+    }
+}
+
+// One drone in a room, tops and lap times as in a real flight there. The next
+// race channel heard it 25 dB weaker, at the same moments: no passes of its own.
+void leakInARoom() {
+    detect::Detector d;
+    d.begin();
+    d.setMode(detect::Mode::Auto);
+    Trace own;
+    own.points = {{0, -1}};
+    for (const Gate& g : {Gate{4, 42}, Gate{14.3, 42}, Gate{22.2, 41}, Gate{30.2, 41}, Gate{38, 42}}) own.pass(g.s, 3, g.db);
+    laprf::PassFinder::Pass p;
+    Random random;
+    unsigned found[2] = {};
+    for (uint64_t us = 0; us < 42000000; us += 2000) {
+        const double t = us / 1e6;
+        found[0] += d.sample(0, (uint16_t)(wireOf(own.at(t)) + 32 * random.gauss()), us, 2300, &p);
+        found[1] += d.sample(1, (uint16_t)(wireOf(std::max(-1.0, own.at(t + 0.001) - 25)) + 32 * random.gauss()), us + 1000, 2300, &p);
+    }
+    CHECK(found[0] == 5 && found[1] == 0);
+}
+
+// Times and tops of a real flight in a room, where the signal was gone for a
+// moment just after a pass and came back 1.2 s later: no second pass.
+void hiddenJustAfterAPass() {
+    for (detect::Mode m : {detect::Mode::Auto, detect::Mode::Tuned}) {
+        detect::Detector d;
+        d.begin();
+        d.setMode(m);
+        const std::vector<Gate> laps = {{4, 37.9}, {8.63, 40.2}, {13.96, 36.9}, {18.39, 36.9}, {23.05, 38.9}, {33.43, 37.8}, {38, 38}};
+        std::vector<Gate> heard = laps;
+        heard.insert(heard.begin() + 5, {24.26, 36.4});
+        CHECK(sameTimes(timesOf(d, heard, 0, 41), laps));
+    }
+}
+
+// A weak pilot goes through the gate while a stronger one, 24 dB over them,
+// comes to it, leaves it or waits by it: every pass counts.
+void besideAStrongerOne() {
+    detect::Detector d;
+    d.begin();
+    d.setMode(detect::Mode::Auto);
+    Trace weak, strong;
+    weak.points = strong.points = {{0, -1}};
+    for (int k = 0; k < 8; ++k) weak.pass(5 + 8 * k, -1, 22);
+    for (int k = 0; k < 8; k += 2) {
+        strong.points.insert(strong.points.end(), {{3 + 8 * k, 5}, {4.5 + 8 * k, 46}, {6.5 + 8 * k, 46}, {7.5 + 8 * k, 5}});
+        strong.pass(14 + 8 * k, 5, 46);
+    }
+    laprf::PassFinder::Pass p;
+    unsigned found = 0;
+    for (uint64_t us = 0; us < 66000000; us += 2000) {
+        d.sample(0, (uint16_t)wireOf(strong.at(us / 1e6)), us, 2300, &p);
+        found += d.sample(1, (uint16_t)wireOf(weak.at(us / 1e6)), us + 1000, 2300, &p);
+    }
+    CHECK(found == 8);
 }
 
 // One pilot takes a break while another flies on.
@@ -1887,6 +2009,8 @@ int main() {
     linkedAndOwn();
     calibration();
     retuneForgets();
+    silentForATurn();
+    silentOnTheWayDown();
     guestLeavesNothing();
     guestLeavesOthersAlone();
     storeRoundTrip();
@@ -1908,6 +2032,10 @@ int main() {
     unsure();
     underNoise();
     breaks();
+    longBeforeTheFlight();
+    leakInARoom();
+    hiddenJustAfterAPass();
+    besideAStrongerOne();
     breakWhileOthersFly();
     weakPass();
     carriedAbout();

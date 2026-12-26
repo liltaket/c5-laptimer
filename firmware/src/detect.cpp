@@ -26,7 +26,7 @@ bool getSettings(const uint8_t* p, Settings* s) {
 }
 
 // A longer gap between two readings tells the floor no more than this.
-constexpr uint64_t kLongestUs = 200000;
+constexpr uint32_t kLongestUs = 200000;
 static_assert(kLongestUs < kFloorFallUs);
 
 bool validDrop(uint16_t drop) { return drop >= kMinDrop && drop <= kMaxDrop; }
@@ -100,7 +100,8 @@ void Detector::setMode(Mode m) {
 
 // No pass under way, and the next one needs the signal low first.
 void Detector::clear(Seat& s) {
-    s.crossing = s.armed = s.waits = false;
+    s.crossing = s.armed = false;
+    s.waits = Seat::Wait::No;
     s.finder.stop();
     s.found = s.offLaps = 0;
     s.judge = PassJudge();
@@ -296,34 +297,34 @@ void Detector::trackFloor(Seat& s, uint32_t dtUs) {
 bool Detector::sample(unsigned seat, uint16_t wire, uint64_t tUs, float threshold, laprf::PassFinder::Pass* out) {
     if (seat >= kSeats) return false;
     Seat& s = seats_[seat];
-    const uint64_t sinceUs = s.sampled && tUs > s.lastUs ? tUs - s.lastUs : 0, dtUs = sinceUs > kLongestUs ? kLongestUs : sinceUs;
-    if (sinceUs > kWaitUs) s.waits = false;   // the seat was off
+    const uint64_t agoUs = s.sampled && tUs > s.lastUs ? tUs - s.lastUs : 0;
+    const uint32_t sinceUs = agoUs > AutoFinder::kGapUs ? AutoFinder::kGapUs : (uint32_t)agoUs;
+    if (sinceUs > kWaitUs) s.waits = Seat::Wait::No;   // the seat was off
     s.sampled = true;
     s.lastUs = tUs;
     s.last = wire;
     s.threshold = threshold;
-    trackFloor(s, (uint32_t)dtUs);
-    if (common_.mode != Mode::Manual) return sampleFinder(s, wire, tUs, out);
+    trackFloor(s, sinceUs > kLongestUs ? kLongestUs : sinceUs);
+    if (common_.mode != Mode::Manual) return sampleFinder(s, wire, tUs, sinceUs, out);
     if (sampleManual(s, wire, tUs, out)) {
         // Two so close are one to the LapRF core (its minimum lap).
         if (s.found < 0xFF && (!s.found || out->peakUs - s.foundUs > kSamePassUs)) ++s.found;
         s.foundUs = out->peakUs;
-        if (!s.waits) {   // else another dip of the same top
-            s.waits = true;
+        if (s.waits == Seat::Wait::No) {   // else another dip of the same top
+            s.waits = tUs - s.crossUs < kFlutterUs ? Seat::Wait::Flutter : Seat::Wait::Pass;
             s.waitUs = out->peakUs;
             s.waitTop = out->peak;
             s.waitFromUs = s.crossUs;
-            s.waitForUs = tUs - s.crossUs;
             s.waitFresh = s.fresh;
         }
     }
     AutoFinder::Hump hump;
-    s.finder.sample(wire, tUs, strongestOther(s, tUs), &s.shape, &hump);
+    s.finder.sample(wire, tUs, sinceUs, strongestOther(s, tUs), s.shape, &hump);
     AutoFinder::Pass seen;
     if (s.finder.next(&seen)) agree(s, seen);
-    if (timed(s, tUs, out)) s.judge.add({out->peakUs, out->peak, s.waitFresh, s.finder.stoodOut()}, (int)threshold);
+    if (timed(s, tUs, out)) s.judge.add({out->peakUs, out->peak, s.waitFresh, s.finder.stoodOut(), false}, (int)threshold);
     PassJudge::Pass told;
-    if (!s.judge.next(tUs, s.crossing || s.waits, &told) || fromBefore(told.us)) return false;
+    if (!s.judge.next(tUs, s.crossing || s.waits != Seat::Wait::No, &told) || fromBefore(told.us)) return false;
     out->peakUs = told.us;
     out->peak = told.doubt ? told.top | laprf::kDoubt : told.top;
     return true;
@@ -331,7 +332,7 @@ bool Detector::sample(unsigned seat, uint16_t wire, uint64_t tUs, float threshol
 
 // Manual's pass that waits, once its whole top has been heard.
 bool Detector::timed(Seat& s, uint64_t tUs, laprf::PassFinder::Pass* out) {
-    if (!s.waits) return false;
+    if (s.waits == Seat::Wait::No) return false;
     const uint64_t topUs = s.shape.topUs() > s.waitUs ? s.shape.topUs() : s.waitUs;
     if (s.finder.rose() && tUs - topUs < kAfterTopUs && waiting(s, tUs)) return false;
     handOver(s, out);
@@ -339,7 +340,8 @@ bool Detector::timed(Seat& s, uint64_t tUs, laprf::PassFinder::Pass* out) {
 }
 
 void Detector::handOver(Seat& s, laprf::PassFinder::Pass* out) {
-    s.waits = false;
+    const bool flutter = s.waits == Seat::Wait::Flutter;
+    s.waits = Seat::Wait::No;
     out->peak = s.waitTop;
     out->peakUs = s.waitUs;
     const uint64_t topUs = s.shape.topUs();
@@ -347,7 +349,7 @@ void Detector::handOver(Seat& s, laprf::PassFinder::Pass* out) {
     // The hump can be another pass's: the signal hardly rose for this one, or
     // rose again soon after. Then it has its own time. But a flutter over the
     // threshold on the way up or down is no pass, and has the hump's.
-    if (s.waitForUs >= kFlutterUs) {
+    if (!flutter) {
         if ((topUs > s.waitUs ? topUs - s.waitUs : s.waitUs - topUs) > kAfterTopUs) return;
     } else if (topUs < s.waitFromUs && (topUs != s.timedUs || s.waitTop + kAlikeTop >= s.shape.top())) {
         return;
@@ -366,7 +368,7 @@ bool Detector::last(unsigned seat, laprf::PassFinder::Pass* out) {
     Seat& s = seats_[seat];
     if (waiting(s, s.lastUs)) {
         handOver(s, out);
-        s.judge.add({out->peakUs, out->peak, s.waitFresh, s.finder.stoodOut()}, (int)s.threshold);
+        s.judge.add({out->peakUs, out->peak, s.waitFresh, s.finder.stoodOut(), false}, (int)s.threshold);
     }
     PassJudge::Pass told;
     if (!s.judge.last(&told)) return false;
@@ -408,7 +410,7 @@ bool Detector::sampleManual(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFin
     return false;
 }
 
-bool Detector::sampleFinder(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFinder::Pass* out) {
+bool Detector::sampleFinder(Seat& s, uint16_t wire, uint64_t tUs, uint32_t sinceUs, laprf::PassFinder::Pass* out) {
     const bool tuned = common_.mode == Mode::Tuned;
     if (tuned) {
         const Settings& set = settings((unsigned)(&s - seats_));
@@ -417,7 +419,7 @@ bool Detector::sampleFinder(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFin
     }
     s.finder.inRound(round_);
     AutoFinder::Hump hump;
-    const bool ended = s.finder.sample(wire, tUs, strongestOther(s, tUs), &s.shape, &hump);
+    const bool ended = s.finder.sample(wire, tUs, sinceUs, strongestOther(s, tUs), s.shape, &hump);
     // The fly-through: not a drone held up beside the timer, or carried past.
     if (ended && s.cal == Cal::Fly && hump.quick && !hump.start && hump.us >= s.calStartUs) {
         s.known = (uint16_t)hump.top;

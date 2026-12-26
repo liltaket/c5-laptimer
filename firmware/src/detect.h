@@ -49,6 +49,7 @@ constexpr uint16_t kDefaultDrop = 160, kMinDrop = 16, kMaxDrop = 2048;
 // Manual waits this long after a pass's top, for the rest of it, and no longer
 // than kWaitUs after the highest reading it had when it ended.
 constexpr uint64_t kAfterTopUs = 500000, kWaitUs = 2500000;
+static_assert(AutoFinder::kGapUs > kWaitUs);
 
 constexpr uint32_t kFloorFallUs = 500000;   // time constant down
 constexpr uint32_t kFloorRiseUs = 4000000 / 64;   // for each unit up: a quarter of a dB a second
@@ -216,7 +217,7 @@ private:
         uint64_t foundUs = 0;
         uint64_t waitUs = 0;   // Manual's pass that waits for its time: its highest reading
         uint64_t crossUs = 0;  // when the crossing began
-        uint64_t waitFromUs = 0, waitForUs = 0;   // the crossing of the pass that waits, and how long it lasted
+        uint64_t waitFromUs = 0;   // when the crossing of the pass that waits began
         uint64_t timedUs = 0;  // the top of the hump that gave a pass its time last
         uint64_t calStartUs = 0, calAtUs = 0;
         float threshold = 0;   // the LapRF threshold last seen
@@ -230,7 +231,8 @@ private:
         uint8_t offLaps = 0;   // laps in a row that the finder found otherwise
         Cal cal = Cal::Idle;
         bool own = false, sampled = false, hasFloor = false, hasCalAt = false;
-        bool crossing = false, armed = true, waits = false;   // Manual
+        bool crossing = false, armed = true;   // Manual
+        enum class Wait : uint8_t { No, Flutter, Pass } waits = Wait::No;   // the pass that waits: its crossing was shorter than kFlutterUs, or not
         bool fresh = false, waitFresh = false;   // the drone came from away: for the crossing, and the pass that waits
     };
 
@@ -252,12 +254,12 @@ private:
     uint16_t strongestOther(const Seat& s, uint64_t tUs) const;
     bool sampleManual(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFinder::Pass* out);
     bool waiting(const Seat& s, uint64_t nowUs) const {
-        return s.waits && nowUs - s.waitUs < (s.waitForUs < kFlutterUs ? kWaitUs : kAfterTopUs);
+        return s.waits != Seat::Wait::No && nowUs - s.waitUs < (s.waits == Seat::Wait::Flutter ? kWaitUs : kAfterTopUs);
     }
     bool timed(Seat& s, uint64_t tUs, laprf::PassFinder::Pass* out);
     void handOver(Seat& s, laprf::PassFinder::Pass* out);
     bool fromBefore(uint64_t us) const { return liveTime_ && us + kBeforeRaceUs < liveTimeUs_; }
-    bool sampleFinder(Seat& s, uint16_t wire, uint64_t tUs, laprf::PassFinder::Pass* out);
+    bool sampleFinder(Seat& s, uint16_t wire, uint64_t tUs, uint32_t sinceUs, laprf::PassFinder::Pass* out);
     void agree(Seat& s, const AutoFinder::Pass& p);
     SeatState stateOf(const Seat& s) const;
     void clear(Seat& s);

@@ -13,7 +13,7 @@ namespace {
 constexpr int kDb = 64;   // wire units per dB
 constexpr int kRise = 10 * kDb;
 constexpr uint32_t kReleaseUs = 85000;    // time constant of the level's fall
-constexpr uint64_t kShortestUs = 50000;   // shorter is no drone, by the level
+constexpr uint32_t kShortestUs = 50000;   // shorter is no drone, by the level
 // The level falls so slowly that a weak burst looks long: the readings must be
 // within kNearTop of the top for kNearUs too, all told. A weak drone that goes
 // by 30 cm away at 160 km/h takes just longer.
@@ -26,29 +26,35 @@ constexpr uint32_t kShare = 70, kStayUs = 60000;
 // After a longer hole in the readings nobody knows what was there: it counts
 // as this much.
 constexpr uint32_t kHoleUs = 5000;
-constexpr uint64_t kBelowUs = 300000;     // this long under the end: two lobes are one hump
+constexpr uint32_t kBelowUs = 300000;     // this long under the end: two lobes are one hump
 // A drone that lands beside the gate ends the hump too: this much down from
 // the top for so long, and so long after it.
 constexpr int kEased = 3 * kDb;
-constexpr uint64_t kEasedUs = 1000000, kEasedTopUs = 2000000;
-constexpr uint64_t kLevelUs = 5000000;    // never down: a VTX turned on, not a hump
+constexpr uint32_t kEasedUs = 1000000, kEasedTopUs = 2000000;
+constexpr uint32_t kLevelUs = 5000000;    // never down: a VTX turned on, not a hump
+static_assert(AutoFinder::kGapUs > kLevelUs);
+// A hump that goes on for longer rose this long ago: far before all else that is
+// timed in it, and 32 bits do not turn over.
+constexpr uint32_t kLongAgoUs = 1u << 31;
+static_assert(kLongAgoUs / 100 > AutoFinder::kGapUs + kLevelUs);
 // From a stand a hump starts with this rise, and is one when it falls by
 // kStoodFall this soon after the top, the readings slower than kOffUs. More than
 // kStoodUp over the stand it came from farther away.
 constexpr int kStoodRise = 3 * kDb, kStoodFall = 14 * kDb, kStoodUp = 12 * kDb;
-constexpr uint64_t kStoodUs = 2500000, kOffUs = 60000;
+constexpr uint32_t kStoodUs = 2500000, kOffUs = 60000;
 // Quick: this much lower kAwayUs and more from the top, before it and after.
 // A receiver that is saturated makes the top flat: it may last so long.
 constexpr int kQuick = 4 * kDb, kFlat = 1 * kDb;
-constexpr uint64_t kFlatUs = 1500000;
-constexpr uint64_t kPastUs = 170000, kAwayUs = 1000000;   // kPast of them
+constexpr uint32_t kFlatUs = 1500000;
+constexpr uint32_t kPastUs = 170000, kAwayUs = 1000000;   // kPast of them
 constexpr float kSure = 2 * kDb;          // at most this much under the known top: a pass, quick or not
 constexpr float kAlike = 6 * kDb;
-constexpr uint64_t kApartUs = 2000000;    // passes at least this far apart, while learning
+constexpr uint64_t kApartUs = 2000000;    // passes are at least this far apart
 constexpr float kEarlyLap = 0.75f;
 constexpr float kFollow = 1.5f * kDb;     // the usual top moves at most this much a pass
 constexpr float kOver = 8 * kDb;          // two passes this much over it: it was wrong
 constexpr int kLeak = 30 * kDb;           // another seat this much stronger is what is heard
+constexpr int kEcho = 20 * kDb, kAlong = 4 * kDb;   // or this much, if it rose and fell along with it
 constexpr float kLostLaps = 2.5f;
 constexpr float kLostUs = 20000000;
 constexpr uint64_t kLongestLapUs = 90000000;   // longer was a break
@@ -102,32 +108,32 @@ unsigned AutoFinder::held(uint64_t sinceUs, uint64_t nowUs) const {
     return n;
 }
 
-void AutoFinder::begin(uint64_t tUs, Shape* shape) {
+void AutoFinder::begin(uint16_t x, uint16_t other, uint64_t tUs, Shape& shape) {
     high_ = true;
+    from_ = x;
+    otherFrom_ = other;
     top_ = older_ = before_ = after_ = 0;
-    topUs_ = pastUs_ = roseUs_ = tUs;
+    topUs_ = pastUs_ = roseUs_ = nowUs_;
     nearUs_ = longestUs_ = stayUs_ = gapsUs_ = awayUs_ = 0;
     memset(past_, 0, sizeof past_);
-    if (shape) shape->begin(tUs);
+    shape.begin(tUs);
 }
 
-bool AutoFinder::sample(uint16_t wire, uint64_t tUs, uint16_t other, Shape* shape, Hump* ended) {
+bool AutoFinder::sample(uint16_t wire, uint64_t tUs, uint32_t sinceUs, uint16_t other, Shape& shape, Hump* ended) {
     if (!sampled_) {
         sampled_ = true;
         last_[0] = last_[1] = wire;
         level_ = low_ = stand_ = wire;
         stood_ = round_;
-        lastUs_ = tUs;
+        sinceUs = 0;
     }
     // The middle of three: a burst in one reading is nothing.
     const uint16_t x = middle(last_[0], last_[1], wire);
     last_[0] = last_[1];
     last_[1] = wire;
-    const uint64_t dtUs = tUs - lastUs_;
-    lastUs_ = tUs;
     const float over = x - level_;
     if (over > 0) level_ = x;
-    else level_ += dtUs < kReleaseUs ? over * ((float)(uint32_t)dtUs / kReleaseUs) : over;
+    else level_ += sinceUs < kReleaseUs ? over * ((float)sinceUs / kReleaseUs) : over;
 
     if (!high_) {
         // Only a rise can take it over the lowest level by so much.
@@ -138,17 +144,22 @@ bool AutoFinder::sample(uint16_t wire, uint64_t tUs, uint16_t other, Shape* shap
         }
         small_ = level_ <= low_ + kRise;
         if (small_ && (!stood_ || level_ <= low_ + kStoodRise)) return false;
-        begin(tUs, shape);
-    } else if (small_) {
-        if (level_ < low_) low_ = level_;
-        if (level_ > low_ + kRise) {
-            small_ = false;
-            begin(tUs, shape);
+        begin(x, other, tUs, shape);
+    } else {
+        nowUs_ += sinceUs;
+        if (small_) {
+            if (level_ < low_) low_ = level_;
+            if (level_ > low_ + kRise) {
+                small_ = false;
+                begin(x, other, tUs, shape);
+            }
         }
     }
-    if (shape) shape->push(x, tUs);
-    if (tUs - pastUs_ >= kPastUs) {
-        pastUs_ = tUs;
+    const uint32_t nowUs = nowUs_;
+    shape.push(x, tUs);
+    if (nowUs - pastUs_ >= kPastUs) {
+        pastUs_ = nowUs;
+        if (nowUs - roseUs_ > kLongAgoUs) roseUs_ = nowUs - kLongAgoUs;
         pastAt_ = (uint8_t)((pastAt_ + 1) % kPast);
         older_ = std::max(older_, past_[pastAt_]);
         past_[pastAt_] = 0;
@@ -159,42 +170,42 @@ bool AutoFinder::sample(uint16_t wire, uint64_t tUs, uint16_t other, Shape* shap
     if (x > stand_ + kStoodUp) stood_ = false;
     if (x > top_) {
         top_ = x;
-        topUs_ = flatUs_ = tUs;
+        topUs_ = flatUs_ = nowUs;
         other_ = other;
         before_ = older_;
         after_ = 0;
-        belowUs_ = easedUs_ = 0;
+        below_ = eased_ = false;
     } else if (x >= top_ - kFlat) {
-        flatUs_ = tUs;
+        flatUs_ = nowUs;
         after_ = 0;
-    } else if (tUs - flatUs_ >= kAwayUs) {
+    } else if (nowUs - flatUs_ >= kAwayUs) {
         after_ = std::max(after_, x);
     }
-    const uint32_t knownUs = dtUs < kHoleUs ? (uint32_t)dtUs : kHoleUs;
+    const uint32_t knownUs = sinceUs < kHoleUs ? sinceUs : kHoleUs;
     if (x >= top_ - kNearTop) {
         nearUs_ += knownUs;
         stayUs_ += knownUs;
         longestUs_ = std::max(longestUs_, stayUs_);
         gapsUs_ += awayUs_;
         awayUs_ = 0;
-        highUs_ = overUs_ = tUs;
+        highUs_ = overUs_ = nowUs;
     } else {
         awayUs_ += knownUs;
         stayUs_ = 0;
-        if (x >= top_ - kStoodFall) overUs_ = tUs;
+        if (x >= top_ - kStoodFall) overUs_ = nowUs;
     }
     const int level = (int)level_;   // what is under it stays under it
-    if (level >= top_ - kRise) belowUs_ = 0;
-    else if (!belowUs_) belowUs_ = tUs;
-    if (level >= top_ - kEased) easedUs_ = 0;
-    else if (!easedUs_) easedUs_ = tUs;
+    if (level >= top_ - kRise) below_ = false;
+    else if (!below_) below_ = true, belowUs_ = nowUs;
+    if (level >= top_ - kEased) eased_ = false;
+    else if (!eased_) eased_ = true, easedUs_ = nowUs;
     // No more than has to be known for each reading: with eight seats on this is a part of the scan's pace.
-    const uint64_t topAgoUs = tUs - topUs_;
+    const uint32_t topAgoUs = nowUs - topUs_;
     const bool gone = level < top_ - kStoodFall;
     const auto quick = [&] { return top_ - std::max(before_, after_) >= kQuick && flatUs_ - topUs_ <= kFlatUs; };
     // From a stand it is waited for a little longer: whether it flies away.
-    const bool sank = small_ ? gone : belowUs_ && tUs - belowUs_ >= kBelowUs && (!stood_ || gone || topAgoUs > kStoodUs || quick());
-    const bool landed = !small_ && easedUs_ && tUs - easedUs_ >= kEasedUs && topAgoUs >= kEasedTopUs;
+    const bool sank = small_ ? gone : below_ && nowUs - belowUs_ >= kBelowUs && (!stood_ || gone || topAgoUs > kStoodUs || quick());
+    const bool landed = !small_ && eased_ && nowUs - easedUs_ >= kEasedUs && topAgoUs >= kEasedTopUs;
     if (!sank && !landed && topAgoUs < kLevelUs) return false;
     const bool flew = stood_ && gone && topAgoUs <= kStoodUs && overUs_ - highUs_ >= kOffUs;
     high_ = false;
@@ -206,7 +217,12 @@ bool AutoFinder::sample(uint16_t wire, uint64_t tUs, uint16_t other, Shape* shap
     if ((!sank && !landed) || nearUs_ < kNearUs || (sank && belowUs_ - roseUs_ < kShortestUs)) return false;
     if (longestUs_ < kStayUs && nearUs_ < (uint64_t)(nearUs_ + gapsUs_) * kShare / 100) return false;
     if (other > top_ + kLeak || other_ > top_ + kLeak) return false;
-    *ended = {shape ? shape->time() : topUs_, (float)top_, quick() || flew, !quick() && flew};
+    // A weak pilot's own passes come while others are near, too: as strong as
+    // the usual ones they stay.
+    if ((!learned_ || top_ < usual_ - kAlike) && other_ > top_ + kEcho && other_ - otherFrom_ > top_ - from_ - kAlong &&
+        other_ - other > top_ - x - kAlong)
+        return false;
+    *ended = {shape.time(), top_, quick() || flew, !quick() && flew};
     hump(*ended);
     return true;
 }
@@ -249,11 +265,13 @@ void AutoFinder::hump(const Hump& h) {
         learn(false);
         return;
     }
+    // The same pass once more: it turned by the gate, or was hidden for a moment.
+    if (passUs_ && h.us < passUs_ + kApartUs) return;
     // Before a lap is known, also after a fly-through: only what flew past, or
     // came as close as the passes do.
     if (lapUs_ == 0 && !h.quick && h.top < usual_ - kSure) return;
     const bool early = lapUs_ > 0 && (float)(h.us - passUs_) < kEarlyLap * lapUs_;
-    if (h.top < usual_ - (early ? under_ / 2 : under_)) {
+    if (h.top < usual_ - (early ? under_ / 2.0f : (float)under_)) {
         if (!h.quick) return;
         keep(h);
         if (follow_ && lost(h.us)) learn(true);
@@ -329,17 +347,21 @@ bool AutoFinder::learn(bool again) {
             continue;
         }
         settle(sum / n);
-        memcpy(humps_, passes, n * sizeof humps_[0]);
-        count_ = releasing_ = n;
-        for (unsigned i = 0; i < n; ++i) counted(passes[i].us);
+        // From before a break: it helped to tell the top, but is no lap of these.
+        uint8_t first = 0;
+        for (uint8_t i = 1; i < n; ++i)
+            if (passes[i].us - passes[i - 1].us > kLongestLapUs) first = i;
+        count_ = releasing_ = n - first;
+        memcpy(humps_, passes + first, count_ * sizeof humps_[0]);
+        for (unsigned i = 0; i < count_; ++i) counted(humps_[i].us);
         return true;
     }
     return false;
 }
 
-bool AutoFinder::next(Pass* out) {
-    if (!releasing_ && !ready_) return false;
-    *out = {humps_[0].us, humps_[0].top, releasing_ != 0};
+// The next one to report: there is one.
+bool AutoFinder::take(Pass* out) {
+    *out = {humps_[0].us, (float)humps_[0].top, releasing_ != 0};
     if (releasing_) --releasing_;
     ready_ = false;
     memmove(humps_, humps_ + 1, --count_ * sizeof humps_[0]);

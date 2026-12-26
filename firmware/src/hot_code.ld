@@ -36,8 +36,8 @@
 
     *(.text._ZN6detect8Detector6sampleEjtyfPN5laprf10PassFinder4PassE)
     *(.text._ZN6detect8Detector12sampleManualERNS0_4SeatEtyPN5laprf10PassFinder4PassE)
-    *(.text._ZN6detect8Detector12sampleFinderERNS0_4SeatEtyPN5laprf10PassFinder4PassE)
-    *(.text._ZN6detect10AutoFinder6sampleEtytPNS_5ShapeEPNS0_4HumpE)
+    *(.text._ZN6detect8Detector12sampleFinderERNS0_4SeatEtymPN5laprf10PassFinder4PassE)
+    *(.text._ZN6detect10AutoFinder6sampleEtymtRNS_5ShapeEPNS0_4HumpE)
     *(.text._ZN6detect8Detector10trackFloorERNS0_4SeatEm)
     *(.text._ZN6detect8Detector4tickEybb)
     *(.text._ZNK6detect8Detector9serializeEPh)
