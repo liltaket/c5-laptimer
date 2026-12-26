@@ -31,7 +31,7 @@
 .ch .inp select{width:100%;text-align:left}
 .ch.dirty{background:color-mix(in srgb,var(--warn) 7%,transparent)}
 .ch.clash{background:color-mix(in srgb,var(--stop) 8%,transparent)} .ch.clash .band{border-color:color-mix(in srgb,var(--stop) 55%,var(--line))}
-.clashnote{margin:0;padding:10px 18px;font-size:13.5px;color:var(--stop);box-shadow:0 -1px 0 var(--line-2)}
+.clashnote{margin:0;padding:10px 18px;font-size:13.5px;color:var(--stop);box-shadow:0 -1px 0 var(--line-2)} .clashnote.near{color:var(--ink-2)} .clashnote b{color:var(--ink);font-weight:600}
 /* what each column is; a phone has no room for it */
 .chs .ch.colh > span:last-child{padding-left:11px}
 .chs .ch.colh{min-height:0;padding-top:8px;padding-bottom:7px;font-size:12px;color:var(--ink-3)}

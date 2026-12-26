@@ -185,6 +185,13 @@ function offSay() {
   return racing() ? `The race has the channels: ${who} ${are} not timed here until it is over.`
     : `${esc(waitSay("seat") || lostSay("seat"))} ${andList(off.map(p => label(p.mhz)))} ${are} off on the timer, so ${who} ${are} not timed. <button class="lnk" data-act="seatson" ${online() ? "" : "disabled"}>Turn on</button>`;
 }
+// Two channels on that are heard as one, and what turns one of them off: the one nobody is heard on, where only one is heard.
+function nearOffer() {
+  if (racing() || seatWay || st.timer?.laprf?.client) return "";
+  const host = hostSeats() || [], two = nearTwo(slotsNow().flatMap(({on, mhz}, i) => on ? [{i, mhz}] : [])); if (!two) return "";
+  const silent = two.filter(x => !hereNow(x.i)), can = (silent.length === 1 ? silent : two).filter(x => !host.includes(x.i));
+  return `${nearSay(two)}${can.length ? ":" : "."} ${can.map(x => `<button class="lnk" data-chanoff="${x.i}" aria-label="Turn off ${label(x.mhz)}" ${online() ? "" : "disabled"}>${label(x.mhz)} off</button>`).join("")}`;
+}
 // One pilot large, with all their laps, and the others small below; the same pilot again: everyone alike.
 function zoomPilot(key) {
   const box = $("pbody"), was = zoomed; zoomed = was === key ? null : key; tickPractice(true);
@@ -205,7 +212,7 @@ function tickPractice(fresh) {
     btn.disabled = !online() || receiverDown();
     setText(btn, v.active ? "New session" : "Start session");
   }
-  morph($("p-off"), st?.slots ? offSay() : ""); $("p-off").classList.toggle("bad", !!st?.slots && !!lostSay("seat"));
+  morph($("p-off"), st?.slots ? offSay() || nearOffer() : ""); $("p-off").classList.toggle("bad", !!st?.slots && !!lostSay("seat"));
   const out = v.rows.length ? "" : outSay();
   morph($("p-wait"), st?.slots && !out ? findSay() : "");
   const msg = out ? out : !st?.slots ? noChannelsYet()

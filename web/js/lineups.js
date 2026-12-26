@@ -54,7 +54,7 @@ function flownRounds() {   // for flownBy()
 // One taken out by hand is left out, and stands in the pilot's list.out. doubt: the timer is not sure of the pass and nobody has
 // kept it; unsure: a lap that ends or begins with such a one, so its time may be wrong.
 function flown(out = takenOut()) {
-  const from = sessionFrom(), cuts = stops(), is = [boot(), from, passes.length, passes.at(-1)?.ms, prefs.minLap, prefs.maxLap, listens() && st.air.heard.map(h => `${h.mhz}@${h.since}`), ...Object.keys(out), "", ...Object.keys(keptIn())].join();
+  const from = sessionFrom(), cuts = stops(), is = [boot(), from, passes.length, passes.at(-1)?.ms, prefs.minLap, prefs.maxLap, listens() && st.air.heard.map(h => `${h.mhz}@${h.since}`), listens() && slotsNow().map((_, i) => +!!hereNow(i)).join(""), ...Object.keys(out), "", ...Object.keys(keptIn())].join();
   if (flownOf?.is === is) return flownOf.by;
   const rounds = flownRounds(), stray = strays(rounds);
   const by = countLaps(passesFrom(from).filter(x => !stray.has(x)), {cuts, out, ok: keptIn(), min: prefs.minLap, max: prefs.maxLap}, x => flownBy(x, rounds));

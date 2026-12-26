@@ -2893,6 +2893,36 @@ const TESTS = {
     await t.js(`{ sit(addPerson("Anna").id, 0); addPerson("Bo"); addPerson("Cia"); 0 }`); await hear([5658, 60000], [5732, 5000]); same("still heard", (await asked(2)).includes("Anna"), false);
     await hear([5658, 60000, 9], [5732, 5000]); same("changed channel?", (await asked(2)).split(",")[0], "Anna"); same("only asked", await t.js("nameOf(prefs.seated[0])"), "Anna");
   },
+  async "people: the channel a pilot moved from is let go at once, until somebody is heard there after the move"() {
+    // The drone changes channel in the air: the timer lists the old one for 90 s.
+    const i = serve("--gate"), post = q => fetch(`http://127.0.0.1:${MOCK + i}/mock/${q}`, {method: "POST"}); await until("the mock", () => post("air?empty=1").catch(() => null)); const t = await open("moved", {mock: i, path: "?mode=practice&quiet"});
+    const rows = () => t.js(`practiceView().rows.map(r => r.p.mhz + " " + r.p.name + " " + r.n).sort().join()`), at = mhz => t.js(`slotsNow().findIndex(s => s.on && s.mhz === ${mhz})`), listed = mhz => t.js(`!!st.air?.heard.some(h => h.mhz === ${mhz})`);
+    await post("air?fly=5769&lap=600"); await until("on R4", async () => await at(5769) >= 0); const r4 = await at(5769); await t.js(`sit(addPerson("Anna").id, ${r4}); 0`); const now = await t.js("Math.round(timerNow())"); await post(`pass?seat=${r4}&ms=${now - 11000},${now - 6000},${now - 1000}`);
+    await post("air?land=5769&fly=5658&lap=600"); await until("on R1, and two laps", async () => await rows() === "5658 R1 0,5769 Anna 2", 20000); const r1 = await at(5658);
+    await t.js(`sit(pilotNamed("Anna").id, ${r1}); 0`); same("the timer still lists R4", await listed(5769), true); same("nobody is there, and the laps are hers", await rows(), "5658 Anna 2");
+    await sleep(2500); same("nor a little later", [await listed(5769), await rows()], [true, "5658 Anna 2"]);
+    const again = await open("moved", {mock: i, path: "?mode=practice&quiet"}); await until("read again", () => again.js(`!!st && listens() && prefs.seated.includes(pilotNamed("Anna")?.id)`)); same("nor on a page just opened", [await again.js("practiceView().rows.map(r => r.p.name).join()"), await listed(5769)], ["Anna", true]); await again.stop();
+    await post("air?fly=5769&lap=600"); await until("somebody is there now", async () => await rows() === "5658 Anna 2,5769 R4 0", 15000); same("no fault", t.errors, []);
+  },
+  async "people: a drone that goes on where a pilot was moved from is there without a name"() {
+    const t = await people("goeson", "?mode=practice&quiet"), hear = (...list) => t.js(`{ st.timer.now = timerNow(); gotAt = performance.now(); const now = Math.round(st.timer.now); st.air.heard = ${JSON.stringify(list)}.map(([mhz, came, ago = 0]) => ({mhz, db: 40, ago, since: now - came, also: []})); 0 }`), rows = () => t.js("practiceView().rows.map(r => r.p.name).sort()");
+    await t.js(`sit(addPerson("Anna").id, 3); 0`); await hear([5769, 60000], [5658, 5000]); await t.js(`sit(pilotNamed("Anna").id, 0); 0`); same("just moved", await rows(), ["Anna"]);
+    await sleep(2300); await hear([5769, 62300, 2], [5658, 7300]); same("last heard at the move", await rows(), ["Anna"]); await hear([5769, 62300], [5658, 7300]); same("heard after it", await rows(), ["Anna", "R4"]);
+    // The strong drone sets off the old channel while the timer lists it: no laps there.
+    await t.js(`{ sit(addPerson("Bo").id, 3); sit(pilotNamed("Bo").id, 2); 0 }`); await hear([5769, 62300, 5], [5658, 7300], [5732, 7300]); const at = await t.js("window.flownAt = timerNow() + 30000"); await t.fly(0, [20000, 10000, 1000], "flownAt"); await t.fly(3, [19900, 10100, 900], "flownAt"); same("nobody on it", await rows(), ["Anna", "Bo"]);
+  },
+  async "people: two channels that are heard as one are said, and one is turned off with a press"() {
+    const i = serve("--gate"), post = q => fetch(`http://127.0.0.1:${MOCK + i}/mock/${q}`, {method: "POST"}); await until("the mock", () => post("air?empty=1").catch(() => null)); const t = await open("near", {mock: i, path: "?mode=practice&quiet"});
+    const says = () => t.js(`$("p-off").textContent.trim()`), on = () => t.js("slotsNow().filter(s => s.on).map(s => s.mhz).sort().join()"), slot = (seat, mhz) => t.js(`command("cmd=slot&seat=${seat}&on=1&mhz=${mhz}&t=2500").then(() => 0)`), press = mhz => t.js(`document.querySelector('#p-off [data-chanoff="' + slotsNow().findIndex(s => s.on && s.mhz === ${mhz}) + '"]').click()`);
+    await until("it listens", () => t.js("!!st && listens()")); await slot(3, 5769); await until("R1 and R4", async () => await on() === "5658,5769"); same("far apart", await says(), ""); await slot(4, 5789); await until("20 MHz apart", async () => await on() === "5658,5769,5789"); same("far enough", await says(), "");
+    await slot(4, 5780); await until("said", async () => await says() === "R4 and F3 are heard as one. Turn one off: R4 offF3 off");
+    await post("air?fly=5769&lap=600"); await until("the one that is heard stays", async () => await says() === "R4 and F3 are heard as one. Turn one off: F3 off", 15000); await press(5780); await until("off", async () => await on() === "5658,5769"); same("and no more said", await says(), "");
+    // Another drone there, heard before the press: it stays off, on another page too. One that comes after it has its channel again.
+    await slot(4, 5780); await post("air?fly=5780&lap=600"); await until("two drones", () => t.js("st.air.heard.length === 2"), 15000); await t.js(`sit(addPerson("Anna").id, 4); 0`); await until("either", async () => /R4 offF3 off$/.test(await says())); await press(5780); await until("off again", async () => await on() === "5658,5769"); same("she flies nowhere", await t.js("sitting().length"), 0);
+    const b = await open("near-b", {mock: i, path: "?mode=practice&quiet"}); await until("it listens", () => b.js("!!st && listens() && listRead()")); await sleep(6000); same("left off", await on(), "5658,5769"); await b.stop();
+    await post("air?gone=1&land=5780"); await until("gone", () => t.js("st.air.heard.length === 1")); await post("air?fly=5780&lap=600"); await until("back", async () => await on() === "5658,5769,5780", 20000); same("no fault", t.errors, []);
+    await t.js(`location.hash = "settings"; showSec("pilots"); 0`); await until("in Channels", () => t.js(`document.querySelector("#chbox .clashnote")?.textContent === "R4 and F3 are heard as one. Turn one off."`)); same("it can be sent all the same", await t.js(`{ draft[0].on = false; renderPilots(); document.querySelector("#chbox [data-act=savech]").disabled }`), false);
+  },
   async "people: a timer that rests is not nobody in the air: it is said, and can be woken"() {
     const i = serve("--gate"), at = `http://127.0.0.1:${MOCK + i}/mock/`, set = q => fetch(at + q, {method: "POST"}); await until("the mock", () => set("air?empty=1").catch(() => null)); const t = await open("rests", {mock: i, path: "?mode=practice&quiet"}), says = () => t.js(`document.querySelector("#pbody .empty")?.textContent`);
     await until("nobody", async () => await says() === "Nobody in the airTurn a drone on and it shows up here."); await set("rest?on=1"); await until("it rests", async () => await says() === "The timer restsA drone that is turned on wakes it. Wake it now");
