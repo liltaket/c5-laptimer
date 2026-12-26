@@ -7,6 +7,7 @@
 
 #include <initializer_list>
 
+#include "../../firmware/src/keeper.h"
 #include "../../firmware/src/text_out.h"
 #include "../../firmware/src/third_party/monocypher/monocypher.h"
 
@@ -259,6 +260,7 @@ void Pairs::follow(uint32_t nowMs) {
             held_[k].clear();
             held_[k] = pending();
             held_[k].heard = true, held_[k].heardMs = nowMs, held_[k].on = joinOn_;
+            answeredMs_ = nowMs;   // it is called now: no look around on other channels
             pending().clear();
             if (joining_) joining_ = false, exchange_.stop(), gone_.id = 0;   // the next loss is another one
             if (!stays) use(k);
@@ -283,7 +285,7 @@ void Pairs::follow(uint32_t nowMs) {
 
 void Pairs::heard(unsigned place, Link& link, uint32_t nowMs) {
     Held& h = held_[place];
-    if (link.linkUp(nowMs)) h.heard = true, h.heardMs = nowMs;
+    if (link.linkUp(nowMs)) h.heard = h.met = true, h.heardMs = nowMs;
     if (followRole(place, link, nowMs)) tellOwner(h, link, nowMs), tellOnlyOwn(h, link, nowMs);
 }
 
@@ -384,7 +386,9 @@ void Pairs::lookAround(uint32_t nowMs) {
             const unsigned k = placeOf(f.id);
             if (k == kTimers || held_[k].mine || nowMs - held_[k].heardMs < kLookAfterMs) continue;
             // A friend's that does not answer this one, and is near.
-            if (!f.use.guest) gone(k, f.use.hadGuest || !f.guests ? "taken" : "restart", f.owner, nowMs);
+            // One that never got through to its guest went back by itself.
+            const bool unmet = !held_[k].met && nowMs - held_[k].heardMs >= pairing::kMeetMs;
+            if (!f.use.guest) gone(k, unmet ? "silent" : f.use.hadGuest || !f.guests ? "taken" : "restart", f.owner, nowMs);
             else if (f.use.net != held_[k].record.pair.net) gone(k, "other", f.owner, nowMs);
             else held_[k].heardMs = nowMs;   // this one is its guest still: it has not asked, or is not heard
         }
@@ -554,7 +558,7 @@ bool Pairs::foundOn(uint8_t channel, uint32_t nowMs) {
 
 void Pairs::followMove(uint32_t nowMs) {
     Held& h = held_[use_];
-    if (link_.linkUp(nowMs)) h.heard = true, h.heardMs = nowMs;
+    if (link_.linkUp(nowMs)) h.heard = h.met = true, h.heardMs = nowMs;
     if (active() || forgetting_ || away_ || newly_) {
         newly_ = false;
         steadyMs_ = nowMs;
