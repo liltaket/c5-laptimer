@@ -140,9 +140,14 @@ tell apart) or quick (much faster than before):
     curl -X POST 'http://localhost:8081/mock/course?old=1'
 
 Lap times in goggles (/api/goggles, base station only) are in mock_goggles.py, which only keeps
-what it is told. An error of its radio, and a base station without it:
+what it is told. An error of its radio, goggles that do not answer, a line that was sent, a pass that
+no page has yet, a base station without the choice of what they show, and one without all of it:
 
     curl -X POST 'http://localhost:8081/mock/goggles?error=the+radio+did+not+start'
+    curl -X POST 'http://localhost:8081/mock/goggles?silent=<pilot id>'
+    curl -X POST 'http://localhost:8081/mock/goggles?pilot=<pilot id>&line=LAP+3++12.20&ago=8'
+    curl -X POST 'http://localhost:8081/mock/goggles?counted=<ms>'
+    curl -X POST 'http://localhost:8081/mock/goggles?plain=1'
     curl -X POST 'http://localhost:8081/mock/goggles?old=1'
 
 Pairing (/api/pair) is in mock_pair.py, which lists the scenes. A new one of the base station's, how the next step
@@ -1321,10 +1326,10 @@ class Handler(BaseHTTPRequestHandler):
                 if not why:
                     b.kept.set("course", b.course.text())
                 return self.send(400 if why else 200, json.dumps({"ok": False, "error": why} if why else {"ok": True, "rev": b.course.rev}, ensure_ascii=False))
-        if path == "/mock/goggles" and b.gate:   # ?error=text or none; ?old=1: a base station without /api/goggles, ?old=0 back
-            q = parse_qs(url.query)
-            b.old_goggles = q.get("old", ["0"])[0] == "1"
-            b.goggles.error = q.get("error", [None])[0]
+        if path == "/mock/goggles" and b.gate:   # ?error=text or none; ?old=1: a base station without /api/goggles, ?old=0 back; the rest in mock_goggles.py
+            q = {k: v[0] for k, v in parse_qs(url.query).items()}
+            b.old_goggles = q.get("old") == "1"
+            b.goggles.poke(q)
             return self.send(200, "goggles mock set\n", "text/plain")
         if path == "/mock/sim":
             with b.lock:
@@ -1598,8 +1603,8 @@ class Handler(BaseHTTPRequestHandler):
                 why = b.pair.act(self.form(), busy or "an update is running" if b.gate and self.ota.blocks() else busy)
                 return self.ok(why is None, why or "")
             if path == "/api/goggles" and b.gate and not b.old_goggles:
-                why = b.goggles.change(self.form())
-                return self.ok(why is None, why or "")
+                code, why = b.goggles.change(self.form(), b.run, [r["start"] for r in b.session.rounds[-1:]] if b.session.busy() else [])
+                return self.send(code, json.dumps({"ok": False, "error": why} if why else {"ok": True}))
             if b.gate:
                 return self.none()
             if path == "/api/name":

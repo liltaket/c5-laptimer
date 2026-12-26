@@ -2588,13 +2588,13 @@ const TESTS = {
     await names("Ann named, the other phone's pilot left alone", ann); same("the page's lap limits", await t.js("[prefs.minLap, prefs.maxLap]"), await has().then(x => [x.min_lap, x.max_lap]));
     await t.js(`document.querySelector("[data-gog=test]").click()`); await until("the test", async () => (await has()).mock.asked.some(x => x.test && x.pilot === ann)); await until("no more", () => t.js("!gogBusy"));
     await t.js(`document.querySelector('[data-gogrow][data-d="1"]').click(); document.querySelector('[data-gogrow][data-d="1"]').click()`); await until("two lines down", async () => (await has()).row === 6);
-    await until("all sent", () => t.js("!gogBusy && !gogDo.size")); const calm = (await has()).mock.asked.length; await sleep(2000); same("nothing sent while nothing changes", (await has()).mock.asked.length, calm);
+    await until("all sent", () => t.js("!gogBusy && !gogFresh")); const calm = (await has()).mock.asked.length; await sleep(2000); same("nothing sent while nothing changes", (await has()).mock.asked.length, calm);
     // Practice stopped and resumed, a new session, and a lap taken out.
     await t.js("stopSession()"); await names("nobody while Practice is stopped", null); await t.js("stopSession()"); await names("Ann again", ann);
     await t.js(`location.hash = ""; mode = "practice"; view = "timing"; renderTiming(); $("p-sessbtn").click()`); await until("a new session", async () => (await has()).mock.asked.some(x => x.fresh === ann));
     // No pass of the mock's own pilot meanwhile, and time for one answer that is lost: then the page sends it again after 20 s.
     await t.js(`{ const t0 = timerNow(); addPasses([[0, 0], [1, 9000], [2, 15000]].map(([n, ms]) => ({boot: boot(), seat: ${seat}, ms: Math.round(t0) + 100 + ms, peak: 0}))); setPractice({from: Math.round(t0)}); flownOf = null; takeOut([\`${seat}:\${Math.round(t0) + 9100}\`], true); window.ADD = addPasses; addPasses = () => []; }`);
-    await until("the best that is left", async () => (await has()).mock.best[ann] === 15000, 40000); await t.js("addPasses = ADD; 0");
+    await until("how the pilot stands without it", async () => JSON.stringify((await has()).mock.so_far[ann]?.slice(0, 5)) === "[1,15000,0,0,15000]", 40000); await t.js("addPasses = ADD; 0");
     // The minimum lap, a race with heats, and a radio that failed.
     await t.js(`{ prefs.minLap = 5000; savePrefs(); }`); await until("the minimum lap", async () => (await has()).min_lap === 5000);
     // The two limits cannot pass each other, set here or left so by an earlier version: the dongle would refuse them, and the channels with them.
@@ -2609,6 +2609,51 @@ const TESTS = {
     await t.js(`setGog({pilot: ${JSON.stringify(ann)}, forget: 1})`); await until("forgotten", async () => !(await has()).pilots.includes(ann));
     // Older firmware, and the timer itself: no button.
     await fetch(`${at}/mock/goggles?old=1`, {method: "POST"}); await t.js("gog = null"); await until("none", () => t.js("gog === false")); await t.js(`pilotOpen = ${JSON.stringify(ann)}; renderPilots()`); same("no button", await t.js(`[!!document.querySelector("[data-clip=remove]"), !!document.querySelector("[data-gog]")]`), [true, false]);
+  },
+  async "goggles: what they show is chosen on the pilot's card, three at most, and kept by the dongle"() {
+    const i = serve("--gate"), at = `http://127.0.0.1:${MOCK + i}`, set = q => fetch(`${at}/mock/goggles?${q}`, {method: "POST"}), has = () => fetch(`${at}/api/goggles`).then(r => r.json()); await until("the mock", has);
+    const t = await open("gogshow", {mock: i, path: "?mode=practice&quiet"}); await until("asked", () => t.js("!!gog && online() && !!st.race"));
+    const id = await t.js(`(() => { const p = addPerson("Maximilian von Sturm"); sit(p.id, 0); return p.id; })()`); await t.js(`setGog({pilot: "${id}", uid: "1,2,3,4,5,6"})`);
+    await t.js(`location.hash = "settings"`); await until("Settings", () => t.js(`!!document.querySelector('[data-goto=pilots]')`)); await t.js(`document.querySelector('[data-goto=pilots]').click(); document.querySelector('[data-pmore="${id}"]').click()`);
+    await until("the card", () => t.js(`!!document.querySelector(".gview")`)); const show = async () => (await has()).show[0], press = bit => t.js(`document.querySelector('[data-gshow="${bit}"]').click()`), rest = () => until("answered", () => t.js("!gogBusy && !gogWant.size"));
+    const card = () => t.js(`(() => { const v = document.querySelector(".gview"), all = [...v.querySelectorAll("[data-gshow]")], on = f => all.filter(f).map(b => +b.dataset.gshow).join(); return [v.querySelector(".gsight").textContent, v.querySelector(".gsight + p").textContent, on(b => b.getAttribute("aria-checked") === "true"), on(b => b.disabled), v.querySelector(".gfoot span").textContent, v.querySelector("[data-gog=test]").disabled]; })()`);
+    const three = "Three at most: turn one off to choose another."; same("as before until something is chosen", await card(), ["12.34 +0.35", "An example.", "2,4", "", "Up to three.", false]);
+    await t.js(`{ document.querySelector('[data-gshow="1"]').click(); window.AT_ONCE = document.querySelector('[data-gshow="1"]').getAttribute("aria-checked"); 0 }`); same("a press shows at once", await t.js("AT_ONCE"), "true");
+    await until("the dongle has it", async () => await show() === 7); await rest(); same("three, and no fourth", await card(), ["LAP 7  12.34  +0.35", "An example.", "1,2,4", "8,16", three, false]);
+    await press(16); await t.js(`pickShow("${id}", 8)`); await rest(); same("no fourth, however it is asked", await show(), 7);
+    await t.js(`for (const x of [2, 4, 8, 16]) document.querySelector('[data-gshow="' + x + '"]').click()`); await until("four quick presses", async () => await show() === 25); await rest(); same("the last of them stands", await card(), ["LAP 7  BEST 11.99  3 IN ROW 36.90", "An example.", "1,8,16", "2,4", three, false]);
+    same("the goggles' own, not the browser's", await t.js(`JSON.stringify({...localStorage}).includes("show")`), false);
+    // The longest line there is, on a phone and on a computer, and a long name: all of it is seen.
+    await set(`pilot=${id}&line=LAP+65535++BEST+3600.00++3+IN+ROW+10800.00&ago=8`); await until("asked anew by itself, and the longest line", async () => { const [line, says] = await card(); return line === "LAP 65535  BEST 3600.00  3 IN ROW 10800.00" && /^Sent \d+ s ago\.$/.test(says); });
+    for (const w of [320, 1300]) { await t.phone(w, 900); await until(`all of it at ${w}`, () => t.js(`(() => { const s = document.querySelector(".gsight"), g = document.createRange(); g.selectNodeContents(s.firstElementChild); const x = g.getBoundingClientRect(), b = s.getBoundingClientRect(); return b.width > 200 && x.left >= b.left && x.right <= b.right && x.height < 40 && document.documentElement.scrollWidth <= innerWidth; })()`)); }
+    // Goggles that do not answer, and the test.
+    const silent = () => t.js(`document.querySelectorAll(".gsilent").length`); same("nothing said while they answer", await silent(), 0); await set(`silent=${id}`); await until("they do not answer", async () => await silent() === 1); await set(""); await until("they answer again", async () => await silent() === 0);
+    await press(16); await until("two", async () => await show() === 9); await rest(); await t.js(`document.querySelector("[data-gog=test]").click()`); await until("the test, and the line it sends", () => t.js(`document.body.textContent.includes("Sent. The goggles should show LAP\u00a07\u00a0\u00a0BEST\u00a011.99")`));
+    await press(1); await press(8); await until("nothing at all", async () => await show() === 0); await rest(); same("nothing", await card(), ["", "Nothing is shown.", "", "", "Up to three.", true]);
+    // Refused: as it was, with the reason.
+    await t.js(`{ window.SEND = sendGog; sendGog = async d => { if ("show" in d) throw Object.assign(new Error("not now"), {status: 400}); return SEND(d); }; document.querySelector('[data-gshow="2"]').click(); 0 }`); await until("back, and why", async () => (await card())[2] === "" && await t.js(`document.body.textContent.includes("not now")`)); await t.js("sendGog = SEND; 0");
+    // A dongle that has no choice yet: today's card.
+    await set("plain=1"); await t.js("askGog()"); await until("an older dongle", () => t.js(`!document.querySelector(".gview") && !!document.querySelector("[data-gog=test]") && !!document.querySelector("[data-gog=forget]")`)); same("nothing went wrong", t.errors, []);
+  },
+  async "goggles: the page says how a pilot stands when the dongle cannot know, and never for a lap alone"() {
+    const i = serve("--gate"), at = `http://127.0.0.1:${MOCK + i}`, set = q => fetch(`${at}/mock/goggles?${q}`, {method: "POST"}), has = () => fetch(`${at}/api/goggles`).then(r => r.json()); await until("the mock", has); await fetch(`${at}/mock/air?empty=1`, {method: "POST"});
+    const t = await open("gogstand", {mock: i, path: "?mode=practice&quiet"}); await until("asked", () => t.js("!!gog && online() && !!st.race"));
+    // Only the passes given here: the mock's own pilots fly as well.
+    await t.js(`{ window.ADD = addPasses; addPasses = () => []; passes.length = 0; flownOf = null; prefs.minLap = 4000; prefs.maxLap = 60000; savePrefs(); 0 }`); await until("an hour of the timer's", () => t.js("timerNow() > 1000"));
+    const id = await t.js(`(() => { const p = addPerson("Ann"); prefs.flew = {}; sit(p.id, 0); setPractice({from: 1, stops: []}); window.T0 = Math.round(timerNow()); return p.id; })()`), fly = (...ms) => t.js(`{ ADD(${JSON.stringify(ms)}.map(x => ({boot: boot(), seat: 0, ms: T0 + x, peak: 0}))); flownOf = null; 0 }`);
+    const said = async () => (await has()).mock.asked.filter(x => x.so_far && !x.round), last = async () => (await said()).at(-1)?.so_far.split(",").slice(2).map(Number), T0 = await t.js("T0"), stands = (what, ...x) => until(what, async () => { const y = await last(); return y && JSON.stringify([...y.slice(0, 5), y[5] && y[5] - T0, y[6]]) === JSON.stringify(x); });
+    await t.js(`setGog({pilot: "${id}", uid: "1,2,3,4,5,6"})`); await stands("told once when they get goggles", 0, 0, 0, 0, 0, 0, 0); const once = (await said()).length;
+    const calm = async (what, n) => { await until("on their channel", async () => (await has()).seats[0] === id); await sleep(2500); same(what, (await said()).length, n); };
+    await fly(100000, 110000, 122000, 133000); await calm("laps alone say nothing", once);
+    await t.js("takeOut([`0:${T0 + 122000}`], true); 0"); await stands("one taken out", 2, 10000, 0, 10000, 23000, 133000, 0).catch(async e => { throw new Error(`${e.message}: ${await last()}`); }); await calm("and said once", once + 1);
+    await t.js("takeOut([`0:${T0 + 122000}`], false); 0"); await stands("and put back", 3, 10000, 33000, 12000, 11000, 133000, 0);
+    await t.js("takeOut([`0:${T0 + 133000}`], true); 0"); await stands("the last one", 2, 10000, 0, 10000, 12000, 122000, 0); await t.js("takeOut([`0:${T0 + 133000}`], false); 0"); await stands("and put back at the end", 3, 10000, 33000, 12000, 11000, 133000, 0);
+    // The dongle has a pass that this page has not: said again when the page has it too, and no word to anybody.
+    await set(`counted=${T0 + 143000}`); await t.js("takeOut([`0:${T0 + 122000}`], true); 0"); await until("refused", () => t.js("gogHeld.size === 1")); same("nothing taken from it", (await said()).length, once + 4);
+    await fly(143000); await stands("after the next answer", 3, 10000, 43000, 23000, 10000, 143000, 0); same("no word of it", await t.js(`document.body.textContent.includes("a newer pass")`), false); await set("");
+    // Practice stopped: number and best go on, the row and the lap are broken. A new session: nothing is left.
+    await t.js("setPractice({stops: [T0 + 200000, T0 + 300000]}); 0"); await fly(400000, 412000); await calm("a stop is the dongle's own to know", once + 5);
+    await t.js(`location.hash = ""; mode = "practice"; view = "timing"; renderTiming(); $("p-sessbtn").click(); 0`); await until("a new session", async () => (await has()).mock.asked.some(x => x.fresh === id)); await calm("nothing more to say of it", once + 5); same("nothing went wrong", t.errors, []);
   },
   async "the time of day: the page gives it where there is no GPS, and another device's is only replaced when asked"() {
     await Promise.all([[], ["--gate"]].map(async args => {

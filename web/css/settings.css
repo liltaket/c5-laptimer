@@ -71,6 +71,17 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none;color:var(--in
 #huntbox{flex:1 0 100%;padding:14px 16px;border:1px solid var(--line);border-radius:12px} #huntbox b{font-weight:500} #huntbox p{margin:2px 0 12px}
 .offer{padding:16px 18px;border:1px solid var(--line);border-radius:16px} #profiles .offer{border:0} .offer b{font-weight:600} .offer p{margin:2px 0 12px;font-size:14px;color:var(--ink-2)}
 .who-more{grid-column:1/-1;padding:4px 8px 8px 11px} .who-more .field{flex:1 0 100%;display:flex;align-items:center;gap:12px;height:auto;border:0;font-size:14px} .who-more .field .inp{flex:1;max-width:260px;border-color:var(--line)} .who-more p{flex:1 0 100%;margin:0;font-size:13px;color:var(--ink-3)}
+/* a pilot's goggles: the line as it stands in them, and what it is made of. 42 characters are the longest line there is */
+.gview{flex:1 0 100%;min-width:0;margin-top:14px;padding-top:18px;border-top:1px solid var(--line)} .gview > b{display:block;font-weight:600;font-size:15px;overflow-wrap:anywhere} .gview p.bad{color:var(--stop);margin-top:6px}
+.gsight{container-type:inline-size;position:relative;aspect-ratio:16/7;margin:12px 0 8px;border-radius:14px;overflow:hidden;background:linear-gradient(#5b7387 0,#93a3a8 46%,#4d5a45 47%,#2f3a2b)}
+.gsight span{position:absolute;inset:calc((var(--row) + .5)/18*100%) 0 auto;transform:translateY(-50%);text-align:center;white-space:pre;color:#fff;font:700 min(24px,4.6cqw,calc(94cqw/(var(--n)*.61)))/1.2 ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace;text-shadow:0 0 3px #000,0 1px 2px #000}
+.gshows{margin:14px 0 12px;border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.gshows button{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:0 16px;align-items:center;width:100%;min-height:56px;padding:8px 16px;text-align:left} .gshows button + button{box-shadow:0 -1px 0 var(--line-2)}
+.gshows i{display:grid;place-items:center;width:20px;height:20px;border:1.5px solid var(--ink-3);border-radius:6px;color:var(--bg)} .gshows i svg{width:14px;height:14px;opacity:0;stroke-width:3}
+.gshows [aria-checked=true] i{background:var(--ink);border-color:var(--ink)} .gshows [aria-checked=true] svg{opacity:1}
+.gshows b{display:block;font-weight:500;font-size:14.5px} .gshows small{display:block;font-size:12.5px;line-height:1.35;color:var(--ink-3)}
+.gshows code{font:500 13px/1.2 ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace;white-space:pre} .gshows [aria-checked=false] code{color:var(--ink-3)} .gshows :disabled > *{opacity:.45}
+.gfoot{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px} .gfoot > span{flex:1 1 220px;font-size:13px;color:var(--ink-3)}
 .who-add{display:flex;gap:8px;padding:10px 18px;box-shadow:0 -1px 0 var(--line-2)} .who-add .inp{flex:1;min-width:0}
 .ch-who{font-size:14px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .ch-who i{font-style:normal;font-weight:450;color:var(--ink-3)}
 .touch .whor{grid-template-columns:minmax(0,1fr) 44px;gap:10px;padding:6px 6px 6px 6px}

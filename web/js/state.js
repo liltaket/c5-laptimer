@@ -159,7 +159,7 @@ async function refresh() {
     listen();
     noteRounds(); keepSession(); giveBackMins();
     if (performance.now() - clockAt > CLOCK_EVERY_MS && !updating()) giveTime();
-    if (gog !== null) syncGog(); else if (performance.now() > gogWait) askGog();
+    if (gog !== null) { syncGog(); if (gogShown() && performance.now() - gogAt > 2000) askGog(); } else if (performance.now() > gogWait) askGog();
     if (back || older && !st.older_coming) { if (view === "timing") renderTiming(); else if (view === "settings") renderRaceLocks(); }
     if (fresh.length) { announce(fresh); onPasses(); }
     syncRaceFlow(); sayResult(fresh); fault = "";
