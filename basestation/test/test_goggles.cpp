@@ -882,6 +882,9 @@ static void testSoFar() {
     say("7,9000,30000,0,0,0,0"), b.run(kShowMs);
     SAME(lap(5000), "");
     SAME(lap(5000), "4:LAP 8  BEST 5.00  3 IN ROW 30.00");
+    say("5,5000,30000,4000,0," + at(600) + ",1");   // the last lap broke the row
+    lap(5000);
+    SAME(lap(5000), "4:LAP 7  BEST 5.00  3 IN ROW 30.00");
     // Twice the same does nothing more.
     for (int i = 0; i < 2; ++i) say("8,5000,30000,0,5000," + at(600) + ",0");
     SAME(lap(6000), "4:LAP 9  BEST 5.00  3 IN ROW 30.00");
@@ -892,7 +895,7 @@ static void testSoFar() {
     b.run(1000), b.pass(0), b.run(600);
     say(rest, 409, 7, -1000);
     SAME(lap(5000), "4:LAP 10  BEST 5.00  3 IN ROW 17.60");
-    for (const char* bad : {"", "1", "1,2,3,4,5,6", "65536,0,0,0,0,0,0", "1,3600001,0,0,0,0,0", "1,1,10800001,0,0,0,0", "1,1,1,5,0,0,0", "1,1,1,0,0,0,2",
+    for (const char* bad : {"", "1", "1,2,3,4,5,6", "65536,0,0,0,0,0,0", "1,3600001,0,0,0,0,0", "1,1,10800001,0,0,0,0", "1,1,1,0,0,0,2",
                             "1,1,1,0,0,4294967296,0", "1,1,1,0,0,0,0,0", "-1,1,1,0,0,0,0", "1,1,1,,0,0,0", "1,1,1,0,0,0,0 "}) say(bad, 400);
     SAME(b.api("POST", "pilot=anna&so_far=", 400).substr(0, 41), "{\"ok\":false,\"error\":\"so_far is nine whole");
     // No channel now: the numbers are there once there is one.

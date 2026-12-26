@@ -191,7 +191,6 @@ struct Dongle {
     FakeFlash keptFlash{8};
     std::unique_ptr<kept::Kept> kept;
     goggles::Goggles goggles;
-    goggles::Settings gogglesStored;
     struct Keep : course::Board::Keep {
         Dongle& d;
         explicit Keep(Dongle& o) : d(o) {}
@@ -317,9 +316,9 @@ struct Restarts {};
 [[noreturn]] static void esp_restart() { throw Restarts(); }
 struct { void printf(const char*, ...) {} } Serial;
 struct Prefs {
-    size_t putBytes(const char*, const void* p, size_t n) { return memcpy(&dongle->gogglesStored, p, n), n; }
+    size_t putBytes(const char*, const void*, size_t n) { return n; }   // nothing here starts again and reads it
 } prefs;
-constexpr char kGogglesKey[] = "goggles";
+constexpr char kGogglesKey[] = "goggles", kShowsKey[] = "goggles_show";
 static void md5(const uint8_t* d, size_t n, uint8_t* out) { uint64_t h = 1469598103934665603ull; for (size_t i = 0; i < n; ++i) h = (h ^ d[i]) * 1099511628211ull; memcpy(out, &h, 8), memcpy(out + 8, &h, 8); }
 namespace goggleRadio { static goggles::Radio state() { goggles::Radio r; r.on = true; return r; } }
 namespace simUsb {

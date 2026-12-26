@@ -237,13 +237,13 @@ const char* Goggles::soFar(int pilot, const char* text, const char* form, const 
         v[i] = (uint32_t)x;
     }
     constexpr uint32_t kMost = kMaxLapMs;
-    if (v[2] > UINT16_MAX || v[3] > kMost || v[4] > 3 * kMost || v[5] > kMost || v[6] > kMost || (v[5] && !v[6]) || v[8] > 1) return kWrong;
+    if (v[2] > UINT16_MAX || v[3] > kMost || v[4] > 3 * kMost || v[5] > kMost || v[6] > kMost || v[8] > 1) return kWrong;
     if (!boot_ || v[0] != boot_ || boot_ != link.boot() || run_ != link.passRun()) return kOtherStart;
     // Also one that waits for its round to be known: it would count twice.
     if (next_ <= link.passCount() || (past_[pilot].any && !within(v[1], past_[pilot].newestMs))) return kNewerPass;
     Tally laps;
     laps.n = (uint16_t)v[2];
-    laps.best = v[3], laps.row = v[4], laps.a = v[5], laps.b = v[6];
+    laps.best = v[3], laps.row = v[4], laps.a = v[6] ? v[5] : 0, laps.b = v[6];
     const uint32_t last = v[7];
     unsigned seat = 0;
     while (seat < gate::kSeats && s_.seats[seat].pilot != pilot) ++seat;
