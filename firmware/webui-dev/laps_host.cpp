@@ -77,6 +77,7 @@ struct Timer : laps::Source {
     }
     void idle(uint32_t forMs) { to(ms + forMs); }
     unsigned any(unsigned below) { return random = random * 1103515245 + 12345, (random >> 16) % below; }
+    // Peaks are multiples of 4, as the receiver's are: laprf::kDoubt is the lowest bit.
     // Each of the pilots flies so many laps after the first pass; their passes in order.
     std::vector<std::pair<uint32_t, uint8_t>> passes(unsigned pilots, unsigned count) {
         std::vector<std::pair<uint32_t, uint8_t>> at;
@@ -89,7 +90,7 @@ struct Timer : laps::Source {
     void fly(unsigned pilots, unsigned count) {
         for (const auto& [at, seat] : passes(pilots, count)) {
             to(at);
-            held[next] = laps::passRecord(start, next, seat, at, (uint16_t)(1800 + any(900)), kChannels[seat]);
+            held[next] = laps::passRecord(start, next, seat, at, (uint16_t)(4 * (450 + any(225))), kChannels[seat]);
             ++next, ++flown;
         }
         idle(8000);

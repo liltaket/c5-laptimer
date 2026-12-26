@@ -1994,7 +1994,7 @@ const TESTS = {
     await sleep(500); same("no word of a restart", await t.js(`alerts().some(x => x.id === "restarted")`), false); same("a friend's is its owner's to update", await t.js("tmDiff()"), false); await settled();
     await press("row", id); await press("forget", id); await until("given back, and nothing asked", async () => (await pair()).timers.length === 2);
     await settled(); await set("fail=forgetting"); await press("row", "1A2B3C4D"); await press("edit", "owner"); await press("forget", "1A2B3C4D"); await press("yes"); await until("why, and this end alone?", async () => /The timer does not answer.*Forget it here anyway/.test(await text())); same("asked first", (await pair()).timers.length, 2); await press("yes"); await until("gone", async () => (await pair()).timers.length === 1);
-    await set("scene=one"); await settled();
+    await set("scene=one"); await until("read", () => t.js("ties.timers.length === 1")); await settled();
     await until("a name", () => t.js(`(e => !!e && (e.click(), true))($("mytimers").querySelector(".pown [data-tie=edit]"))`)); await t.js(`$("tieform").querySelector("input").value = "<b>Start</b>"; $("tieform").requestSubmit()`); await until("as text", () => t.js(`$("mytimers").querySelector(".pown").textContent.includes("<b>Start</b>")`));
   },
   async "pairing: the timer just chosen is connecting everywhere, and not heard only after a while"() {
