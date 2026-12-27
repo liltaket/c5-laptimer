@@ -1179,7 +1179,21 @@ static void anything() {
     for (int i = 0; i < (int)Scene::Dark; ++i) CHECK(shown[i] > 20);   // it has been everywhere
 }
 
+// Whatever moment a wait ends, the next frame of a steady picture is not a
+// whole wait late.
+static void steadyAgain() {
+    for (uint32_t wait : {8u, 20u, 500u, 1700u})
+        for (uint32_t ago = 0; ago < 1200; ++ago) {
+            const uint32_t w = sig::waitUntilDue(wait, ago, 500);
+            CHECK(w >= 1 && w <= wait);                 // never a loop without a wait
+            CHECK(ago >= 500 || ago + w <= 500);
+            CHECK(w == wait || ago + w == 500);         // and no sooner than it must
+        }
+    CHECK(sig::waitUntilDue(500, 499, 500) == 1);
+}
+
 int main() {
+    steadyAgain();
     pairs();
     comesBack();
     warnings();

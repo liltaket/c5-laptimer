@@ -340,6 +340,13 @@ private:
 // every 10 ms (c5lt.h): a little less, so it is ready each time.
 constexpr uint32_t kFrameMs = 8;
 
+// How long the LED task may wait when it last sent sentAgoMs ago and sends
+// again every everyMs: not past that time. A wait of just everyMs can end a
+// moment early, and without this the next look would be a whole wait later.
+constexpr uint32_t waitUntilDue(uint32_t waitMs, uint32_t sentAgoMs, uint32_t everyMs) {
+    return sentAgoMs < everyMs && everyMs - sentAgoMs < waitMs ? everyMs - sentAgoMs : waitMs;
+}
+
 // The updating scene alone, for update mode, where only this runs.
 void drawUpdating(Frame& f, uint32_t phaseMs, int level);
 
