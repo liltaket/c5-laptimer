@@ -102,7 +102,7 @@ const seatsWait = () => !direct() && (theirs() ? guestSat !== boot() : !!prefs.g
 function placePlan(host) {
   const slots = slotsNow().map(s => ({...s})), his = theirs(), mine = new Map(), jobs = [], lost = [], taken = new Set();
   const seatFor = (id, was, used) => {
-    const mhz = profile(id)?.mhz ?? slots[was]?.mhz; let i = mine.get(mhz) ?? slots.findIndex((s, k) => s.mhz === mhz && !taken.has(k)); if (i >= 0 && !used[i]) { mine.set(mhz, i); taken.add(i); return i; }
+    const mhz = plain(profile(id)?.mhz ?? slots[was]?.mhz); let i = mine.get(mhz) ?? slots.findIndex((s, k) => s.mhz === mhz && !taken.has(k)); if (i >= 0 && !used[i]) { mine.set(mhz, i); taken.add(i); return i; }
     const free = slots.map((_, k) => k).filter(k => !used[k] && !taken.has(k)).sort((a, b) => host.includes(a) - host.includes(b) || (b === was) - (a === was) || slots[a].on - slots[b].on || b - a);
     if (!free.length) return -1; i = free[0]; taken.add(i); if (!his) return i;
     if (host.includes(i) && slots[i].on) lost.push(slots[i].mhz); slots[i].mhz = mhz; mine.set(mhz, i); return i;

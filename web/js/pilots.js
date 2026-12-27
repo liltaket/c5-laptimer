@@ -34,12 +34,12 @@ function raceNeeds() {
   return use.length ? use : seatsOn().filter(ours);
 }
 // Where somebody would fly by choice: where they sit, else the channel they flew last.
-const ownSeat = id => { const i = prefs.seated.indexOf(id), mhz = profile(id)?.mhz; return i >= 0 ? i : mhz ? slotsNow().findIndex(s => s.mhz === mhz) : -1; };
+const ownSeat = id => { const i = prefs.seated.indexOf(id), mhz = profile(id)?.mhz; return i >= 0 ? i : mhz ? slotsNow().findIndex(s => plain(s.mhz) === plain(mhz)) : -1; };
 // The frequency each of these channels has: the timer's, but where two are the same, the later one gets the first in Raceband that is free.
 function mhzFor(seats) {
   const slots = slotsNow(), out = {}, used = new Set();
   for (const i of [...seats].sort((a, b) => slots[b].on - slots[a].on || a - b)) {
-    const mhz = slots[i].mhz;
+    const mhz = slots[i].on ? slots[i].mhz : plain(slots[i].mhz);
     used.add(out[i] = used.has(mhz) ? BANDS.R.find(f => !used.has(f) && !seats.some(j => slots[j].mhz === f)) ?? mhz : mhz);
   }
   return out;

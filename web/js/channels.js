@@ -49,9 +49,9 @@ function listen() {
   const slots = slotsNow(), taken = new Set(slots.flatMap((s, i) => prefs.seated[i] || s.on && heardNow(i) ? [i] : [])), jobs = [];
   for (const h of a.heard) {   // as long as it is on the list: that counts the time the timer listened, and h.ago also a round
     if (slots.some((s, i) => sameAir(h, s.mhz) && (s.on || staysOff(h, i)))) continue;
-    const host = hostSeats() || [], own = people().map(p => p.mhz).find(x => sameAir(h, x)) || h.mhz, all = slots.map((_, i) => i);   // of channels that sound the same, one somebody has flown on
+    const host = hostSeats() || [], own = plain(people().map(p => p.mhz).find(x => sameAir(h, x)) || h.mhz), all = slots.map((_, i) => i);   // of channels that sound the same, one somebody has flown on
     const i = all.find(i => slots[i].mhz === own) ?? all.filter(i => !taken.has(i)).sort((x, y) => host.includes(x) - host.includes(y) || slots[x].on - slots[y].on || y - x)[0];
-    if (i == null) noSeat.push(h.mhz); else { taken.add(i); jobs.push({i, on: true, mhz: own}); }
+    if (i == null) noSeat.push(own); else { taken.add(i); jobs.push({i, on: true, mhz: own}); }
   }
   if (jobs.length && !wait) { listenAt = performance.now(); sendSeats(() => jobs); }
 }

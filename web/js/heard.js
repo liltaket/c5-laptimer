@@ -3,7 +3,7 @@
 // [{mhz, also: channels that sound the same, db, ago, since}]. Whoever is heard on a channel without a seat gets one, so
 // that the laps count before anybody has said who it is. An older timer has no st.air: every channel that is on is shown then.
 const AIR_MS = 90000, emptied = {};   // emptied: {seat: the timer's ms when somebody said that nobody flies there}
-const sameAir = (h, mhz) => Math.abs(h.mhz - mhz) <= 10 || !!h.also?.includes(mhz);   // a seat has its frequency by hand, also between the channels
+const sameAir = (h, mhz) => Math.abs(h.mhz - mhz) <= 10 || plain(h.mhz) === mhz || !!h.also?.includes(mhz);   // a seat has its frequency by hand, also between the channels
 const NEAR_MHZ = 20;   // channels nearer than this are heard as one: a guess, from one drone on 5769 MHz that gave passes on 5780 too
 const WAKE_MS = 10000;   // a timer that rests hears the dongle every other second
 const listens = () => !!st?.air?.on, airOf = i => st?.air?.heard?.find(h => sameAir(h, slotsNow()[i].mhz));

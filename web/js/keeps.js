@@ -35,6 +35,8 @@ const COLORS = ["#DC3329", "#F27B16", "#EDBB0C", "#35AE55", "#14ABA6", "#2590F2"
 // The same colours for the timer's lamps, which need them purer to look alike.
 const LAMPS = ["#FF0000", "#FF5000", "#FFB000", "#00FF00", "#00FFA0", "#0050FF", "#6E00FF", "#FF0078"];
 const hue = seat => `--c:${COLORS[seat]};--on:${seat === 0 || seat === 6 ? "#fff" : "#111"}`;
+// F1 and F3 are nobody's choice, and too near R3 and R4: whoever is heard there gets those. One that is on already keeps its name until it is turned off.
+const plain = mhz => mhz === 5740 ? 5732 : mhz === 5780 ? 5769 : mhz;
 const label = mhz => { for (const [b, f] of Object.entries(BANDS)) { const i = f.indexOf(mhz); if (i >= 0) return `${b}${i + 1}`; } return mhz ? `${mhz}` : "?"; };
 const DEFAULTS = {minLap: 4000, maxLap: 60000,
                   race: {mins: 2}, session: {}, flew: {},   // the two of each timer, by its start (startOf)

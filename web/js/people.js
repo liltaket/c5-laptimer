@@ -17,5 +17,5 @@ async function dropPerson(id) {   // the laps keep the name
   const had = clips.delete(id); clipsOf(id).forEach(i => putClip(i, id)); if (had) await voiceData(id, null);
 }
 // Who is asked for first on a channel: whoever flew on it last, then the others, the latest first.
-const peopleFor = seat => { const mhz = slotsNow()[seat]?.mhz; return people().sort((a, b) => (b.mhz === mhz) - (a.mhz === mhz) || (b.at || 0) - (a.at || 0)); };
+const peopleFor = seat => { const mhz = plain(slotsNow()[seat]?.mhz); return people().sort((a, b) => (plain(b.mhz) === mhz) - (plain(a.mhz) === mhz) || (b.at || 0) - (a.at || 0)); };
 

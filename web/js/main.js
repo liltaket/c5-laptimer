@@ -217,7 +217,7 @@ const PRESS = {   // the first of them that is there: (its value, the element, t
     const [lo, hi, step] = k === "minLap" ? [1000, Math.min(60000, prefs.maxLap), 500] : [shortestMax(), 600000, 10000];
     prefs[k] = Math.min(hi, Math.max(lo, prefs[k] + step * +el.dataset.d)); savePrefs(); renderTiming();
   },
-  chon(v) { draft[v].on = !draft[v].on; renderPilots(); },
+  chon(v) { const d = draft[v]; d.on = !d.on; if (d.on) d.mhz = plain(d.mhz); renderPilots(); },
   pmore(v) { pilotOpen = pilotOpen === v ? null : v; gogOpen = false; renderPilots(); },
   gog(how) {
     if (how !== "add") return how === "test" ? testGog(pilotOpen) : setGog({pilot: pilotOpen, [how]: 1}, "Goggles removed");
