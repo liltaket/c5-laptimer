@@ -1,5 +1,5 @@
 // Parts of the ready-made libraries that the base station never uses, left
-// out of its image: over 170 kB. The Arduino core's libraries are built with
+// out of its image: over 190 kB. The Arduino core's libraries are built with
 // everything switched on, and a call to a part, even one that is never made,
 // brings in all of it. The linker takes a function from here before it looks
 // in a library, so the part stays out.
@@ -18,10 +18,10 @@
 // Left out: WPA3 and "enhanced open" Wi-Fi (the base station has no network
 // and joins none), being an access point with a password, the ciphers ARIA and
 // Camellia, which no Wi-Fi uses, passing packets on between networks under
-// another address (NAPT), dial-up networking (PPP), USB as a host, the USB
-// classes other than serial port, network and HID, the names of ESP-IDF's
-// errors, the Arduino core's report about the chip, and a second copy of
-// printf.
+// another address (NAPT), IPv6 and the DHCP client (unused_lwip.cpp), dial-up
+// networking (PPP), USB as a host, the USB classes other than serial port,
+// network and HID, the names of ESP-IDF's errors, the Arduino core's report
+// about the chip, and a second copy of printf.
 #include "unused_parts.h"
 
 #include <Arduino.h>
@@ -29,8 +29,6 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
-
-#include <atomic>
 
 #include "tusb.h"
 #include "device/usbd_pvt.h"
@@ -41,19 +39,7 @@
 #include "class/vendor/vendor_device.h"
 #include "class/video/video_device.h"
 
-namespace {
-std::atomic<const char*> refused[4];   // different names, in order
-
-// Any task or an interrupt: only keeps the name (a literal).
-void refuse(const char* name) {
-    for (auto& slot : refused) {
-        const char* there = nullptr;
-        if (slot.compare_exchange_strong(there, name) || there == name) return;
-    }
-}
-}  // namespace
-
-const char* unusedParts::called(size_t i) { return i < std::size(refused) ? refused[i].load() : nullptr; }
+using unusedParts::refuse;
 
 extern "C" {
 

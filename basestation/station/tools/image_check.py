@@ -1,6 +1,7 @@
 """What must hold for the base station's image, or the build fails:
 
-- the parts src/unused_parts.cpp leaves out are still out, by the link map;
+- the parts src/unused_parts.cpp and src/unused_lwip.cpp leave out are still
+  out, by the link map;
 - nothing that a library calls went out with them: a weak reference to a
   function that is not there does not fail the link, and the call goes to
   address 0;
@@ -26,7 +27,8 @@ LEFT_OUT = {
     "arduino_tinyusb": {"usbh", "hub", "hcd_dwc2", "hid_host", "msc_host", "cdc_host", "msc_device", "midi_device",
                         "video_device", "vendor_device", "dfu_device", "dfu_rt_device"},
     "esp_netif": {"esp_netif_lwip_ppp"},
-    "lwip": {"ip4_napt", "ppp", "pppos", "lcp", "ipcp"},
+    "lwip": {"ip4_napt", "ppp", "pppos", "lcp", "ipcp", "dhcp", "dhcp6", "ethip6", "icmp6", "ip6",
+             "ip6_addr", "ip6_frag", "mld6", "nd6"},
     "smartconfig": None,
     "protocomm": None,
     "espressif__network_provisioning": None,

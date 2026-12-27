@@ -779,6 +779,7 @@ that is not free.
 bash test/run.sh                    # PC tests: link logic, pairing and updates against the timer's code, UART frames, lap times in goggles, what radios say of their channel, the simulator receiver, gate_bridge.py's check of a page
 bash test/run.sh sets 32            # the middle and the worst of what several timers on one channel take, over so many sets of random numbers
 bash test/run.sh takeovers 32       # who has the timer, whoever presses when: must hold with every set of random numbers
+bash test/lwip/run.sh              # the network without the parts of lwIP that are left out of the image, over a virtual cable to Linux; needs the ESP-IDF of a timer firmware build
 cd station && pio run               # ESP32-S3; PlatformIO as in ../firmware/requirements-build.txt
 cd modem && pio run                 # ESP8285: the modem, which can also follow a handset
 cd test/made_up_radios && pio run   # ESP32-C5: a loose board that tells channels as pilots' radios do, for measuring; never for a timer

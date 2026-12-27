@@ -116,6 +116,10 @@ jobs:
       - name: Build the timer firmware
         working-directory: firmware
         run: pio run
+      # Here, as ESP-IDF's sources come with that build. As root, for the
+      # virtual network cable.
+      - name: Test the base station's network without the parts of lwIP that are left out
+        run: sudo PLATFORMIO_CORE_DIR="$HOME/.platformio" bash basestation/test/lwip/run.sh
 
   basestation-build:
     runs-on: ubuntu-latest
