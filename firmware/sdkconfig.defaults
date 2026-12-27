@@ -73,6 +73,11 @@ CONFIG_ETH_SPI_ETHERNET_W5500=y
 # still fill a LAN with a millisecond round trip.
 CONFIG_LWIP_TCP_SND_BUF_DEFAULT=2880
 CONFIG_LWIP_TCP_WND_DEFAULT=2880
+# A connection that the timer closed first was remembered for two minutes, and
+# one that the computer opened from the same port meanwhile was never answered.
+# Two seconds (twice this) are enough on a LAN for the last acknowledgement to
+# be sent again.
+CONFIG_LWIP_TCP_MSL=1000
 # Nothing uses IPv6: LiveTime connects over IPv4 and the name responder
 # (netname.cpp) only answers A records.
 CONFIG_LWIP_IPV6=n
