@@ -1186,6 +1186,11 @@ const TESTS = {
     await t.insets({top: 47, bottom: 34}); same("the bar clears the clock", await t.js(`document.querySelector(".gig").getBoundingClientRect().top >= 47`), true);
     await t.phone(844, 390); await t.insets({left: 47, right: 47, bottom: 21}); same("on its side: the menu clears the notch, the status button is whole", await t.js(`(() => { const r = s => document.querySelector(s).getBoundingClientRect(); return [r(".tabs").left >= 47, r("#live").left >= 47, r("#live").bottom <= innerHeight - 21, r("#live").top >= r("#setlink").bottom]; })()`), [true, true, true, true]);
   },
+  async "practice: the latest pass has its pilot's name as soon as it is given, without a new pass"() {
+    const t = await people("spot", "?mode=practice&quiet"); await t.phone(); for (const [seat, ago] of [[0, 1000], [1, 2000], [2, 3000]]) await t.fly(seat, [ago + 9000, ago]); await t.js("tickPractice(true); 0"); const says = () => t.js(`$("spot").querySelector("[data-f=nm]").textContent`); same("nobody yet", await says(), "Unknown pilot");
+    same("named, renamed and taken back, all on one pass", await t.js(`(() => { const s = practiceView().rows.flatMap(r => r.at).sort((a, b) => b.ms - a.ms)[0].seat, p = addPerson("Anna"), at = $("spot"), nm = () => at.querySelector("[data-f=nm]").textContent, out = [], back = undoable(() => sit(p.id, s, true)); at.classList.remove("hit");
+      tickPractice(true); out.push(nm()); renamePerson(p.id, "Annika"); tickPractice(true); out.push(nm()); back(); tickPractice(true); out.push(nm()); return [out, at.classList.contains("hit")]; })()`), [["Anna", "Annika", "Unknown pilot"], false]); same("no fault", t.errors, []);
+  },
   async "practice: the laps so far are given to whoever flew them, and back"() {
     const t = await people("whose", "?mode=practice&quiet"); await until("two minutes on the timer's clock", () => t.js("timerNow() > 5000"), 20000); await t.js(`{ st.timer.now = Math.max(timerNow(), 300000); gotAt = performance.now(); st.air.heard = []; window.T = Math.round(timerNow()); for (const n of ["Bo", "Cy", "Di"]) addPerson(n); sit(pilotNamed("Bo").id, 0); 0 }`);
     const rows = () => t.js("practiceView().rows.filter(r => r.n || r.p.id).map(r => `${r.p.name}${r.p.left ? ' left' : ''} ${r.laps.map(x => x / 1000).join('+')}`).sort().join(', ')");

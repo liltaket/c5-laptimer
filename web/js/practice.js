@@ -164,7 +164,7 @@ function fillPilot(el, r, hit) {
 // The latest pass, on a phone: the same lines always, so the board under it stays put.
 function fillSpot(v) {
   const box = $("spot"); if (!box) return;
-  const recent = v.rows.flatMap(r => r.at.slice(-5).map(x => ({...x, r}))).sort((a, b) => b.ms - a.ms).slice(0, 5), h = recent[0], ids = recent.map(x => `${x.seat}:${x.ms}`), key = ids.join();
+  const recent = v.rows.flatMap(r => r.at.slice(-5).map(x => ({...x, r}))).sort((a, b) => b.ms - a.ms).slice(0, 5), h = recent[0], ids = recent.map(x => `${x.seat}:${x.ms}`), key = `${ids.join()},|${recent.map(x => x.r.p.id && x.r.p.name).join()}`;
   if (box.dataset.key === key) return;
   const f = k => box.querySelector(`[data-f=${k}]`), hit = box.dataset.key !== undefined && h && !box.dataset.key.split(",").includes(ids[0]), r = h?.r;
   box.dataset.key = key;
