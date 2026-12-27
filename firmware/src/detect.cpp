@@ -264,6 +264,7 @@ SeatView Detector::view(unsigned seat) const {
         v.enter = s.finder.lowestTop();
     }
     v.held = manual ? 0 : (uint8_t)s.finder.held(0, s.lastUs);
+    v.heldTop = manual ? NAN : s.finder.heldTop(s.lastUs);
     v.floor = s.hasFloor ? s.floor : NAN;
     v.peak = learned ? s.finder.usualTop() : NAN;
     v.cal = s.cal;

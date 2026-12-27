@@ -56,6 +56,7 @@ size_t seat(const detect::SeatView& v, char* out, size_t cap) {
           boolText(v.own), boolText(v.set.adapt), v.set.sens);
     level(j, "enter", v.enter);
     level(j, "exit", v.exit);
+    level(j, "held_top", v.heldTop);
     level(j, "floor", v.floor);
     level(j, "peak", v.peak);
     j.add(",\"cal\":\"%s\"", detect::calName(v.cal));

@@ -119,6 +119,7 @@ struct SeatView {
     Settings set;        // its own set (in force when own and not linked)
     SeatState state;
     uint8_t held;        // humps held back that can still be passes
+    float heldTop;       // the newest one's top, NaN without
     // In force now. Manual: the start and the end. Else the lowest top that
     // counts, NaN while learning, and no end.
     float enter, exit;
