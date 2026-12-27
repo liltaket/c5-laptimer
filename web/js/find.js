@@ -11,12 +11,12 @@ function huntBox() {
   const F = st.find, state = F?.n !== hunt.n ? F?.state : "searching", use = (mhz, dark) => `<button class="btn ${dark ? "dark" : ""}" data-hunt="${mhz}" ${racing() ? "disabled" : ""}>Use ${label(mhz)}</button>`;
   const say = (head, text, btns, end = "Cancel") => `<div id="huntbox"><b role="status">${head}</b><p>${text}</p><div class="btns">${btns}<button class="btn" data-hunt="end">${end}</button></div></div>`;
   if (state === "found") {
-    const s = F.signals[0], i = slotsNow().findIndex((x, i) => x.on && prefs.seated[i] && sameAir(s, x.mhz)), mhz = i >= 0 ? slotsNow()[i].mhz : s.mhz, like = [s.mhz, ...s.also].filter(x => x !== mhz);
+    const s = F.signals[0], i = slotsNow().findIndex((x, i) => x.on && prefs.seated[i] && sameAir(s, x.mhz)), mhz = i >= 0 ? slotsNow()[i].mhz : plain(s.mhz), like = [...new Set([s.mhz, ...s.also].map(plain))].filter(x => x !== mhz);
     const alike = like.length ? ` ${like.map(label).join(", ")} look${like.length > 1 ? "" : "s"} the same to the timer.` : "";
     return i >= 0 ? say(`Found ${label(mhz)}`, `${esc(nameOf(prefs.seated[i]))} has that channel already.${alike}`, like.map(x => use(x)).join(""), "Done")
       : say(`Found ${label(mhz)}, ${mhz} MHz`, alike.trim(), use(mhz, true) + like.map(x => use(x)).join(""));
   }
-  if (state === "close") return say("Two drones heard", "Hold yours closer to the timer, or turn the other one's video off.", F.signals.map(s => use(s.mhz)).join(""));
+  if (state === "close") return say("Two drones heard", "Hold yours closer to the timer, or turn the other one's video off.", [...new Set(F.signals.map(s => plain(s.mhz)))].map(x => use(x)).join(""));
   if (state === "searching") return say("Looking for your drone…", `Turn its video on and hold it close to the timer, the other drones off or far away.${F?.left ? ` <span class="t">${F.left} s</span>` : ""}`, "");
   return say("No drone found", "Is its video on? Hold it closer to the timer.", `<button class="btn dark" data-hunt="start" ${racing() ? "disabled" : ""}>Try again</button>`, "Close");
 }
@@ -40,7 +40,7 @@ function renderChannels() {
   const same = [...new Set(draft.filter((d, i) => seatClash(i)).map(d => label(d.mhz)))];
   const near = nearTwo(draft.filter(d => d.on));
   // The first band that has the frequency is the one shown (5880 MHz is R7 and F8).
-  const opts = mhz => Object.entries(BANDS).map(([b, f]) => `<optgroup label="${BAND_NAMES[b]}">${f.map((x, i) => `<option value="${x}" ${`${b}${i + 1}` === label(mhz) ? "selected" : ""} ${x > MAX_MHZ || x < MIN_MHZ ? "disabled" : ""}>${b}${i + 1}  ${x}</option>`).join("")}</optgroup>`).join("")
+  const opts = mhz => Object.entries(BANDS).map(([b, f]) => `<optgroup label="${BAND_NAMES[b]}">${f.map((x, i) => plain(x) !== x && x !== mhz ? "" : `<option value="${x}" ${`${b}${i + 1}` === label(mhz) ? "selected" : ""} ${x > MAX_MHZ || x < MIN_MHZ ? "disabled" : ""}>${b}${i + 1}  ${x}</option>`).join("")}</optgroup>`).join("")
     + (label(mhz) === `${mhz}` && mhz ? `<option value="${mhz}" selected>${mhz} MHz</option>` : "");
   morph(box, `<div class="chs"><div class="chs-head"><b><span class="t">${draft.filter(d => d.on).length}</span> of 8<span class="long"> channels</span> on</b>
     <div class="btns"><button class="btn" data-act="discard" ${any}>Discard</button><button class="btn dark ${chSending ? "busy" : ""}" data-act="savech" ${same.length ? "disabled" : any}>${chSending ? "Sending…" : "Send to timer"}</button></div></div>
