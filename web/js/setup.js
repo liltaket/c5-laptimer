@@ -49,7 +49,7 @@ function setupShow(s) {
 }
 async function setupOver() {   // ready to fly, or back in Settings
   const o = $("pair"); if (!o.again) { landing = true; tieSub = ""; goTo("practice"); landing = false; }
-  await o.animate([{opacity: 1}, {opacity: 0}], {duration: PAIR_FADE, fill: "forwards"}).finished; o.remove();
+  o.animate([{opacity: 1}, {opacity: 0}], {duration: PAIR_FADE, fill: "forwards"}); await pause(PAIR_FADE); o.remove();   // by the clock: a fade stands still in a tab that is not seen
 }
 const both = (no, go) => `<div class="both">${no}${go}</div>`, suButton = (act, text, cls = "go") => `<button type="button" class="cta ${cls}" data-su="${act}">${text}</button>`;
 // The picture on the left: the timer, which stays, or another in its place.
