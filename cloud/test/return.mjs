@@ -1,29 +1,14 @@
-// return/ in a browser, behind a server that answers as GitHub Pages does (2026-12-26): under a path, with no header of ours. The timer's and everybody else's addresses are played by
-// this test, and nothing leaves this computer. Needs Chrome (CHROME: another path) and a free port (PORT).
-// BROWSER: firefox or webkit instead, as `npx playwright-core install` gets them.
+// return/ in a browser, behind a server that answers as GitHub Pages does. The timer's and everybody else's addresses are played by this
+// test, and nothing leaves this computer. Needs a browser (test/like-pages.mjs) and a free port (PORT).
 //   node test/return.mjs
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { createServer } from "node:http";
 import { after, before, test } from "node:test";
-import * as browsers from "playwright-core";
+import { browse, likePages } from "./like-pages.mjs";
 
-const kind = process.env.BROWSER ?? "chromium", port = Number(process.env.PORT ?? 8390), origin = `http://127.0.0.1:${port}`, home = `${origin}/c5-laptimer/return/`;
 const R = "Ab3_-Ab3_-Ab3_-Ab3_-", FROM = "http://accounts.example/", LOST = /does not know which timer/, EMPTY = /answer is missing/;
-const TYPES = {html: "text/html; charset=utf-8", js: "application/javascript; charset=utf-8", css: "text/css; charset=utf-8"};
-const server = createServer((req, res) => {
-  const {pathname, search} = new URL(req.url, origin), at = pathname.replace(/\/$/, "/index.html"), name = /^\/c5-laptimer\/return\/([a-z]+\.(html|js|css))$/.exec(at);
-  if (pathname === "/c5-laptimer/return") return res.writeHead(301, {Location: `${home}${search}`}).end();
-  let body = null; try { body = name && readFileSync(new URL(`../return/site/${name[1]}`, import.meta.url)); } catch { /* no such file */ }
-  if (!body) return res.writeHead(404, {"Content-Type": TYPES.html, "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'"}).end("<title>Site not found</title>");
-  res.writeHead(200, {"Content-Type": TYPES[name[2]], "Cache-Control": "max-age=600", "Access-Control-Allow-Origin": "*"}).end(body);
-});
-let browser;
-before(async () => {
-  await new Promise((ok, no) => server.once("error", no).listen(port, "127.0.0.1", ok));
-  browser = await browsers[kind].launch(kind === "chromium" ? {executablePath: process.env.CHROME ?? "/usr/bin/google-chrome"} : {});
-});
-after(async () => { await browser?.close(); server.closeAllConnections(); server.close(); });
+let browser, pages, origin, home;
+before(async () => { pages = await likePages("return", Number(process.env.PORT ?? 8390)); ({origin, home} = pages); browser = await browse(); });
+after(async () => { await browser?.close(); pages?.stop(); });
 
 /** Opens the page as Spotify would, from another page, and says where the pilot ends and what was asked for on the way. */
 async function come(query, {settle = 400, from = home, ...options} = {}) {
