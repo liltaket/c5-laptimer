@@ -48,10 +48,10 @@ function navSync() {
 addEventListener("resize", () => { $("tabmark").style.height = navIs = ""; navSync(); });   // a new layout: the marker jumps, it does not slide
 const enter = () => motion($("main"), narrow.matches ? [{opacity: 0}, {opacity: 1}] : [{opacity: 0, transform: "translateY(6px)"}, {opacity: 1, transform: "none"}], 200);   // on a phone Start is fixed inside it, and would jump
 let viewWas = null;
-function render() {
+function render(stays) {   // stays: the same view with something new in it, and a setup open over it goes on
   if (view !== "settings") lentExpert = false;
   if (viewWas === "settings" && view !== "settings" && unsent() && !chSending) toast("Channel changes are not sent to the timer yet", {act: "Send", run: () => saveChannels().catch(() => {}), ms: 8000});
-  if (!landing) closePair();
+  if (!landing && !stays) closePair();
   viewWas = view; sheetSeat = lapOpen = null; document.querySelector("header").inert = false;
   leavePop();
   navSync();
