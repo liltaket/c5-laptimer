@@ -14,9 +14,9 @@ function keepWrite(key, text, tab = false) {   // null: forget it
     mem.delete(key); if (!mem.size) keepBad = "";
   } catch (e) { console.warn(e); mem.set(key, text); keepBad = /quota/i.test(e.name) ? "full" : "blocked"; }
 }
-function keepJson(key, or) {   // or: when nothing is kept, or something of another kind than this
+function keepJson(key, or, tab) {   // or: when nothing is kept, or something of another kind than this
   try {
-    const x = JSON.parse(keepRead(key)); if (x == null) return or;
+    const x = JSON.parse(keepRead(key, tab)); if (x == null) return or;
     if (or == null ? typeof x === "object" : alikeKind(x, or)) return x;
     console.warn(`${key}: not what the page keeps there`);
   } catch (e) { console.warn(e); }

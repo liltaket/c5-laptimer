@@ -319,9 +319,7 @@ function shareTwice(act, go) {   // what cannot be undone is pressed twice
 }
 const SHARE = {
   start: () => share.start(), end: () => share.end(), cancel: () => share.end(), erase: () => shareTwice("erase", () => share.erase()), old: () => shareTwice("old", () => shared.old.forEach(o => share.erase(o.id))),
-  copy() {   // no clipboard for a page over plain http
-    const t = Object.assign(document.createElement("textarea"), {value: shared.url}); t.style.position = "fixed"; document.body.append(t); t.select(); const ok = document.execCommand("copy"); t.remove(); $("shcard").querySelector("[data-share=copy]")?.focus({preventScroll: true}); toast(ok ? "Link copied" : shared.url, {ms: ok ? 2200 : 9000});
-  }};
+  copy() { const ok = copyText(shared.url); $("shcard").querySelector("[data-share=copy]")?.focus({preventScroll: true}); toast(ok ? "Link copied" : shared.url, {ms: ok ? 2200 : 9000}); }};
 function shareCoded(text) {   // the code alone, or the whole line with the address
   const at = linkAt(text); if (at && at.base !== shareBase) return toast("That line is for another address. Paste it in Settings.", {ms: 6000});
   phraseSeen = false; share.start(at ? at.code : text.trim());
