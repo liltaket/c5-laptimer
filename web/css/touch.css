@@ -32,5 +32,5 @@ button,a,input,select,.row{touch-action:manipulation}
 .touch input[type=color]{width:52px;height:44px}
 @media (max-width:720px){.touch .ch{grid-template-columns:52px 40px minmax(0,1fr) 104px;gap:9px}.touch .ch .inp select{padding:0 6px}}
 .touch .tabs > *{min-height:44px}
-@media (max-width:720px){.touch .stat{height:42px;padding:0 14px}}
+@media (max-width:720px){.touch .stat{height:42px;padding:0 12px}}
 @media (max-width:480px){.touch .seg button{padding:9px 13px}}

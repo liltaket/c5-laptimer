@@ -41,12 +41,13 @@
   body{padding-bottom:calc(62px + env(safe-area-inset-bottom))}
   header{position:sticky;bottom:auto;width:auto;height:calc(56px + env(safe-area-inset-top));flex-direction:row;align-items:center;gap:12px;padding:env(safe-area-inset-top) max(16px,env(safe-area-inset-right)) 0 max(16px,env(safe-area-inset-left));border-right:0;border-bottom:1px solid var(--line);background:none}
   header::before{content:"";position:absolute;inset:0;z-index:-1;background:color-mix(in srgb,var(--bg) 96%,transparent);backdrop-filter:saturate(1.4) blur(12px);-webkit-backdrop-filter:saturate(1.4) blur(12px)}
-  .brand{padding:0;margin:0}
+  .brand{flex:1 0 32px;flex-wrap:wrap;max-width:max-content;height:36px;overflow:hidden;padding:0;margin:0}   /* the words go, all at once, before the status button gives any room */
+  #banner{display:contents}   /* what is in it floats: no gap for it in the row */
   .tabs{position:fixed;left:0;right:0;bottom:0;z-index:30;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:0;padding:2px max(6px,env(safe-area-inset-right)) env(safe-area-inset-bottom) max(6px,env(safe-area-inset-left));border-top:1px solid var(--line);background:color-mix(in srgb,var(--bg) 97%,transparent);backdrop-filter:saturate(1.4) blur(14px);-webkit-backdrop-filter:saturate(1.4) blur(14px)}
   .tabs > *{flex-direction:column;justify-content:center;gap:3px;height:56px;padding:0;border-radius:0;font-size:11px;font-weight:500;color:var(--ink-3)}
   .tabs [aria-current=page]{background:none;color:var(--ink)}
   .tabmark{display:none}
-  .stat{margin:0;height:36px;padding:0 6px;border-radius:999px}
+  .stat{flex:0 1 auto;margin:0;height:36px;padding:0 6px;border-radius:999px}
   .si{flex:none;max-width:44px;padding:0 6px} .si.no{max-width:0;padding:0}
   .si small{display:none}
   .snd{margin:0 -4px 0 auto;border-radius:999px} .grow{position:absolute}
