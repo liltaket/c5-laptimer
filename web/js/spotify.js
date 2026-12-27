@@ -20,7 +20,7 @@ const spotRandom = n => b64url(crypto.getRandomValues(new Uint8Array(n)));
 
 // The sign-in (authorization code with PKCE): to Spotify's page and back to this one, in this tab.
 const SPOT_AGAIN = "Spotify wants you to connect again.", SPOT_GONE = "No contact with Spotify.";
-function spotConnect(id, setup) {   // setup: asked in the first setup, and it goes on there
+function spotConnect(id, setup) {   // setup: asked in the setup, and it goes on there; "again": in one gone through again
   if (!/^[0-9a-f]{32}$/i.test(id)) throw Error("That is not a Client ID. It is 32 letters and digits.");
   if (!spotCan()) throw Error(`Spotify can only be connected at ${spotWhere()}. Open that address first.`);
   const verifier = spotRandom(48), state = `${location.hostname}~${spotRandom(18)}`;
@@ -31,7 +31,7 @@ function spotConnect(id, setup) {   // setup: asked in the first setup, and it g
 let spotCame = null, setupCame = false;
 { const q = new URLSearchParams(location.hash.startsWith("#spotify?") ? location.hash.slice(9) : SPOT_HERE ? location.search : "");
   if (q.has("state") && (q.has("code") || q.has("error"))) {
-    spotCame = {code: q.get("code"), error: q.get("error"), state: q.get("state")}; setupCame = !!keepJson("c5spot.signin", null, true)?.setup;
+    spotCame = {code: q.get("code"), error: q.get("error"), state: q.get("state")}; setupCame = keepJson("c5spot.signin", null, true)?.setup;
     history.replaceState(null, "", "/#settings");
   } }
 async function spotArrive() {

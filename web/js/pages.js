@@ -109,7 +109,7 @@ function drawSettings() {
   $("main").innerHTML = `<div class="settings ${setList && setNarrow.matches ? "list" : ""} ${expert() ? "expert" : ""}" id="setwrap">
     <nav class="snav" aria-label="Settings"><h1>Settings</h1><div id="finish"></div><div class="snavl">${nav(dayPages())}</div>
       <div class="xprow"><span><b>Expert</b><small>Every setting</small></span>${sw(expert(), 'data-act="expert"', "Expert: every setting")}</div>
-      <div class="snavl xp">${nav(expertPages())}</div><div class="xsay" id="xsay">${hiddenSays()}</div></nav>
+      <div class="snavl xp">${nav(expertPages())}</div><div class="xsay" id="xsay">${hiddenSays()}</div><div id="again"></div></nav>
     <div class="scontent"><button class="sback" data-act="setback">${icon(`<path d="m15 6-6 6 6 6"/>`, 18, 2)}Settings</button>
     ${page("pilots", `<section class="sec" id="s-pilots"><h2>Pilots</h2><p>Everyone who flies here. Practice asks who it is when a drone is heard, and a race picks from the same list.</p>
       <div class="card" id="pcard"><div id="profiles"></div>

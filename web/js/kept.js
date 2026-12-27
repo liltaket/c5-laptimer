@@ -142,7 +142,7 @@ function storeCopy(copies = keepJson(KEPT_COPY, {})) {   // no: its pilots of be
 }
 function keptShown() {   // another page's change is shown here
   flownOf = null; orderLaps(); arrange(); if ($("pair")) return;
-  if (view === "timing") renderTiming(); else if (view === "settings" && !document.activeElement?.matches("input,select,textarea")) render(); else if (view === "settings") renderPilots();
+  if (view === "timing") renderTiming(); else if (view === "settings" && !document.activeElement?.matches("input,select,textarea")) render(true); else if (view === "settings") renderPilots();
 }
 // Two lists meet for the first time, or the browser had no room for the last one: the same name is the same pilot, with the dongle's id; names only this browser has are
 // added, and everything else is the dongle's.

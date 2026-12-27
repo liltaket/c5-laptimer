@@ -183,7 +183,7 @@ async function startMusic() {
   placeMusic();
   if (spotCame) {
     const got = spotArrive().then(spotTried).then(() => { if (!musSet.on) musPut({on: true}); });
-    if (setupCame) openSetup(got.then(() => "", e => e.message)); else await got.catch(e => musFail(e.message));
+    if (setupCame) openSetup(got.then(() => "", e => e.message), setupCame === "again" ? ["spotify"] : null); else await got.catch(e => musFail(e.message));
   }
   drawMusic(); drawMusicSet(); setInterval(tendMusic, 200);
   for (;;) {
