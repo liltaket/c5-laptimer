@@ -705,8 +705,9 @@ bool setUp() {
         return false;
     }
     // Room for packets up to sx::kMaxPayload on the stack (a poll, its reply
-    // and an update's piece and ack) besides the log calls.
-    if (xTaskCreate(task, "lora", 6144, nullptr, c5lt::kTaskPriority, &waiter) != pdPASS) {
+    // and an update's piece and ack) besides the log calls. Measured on a
+    // chip: 5,312 bytes used at most, and a third on top of that.
+    if (xTaskCreate(task, "lora", 7168, nullptr, c5lt::kTaskPriority, &waiter) != pdPASS) {
         ESP_LOGE(kTag, "no memory for the LoRa task: LoRa off");
         shown.state = "error";
         shown.error = "no memory";
