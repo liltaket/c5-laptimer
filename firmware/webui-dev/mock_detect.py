@@ -160,9 +160,13 @@ class Detect:
                 target[k] = vals[k] != 0 if k == "adapt" else vals[k]
         return None
 
+    def held_top(self, i, s):
+        if self.mode == "manual": return None
+        return (s["peak"] or 3000) - 640 if i in self.weak else s["held"][-1][1] if s["held"] else None
+
     def json(self, slots):
         return {"mode": self.mode, "linked": not any(s["own"] for s in self.seats), **self.shared, "drop": self.drop,
                 "seats": [{"state": self.state(i, slots[i]["on"]), "held": 0 if self.mode == "manual" else len(s["held"]) + (i in self.weak), "own": s["own"], **s["set"],
-                           "enter": self.enter(i, slots[i]["t"]), "exit": slots[i]["t"] - self.drop if self.mode == "manual" else None,
+                           "enter": self.enter(i, slots[i]["t"]), "exit": slots[i]["t"] - self.drop if self.mode == "manual" else None, "held_top": self.held_top(i, s),
                            "floor": s["floor"], "peak": s["peak"], "cal": s["cal"], "cal_at": s["cal_at"]}
                           for i, s in enumerate(self.seats)]}

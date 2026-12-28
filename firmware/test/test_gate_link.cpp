@@ -1,6 +1,7 @@
 // The gate link (src/gate_link.cpp): polls and replies through the LoRa
 // header, pass delivery with acks and resends, command dedup, and what is
 // refused.
+#include <math.h>
 #include <stdio.h>
 
 #include <algorithm>
@@ -552,6 +553,44 @@ static void testPassesBeforeRace() {
     CHECK(st.answers(p, s) && answer(st, p, s).type == lorapkt::kTypeGateDetect);
     st.addPass(0, 2000, 900);
     CHECK(!st.answers(p, s) && answer(st, p, s).type == lorapkt::kTypeGatePasses);
+}
+
+// The top of a hump held back goes in the byte of the exit, which only a seat
+// with a threshold has. A timer from before it leaves the byte 0: none is
+// known. A base station from before it shows the top as the exit.
+static void testHeldTop() {
+    detect::Common common;
+    detect::SeatView views[kSeats] = {};
+    for (detect::SeatView& v : views) v.enter = v.exit = v.heldTop = v.floor = v.peak = NAN;
+    common.mode = detect::Mode::Auto;
+    views[1].enter = 2560, views[1].peak = 3072, views[1].held = 1, views[1].heldTop = 2415;
+    views[2].enter = 2560, views[2].peak = 3072;
+    State s;
+    auto sent = [&](unsigned seat) {
+        Station st(kDefaultNet, 5);
+        Poll p = poll(5, 0, 3, kCmdGetDetect);
+        p.args[0] = 0, p.argLen = 1;
+        s.detectCurrent = true;
+        const Reply r = answer(st, p, s);
+        CHECK(r.type == lorapkt::kTypeGateDetect);
+        return seatView(r.detect.seats[seat]);
+    };
+    s.detect = packDetect(common, views);
+    detect::SeatView v = sent(1);
+    CHECK(v.held == 1 && fabs(v.heldTop - 2415) <= 8 && isnan(v.exit) && v.enter == 2560 && v.peak == 3072);
+    CHECK(s.detect.seats[1].exit == 151);   // what an older base station takes for the exit
+    CHECK(isnan(sent(2).heldTop) && isnan(sent(2).exit));
+    // From a timer before it.
+    s.detect.seats[1].exit = 0;
+    v = sent(1);
+    CHECK(v.held == 1 && isnan(v.heldTop) && isnan(v.exit) && v.enter == 2560);
+
+    common.mode = detect::Mode::Manual;
+    views[1] = views[2];
+    views[1].enter = 2560, views[1].exit = 2400, views[1].atThreshold = true;
+    s.detect = packDetect(common, views);
+    v = sent(1);
+    CHECK(v.exit == 2400 && isnan(v.heldTop) && v.atThreshold);
 }
 
 // A base station that starts again names no boot: it gets the passes still
@@ -1131,6 +1170,7 @@ int main() {
     testRefusalAndHealth();
     testStartOfOtherBoot();
     testPassesBeforeRace();
+    testHeldTop();
     testKeptPassesAgain();
     testOlderPasses();
     testSavedLaps();

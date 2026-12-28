@@ -29,7 +29,7 @@ MAY = [   # (address, field or "error", why)
     ("/api/pair", r"^error$", "the list of what it takes, in another order"),
 ]
 KINDS_MAY = [   # null at one of them, for what they have around them
-    r"\.air$", r"\.gps\.", r"\.detect\.seats\[\]\.(floor|peak|enter|exit)$", r"\.noise(_peak)?$", r"\.timers\[\]\.(kept|lent)$", r"\.link\.(age|rtt_ms)$", r"\.items\[\]\.(utc|from)$",
+    r"\.air$", r"\.gps\.", r"\.detect\.seats\[\]\.(floor|peak|enter|exit|held_top)$", r"\.noise(_peak)?$", r"\.timers\[\]\.(kept|lent)$", r"\.link\.(age|rtt_ms)$", r"\.items\[\]\.(utc|from)$",
 ]
 
 
