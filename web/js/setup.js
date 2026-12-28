@@ -136,7 +136,7 @@ const MUSIC_PIC = `<div class="spoken"><div class="mcard" aria-hidden="true"><i>
 const notSpot = suButton("skip", "Not now", "ghost");
 function spotAsk(said = "") {
   const at = spotWhere(), needs = spotCan() ? "See and control what you play, on this page. Needs Spotify Premium, and your account added by whoever gave you the timer." : `Shows what you play, on this page. It can only be connected at ${at.slice(7)}.`;
-  pairForm(`<form class="words"><h1>Connect Spotify?</h1><p class="sub"${said ? ` role="alert"` : ""}>${said ? esc(said) : needs}</p>${both(notSpot, spotCan() ? suButton("spot", said ? "Try again" : "Connect") : `<a class="cta go" href="${at}/#settings">Open it</a>`)}${spotCan() ? `<div class="other">${SPOT_PRIVACY}</div>` : ""}</form>`);
+  pairForm(`<form class="words"><h1>Connect Spotify?</h1><p class="sub"${said ? ` role="alert"` : ""}>${said ? esc(said) : needs}</p>${both(notSpot, spotCan() ? suButton("spot", said ? "Try again" : "Connect") : `<a class="cta go" href="${at}/#settings">Open it</a>`)}${spotCan() ? `<p class="note agree">${SPOT_AGREE}</p>` : ""}</form>`);
 }
 async function spotBack(came) {
   const r = pairRun; $("pair").step = "spotify"; $("pair").did = 0; setupPic("music", MUSIC_PIC); pairForm(`<form class="words"><h1>Connecting</h1><p class="sub" role="status">Asking Spotify${SEEK}</p></form>`);

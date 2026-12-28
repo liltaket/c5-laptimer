@@ -17,8 +17,8 @@ const SPOT_SCOPES = "user-read-playback-state user-modify-playback-state";
 const SPOT_MS = 10000, LATER = ms => new Promise(r => setTimeout(r, ms));
 const spot = {get: k => keepRead("c5spot." + k), set: (k, v) => keepWrite("c5spot." + k, `${v}`), del: k => keepWrite("c5spot." + k, null)};
 const spotIn = () => !!SPOT_APP && !!spot.get("refresh");
-// Said before anybody connects, with Spotify's rules in mind.
-const SPOT_PRIVACY = `<a href="${SPOT_RETURN}" target="_blank" rel="noopener">Privacy</a>`, SPOT_TELLS = `The page asks Spotify what is playing and can control it. The sign-in stays in this browser. ${SPOT_PRIVACY}`;
+// Spotify's terms want both said beside every Connect.
+const SPOT_AGREE = `By connecting you agree to the <a href="${SPOT_RETURN}#terms" target="_blank" rel="noopener">terms</a>. Your data is handled as the <a href="${SPOT_RETURN}#privacy" target="_blank" rel="noopener">privacy policy</a> says.`;
 
 const b64url = b => btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const spotRandom = n => b64url(crypto.getRandomValues(new Uint8Array(n)));

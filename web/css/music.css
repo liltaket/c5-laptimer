@@ -26,4 +26,4 @@
 /* in the status panel, where there is no corner */
 .spop .music{padding:12px 14px 10px;border-top:1px solid var(--line-2)}
 .card.off{opacity:.45}
-.mustells a{color:var(--ink)}
+.agree a{color:inherit;text-decoration:underline;text-underline-offset:3px} #pair .agree{margin-top:14px}
