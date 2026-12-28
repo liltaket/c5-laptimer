@@ -4,7 +4,7 @@
 // already. What is left when the page is closed half way stands in Settings.
 // Set up again goes through all of it once more ($("pair").again: the steps left): each step shows what is there, and only what is
 // typed or picked in it changes anything.
-const SETUP = {who: "pilots", channel: "channel", goggles: "goggles", voice: "voice", spotify: "Spotify"};
+const SETUP = {who: "pilots", channel: "channel", goggles: "goggles", voice: "voice", ...(SPOT_APP && {spotify: "Spotify"})};
 const ownPilot = () => pilotNamed(ties?.owner || " ");
 const SETUP_LACKS = {   // null: not known yet
   who: () => !people().some(p => p !== ownPilot()),
@@ -21,7 +21,7 @@ const setupHears = () => $("pair")?.step === "channel" && $("pair").hears;
 function drawFinish() {
   if ($("pair")?.again && racing()) { closePair(); toast("The setup is closed: a round has started."); }
   const box = $("finish"); if (!box) return;
-  morph($("again"), direct() || !inUse() ? "" : `<button class="xprow" data-su="again"${racing() ? " disabled" : ""}><span><b>Set up again</b><small>${racing() ? "Not while a race is on" : "Pilots, channel, goggles, voice, Spotify"}</small></span>${CHEV}</button>`);
+  morph($("again"), direct() || !inUse() ? "" : `<button class="xprow" data-su="again"${racing() ? " disabled" : ""}><span><b>Set up again</b><small>${racing() ? "Not while a race is on" : cap(Object.values(SETUP).join(", "))}</small></span>${CHEV}</button>`);
   const left = direct() || !ties || $("pair") ? [] : setupLeft().map(s => SETUP[s]);
   morph(box, left.length ? `<button data-su="open"><span><b>Finish setup</b><small>${cap(left.join(", "))}</small></span>${CHEV}</button>` : "");
 }
@@ -131,35 +131,21 @@ function setupVoice() {
   if (o.voiceIs !== v.state) { o.voiceIs = v.state; pairForm(`<form class="words">${html}</form>`); } else morph(w, html);
 }
 const WAVES = `<div class="wave" aria-hidden="true">${[12, 26, 48, 78, 100, 70, 40, 22, 14, 34, 62, 88, 58, 30, 52, 74, 44, 20, 10].map(h => `<i style="height:${h}%"></i>`).join("")}</div>`;
-// Spotify: straight to its page with our app there (SPOT_APP), or first an app of one's own, and back to this step.
+// Spotify: to its page, and back to this step.
 const MUSIC_PIC = `<div class="spoken"><div class="mcard" aria-hidden="true"><i></i><span><b></b><b></b></span><u>${[`<path d="M6 5h2v14H6zM20 5v14L9 12z"/>`, `<path d="M6 5h4v14H6zM14 5h4v14h-4z"/>`, `<path d="M16 5h2v14h-2zM4 5l11 7L4 19z"/>`].map(d => `<svg viewBox="0 0 24 24">${d}</svg>`).join("")}</u></div></div>`;
 const notSpot = suButton("skip", "Not now", "ghost");
 function spotAsk(said = "") {
-  const at = spotWhere(), ours = SPOT_APP && spotCan(), needs = ours ? "See and control what you play, on this page. Needs Spotify Premium, and your account added by whoever gave you the timer." : `Shows what you play, on this page. ${spotCan() ? "Needs Spotify Premium and an app of your own there, four short steps." : `It can only be connected at ${at.slice(7)}.`}`;
-  pairForm(`<form class="words"><h1>Connect Spotify?</h1><p class="sub"${said ? ` role="alert"` : ""}>${said ? esc(said) : needs}</p>${both(notSpot, spotCan() ? suButton("spot", said ? "Try again" : "Connect") : `<a class="cta go" href="${at}/#settings">Open it</a>`)}${ours ? `<div class="other"><button type="button" data-su="spotown">Use an app of your own</button>${SPOT_PRIVACY}</div>` : ""}</form>`);
-}
-function spotSteps(said = "") {
-  pairForm(`<form class="words" id="setspot" novalidate><h1>Connect Spotify</h1><p class="sub" role="alert"${said ? "" : " hidden"}>${esc(said)}</p>
-    <ol class="spsteps"><li><span>Open <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">Spotify's dashboard</a></span></li><li><span>Create an app for Web API<small>Its name may not have Spotify in it.</small></span></li>
-    <li><span>Paste our address there <button type="button" data-su="copy">Copy</button><small>${SPOT_BACK}</small></span></li><li><span>Paste its Client ID here</span></li></ol>
-    <span class="fld"><input value="${esc(musId)}" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" aria-label="Client ID" placeholder="Client ID"></span>
-    <p class="note">${SPOT_TELLS}</p>${both(SPOT_APP ? suButton("spotask", "Back", "ghost") : notSpot, `<button class="cta go">Connect</button>`)}</form>`);
-}
-const spotGoes = id => { spotConnect(id, $("pair").again ? "again" : true); pairWaits(); };
-function spotGo() {
-  const f = $("setspot"), say = f.querySelector("[role=alert]"); musId = f.querySelector("input").value.trim();
-  try { spotGoes(musId); } catch (e) { say.hidden = false; setText(say, e.message); say.scrollIntoView({block: "center"}); }
+  const at = spotWhere(), needs = spotCan() ? "See and control what you play, on this page. Needs Spotify Premium, and your account added by whoever gave you the timer." : `Shows what you play, on this page. It can only be connected at ${at.slice(7)}.`;
+  pairForm(`<form class="words"><h1>Connect Spotify?</h1><p class="sub"${said ? ` role="alert"` : ""}>${said ? esc(said) : needs}</p>${both(notSpot, spotCan() ? suButton("spot", said ? "Try again" : "Connect") : `<a class="cta go" href="${at}/#settings">Open it</a>`)}${spotCan() ? `<div class="other">${SPOT_PRIVACY}</div>` : ""}</form>`);
 }
 async function spotBack(came) {
   const r = pairRun; $("pair").step = "spotify"; $("pair").did = 0; setupPic("music", MUSIC_PIC); pairForm(`<form class="words"><h1>Connecting</h1><p class="sub" role="status">Asking Spotify${SEEK}</p></form>`);
-  const said = await came; if (!pairLive(r)) return; if (!said) spotThere(); else if (spotOurs()) spotAsk(said); else spotSteps(said);
+  const said = await came; if (!pairLive(r)) return; if (said) spotAsk(said); else spotThere();
 }
 const spotThere = () => setupLine("Spotify is connected", docked.matches ? "What you play shows in the corner." : "Press the battery to see what you play.");
 const SETUP_DO = {
   open: () => openSetup(), again: () => openSetup(null, Object.keys(SETUP)), hear: setupHear, skip: setupAnswered, add: crewAdd, drop: id => { dropPerson(id); crewDrawn(); }, crewed: () => { const v = document.querySelector("#setwho input").value.trim(); if (v) addPerson(v); setupAnswered(); },
   seat: setupSeat, nobody: () => { const o = $("pair"); o.not.add(o.heard.mhz); }, phrase: phraseFor, test: pilot => setGog({pilot, test: 1}, "Sent. The goggles should show LAP TIMES HERE."),
   fetch: () => namesPress("fetch"), cancel: () => { namesPress("cancel"); setupAnswered(); }, novoice: () => { if (!$("pair").again) noNameVoice(); setupAnswered(); }, listen: () => namesPress("listen"),
-  spot: () => { if (!SPOT_APP) return spotSteps(); try { spotGoes(SPOT_APP); } catch (e) { spotAsk(e.message); } }, spotown: () => spotSteps(), spotask: () => spotAsk(), copy() {   // where the browser copies nothing, the address is marked instead
-    const b = document.querySelector("#setspot [data-su=copy]"), ok = copyText(SPOT_BACK); b.focus({preventScroll: true}); if (ok) setText(b, "Copied"); else getSelection().selectAllChildren(b.parentNode.querySelector("small"));
-  },
+  spot: () => { try { spotConnect($("pair").again ? "again" : true); pairWaits(); } catch (e) { spotAsk(e.message); } },
 };

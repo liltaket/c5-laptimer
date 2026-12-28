@@ -303,7 +303,6 @@ document.addEventListener("toggle", e => {
 }, true);
 document.addEventListener("submit", e => {
   if (e.target.id === "setwho") { e.preventDefault(); return crewAdd(); }
-  if (e.target.id === "setspot") { e.preventDefault(); return spotGo(); }
   if (/^(pairown|pairname|pairgog|tieform|ownform)$/.test(e.target.id)) {
     e.preventDefault(); if (e.target.id === "pairname") return pairNamed(); if (e.target.id === "pairgog") return pairPhrase(e.target);
     const v = tieText(e.target.querySelector("input").value); if (e.target.id === "tieform") { tieEdit = null; tieDo(`do=name&id=${e.target.dataset.id}&name=${v}`); return; }

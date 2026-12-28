@@ -2,7 +2,7 @@
 // Settings is a short list of pages: each opens on its own, and the list says what it is set to now.
 // An old link to a section (data-sec="battery") opens the page that holds it.
 const timerPage = () => ["link", ties?.timers.length > 1 ? "Timers" : "Timer"];
-const dayPages = () => [["pilots", "Pilots"], ["callouts", "Callouts"], ["music", "Music"],
+const dayPages = () => [["pilots", "Pilots"], ["callouts", "Callouts"], ...(SPOT_APP ? [["music", "Music"]] : []),
   ...(direct() ? [["timer", "Timer"], ["dongle", "Dongle"]] : [timerPage(), ...(simPage() ? [["sim", "Simulator"]] : []), ["update", "Update"]])];
 // What nobody needs on an ordinary day is shown with Expert on (prefs.expert), and is .xp in the pages above. Hidden never
 // means changed: what is set stays, and hiddenSays() tells of it. A link to something hidden shows all until Settings is left.
@@ -122,7 +122,7 @@ function drawSettings() {
     ${page("detect", `<section class="sec" id="s-detect"><h2>Detection</h2><p>How the timer decides that a pilot passed the gate. Saved on the timer.</p>
       <div id="detbox"></div></section>`)}
     ${page("race", raceSection())}
-    ${page("music", `<section class="sec" id="s-music"><h2>Music</h2><div id="musbox"></div></section>`)}
+    ${SPOT_APP ? page("music", `<section class="sec" id="s-music"><h2>Music</h2><div id="musbox"></div></section>`) : ""}
     ${page("callouts", `<section class="sec" id="s-callouts"><h2>Callouts</h2><p>Spoken by this device. Keep the page open.</p>
       <p class="note" id="speaks">${speaksNote()}</p>
       <div id="namecard"></div>
