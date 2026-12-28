@@ -81,6 +81,7 @@ test("the timer's page can link to the terms and to the privacy policy", async (
     const page = await context.newPage(); await page.goto(`${home}#${id}`); assert.equal(page.url(), `${home}#${id}`);
     assert.equal(await page.textContent(`#${id}`), says); await page.waitForFunction(id => { const r = document.getElementById(id).getBoundingClientRect(); return scrollY > 0 && r.top >= -1 && r.bottom <= innerHeight; }, id, {timeout: 5000});
     assert.ok(await page.locator(`#${id} ~ ${points}`).count()); assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const mail = page.locator('a[href^="mailto:"]'); assert.equal(await mail.count(), 1); assert.equal(await mail.getAttribute("href"), `mailto:${await mail.textContent()}`);
   }
   await context.close();
 });

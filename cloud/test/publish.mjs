@@ -2,7 +2,7 @@
 //   node --test test/publish.mjs
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -13,6 +13,7 @@ after(() => rmSync(top, {recursive: true, force: true}));
 const env = {...process.env, PATH: `${bin}:${process.env.PATH}`, HUB: hub, NODE_OPTIONS: `--import=${join(top, "net.mjs")}`, GIT_CONFIG_GLOBAL: join(top, "config"), GIT_CONFIG_NOSYSTEM: "1"};
 const git = (dir, ...a) => execFileSync("git", ["-C", dir, ...a], {encoding: "utf8", env}).trim();
 mkdirSync(bin); for (const d of ["return", "pack", "site", "tools"]) cpSync(join(cloud, d), join(work, "cloud", d), {recursive: true});
+const front = join(work, "cloud/return/site/index.html"), named = readFileSync(front, "utf8").replaceAll("[NAME]", "Somebody").replaceAll("[ADDRESS]", "somebody@example.com"); writeFileSync(front, named);
 writeFileSync(env.GIT_CONFIG_GLOBAL, `[user]\nname = Somebody\nemail = somebody@example.com\n[url "${hub}"]\ninsteadOf = https://github.com/liltaket/c5-laptimer\n`);
 writeFileSync(join(bin, "node"), "#!/bin/sh\nexit ${TEST_FAILS:-0}\n", {mode: 0o755});   // the browser test, which has its own turn
 writeFileSync(join(bin, "gh"), `#!/bin/sh
@@ -37,6 +38,14 @@ test("nothing happens without a word, with --dry-run, with a failed test or with
   const r = tool(["--publish", "--dry-run"]); assert.equal(r.status, 0, r.all); assert.match(r.stdout, /not done/);
   assert.equal(tool(["--publish"], {TEST_FAILS: "1"}).status, 1);
   writeFileSync(join(work, "cloud/more.txt"), "x"); assert.match(tool(["--publish"]).all, /Commit first/); rmSync(join(work, "cloud/more.txt"));
+  assert.equal(branch(), ""); assert.ok(!on());
+});
+test("a page that does not say who runs it, or where to write to them, is not put out", () => {
+  for (const [is, left] of [["Somebody", "[NAME]"], ["somebody@example.com", "[ADDRESS]"]]) {
+    assert.ok(named.includes(is)); writeFileSync(front, named.replace(is, left)); git(work, "commit", "-qam", "Left");   // one of its places is enough
+    for (const a of [["--publish"], ["--publish", "--dry-run"]]) { const r = tool(a); assert.equal(r.status, 1); assert.ok(r.all.includes(`still says ${left}`), r.all); }
+    git(work, "reset", "-q", "--hard", "HEAD^");
+  }
   assert.equal(branch(), ""); assert.ok(!on());
 });
 test("the first time: only the served files, in a history of their own, and Pages is turned on", () => {

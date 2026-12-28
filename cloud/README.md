@@ -96,6 +96,8 @@ Somebody who connects the timer's page to Spotify is sent back by Spotify, and o
 - The page also holds the privacy policy (`#privacy`) and the terms (`#terms`) that the timer's page links to before somebody connects.
   Spotify's Developer Terms ask for both: section V, points 11 and 12. They must be true, so change them together with what the timer's page
   keeps in the browser, asks Spotify for, or loads from elsewhere.
+- The policy and the terms name the person who runs the page and the app at Spotify, and an address to write to. Until both are filled in,
+  the page says `[NAME]` and `[ADDRESS]`, and `--publish` stops. Once published they stay in the history of `gh-pages`, also after `--remove`.
 - GitHub Pages takes no headers from us. The content policy, no-referrer and noindex are `<meta>` in the page. What a `<meta>` cannot say:
   - `frame-ancestors`: the script stops when the page is inside another one. It shows nothing worth stealing and has nothing to press.
   - `no-store`: a browser may keep the page for ten minutes, under the address with the code. The history keeps that address anyway.

@@ -45,6 +45,7 @@ if (what === "--remove") {
 } else {
   if (git("status", "--porcelain", "--", ".")) say("Commit first: what is put out must be what a commit says.");
   const commit = git("rev-parse", "--short=12", "HEAD"), prefix = git("rev-parse", "--show-prefix"), blobs = Object.fromEntries(names.map(n => [n, git("rev-parse", "--verify", `${commit}:${prefix}${page.files[n]}`)])), ours = folderOf(blobs);
+  for (const n of names) { const left = /\[(NAME|ADDRESS)\]/.exec(git("cat-file", "blob", blobs[n]))?.[0]; if (left) say(`Stopped: ${page.files[n]} still says ${left}. Nothing was done.`); }   // who runs the page, and where to write to them
   const test = spawnSync("node", [page.test], {cwd: here, stdio: ["ignore", "inherit", "inherit"]}); if (test.status !== 0) say("\nStopped: the test failed. Nothing was done.");
   if (there?.includes(ours)) console.log(`\nThe branch has the files of ${commit} already.`);
   else { const c = put([`100644 blob ${call("git", ["hash-object", "-w", "--stdin"], "")}\t${KEEP}`, `040000 tree ${ours}\t${folder}`, ...others], `Put out ${page.what}`); console.log(`\nOn the branch, as ${c.slice(0, 12)}:\n${git("ls-tree", "--full-tree", "-r", c)}`); }
