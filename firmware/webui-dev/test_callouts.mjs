@@ -2648,7 +2648,8 @@ const TESTS = {
     s.barred = NOT_ADDED; await t.js("musWake(); 0"); await until("signed out", async () => !await t.js("spotIn()") && await alert() === LIST); same("the way on", (await has())[0], "Connect"); const n = s.asked; await t.js("musWake(); 0"); await sleep(1500); same("asked no more", s.asked, n); s.barred = "";
     await press("connect"); await until("connected again", () => t.js(`!!document.querySelector('[data-mus="out"]')`).catch(() => false), 20000); same("before Disconnect", await kept(), ["c5spot.access", "c5spot.asked", "c5spot.refresh", "c5spot.set", "c5spot.until"]);
     await t.js(`for (const [k, v] of Object.entries({strikes: 2, wait: Date.now() + 60000, quota: 1, duck: JSON.stringify({tab: "another", own: "another", t: Date.now(), id: "d", from: 60, to: 42, at: 42, sent: 42})})) spot.set(k, v); keepWrite("musTab", "another", true); 0`);
-    await press("out"); await until("disconnected", async () => (await has())[0] === "Connect"); await sleep(1500); same("only what was chosen in Settings stays", [await kept(), await t.js("spotIn()")], [["c5spot.set"], false]); same("no fault", t.errors, []);
+    await press("out"); await until("disconnected", async () => (await has())[0] === "Connect"); await sleep(1500); same("only what was chosen in Settings stays", [await kept(), await t.js("spotIn()")], [["c5spot.set"], false]);
+    await t.js(`musDuck = {down: true, there: false, id: "d", from: 60, to: 42, at: 51, sent: 51}; musKeep(); 0`); same("nor from a tab that was turning the music down, and was answered after that", await kept(), ["c5spot.set"]); await t.js("musDuck = null; 0"); same("no fault", t.errors, []);
   },
   async "music: without a Client ID in the page Spotify is nowhere, also for somebody who was signed in"() {
     same("32 letters and digits, or empty", /const SPOT_APP = "([0-9a-f]{32})?";/.test(readFileSync(join(DIR, "../../web/js/spotify.js"), "utf8")), true);

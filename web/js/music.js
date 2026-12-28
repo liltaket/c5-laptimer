@@ -47,7 +47,7 @@ const MUS_TAB = keepRead("musTab", true) || TAB;   // the same after a reload in
 // Kept from the first moment, so that another tab leaves it to this one: own is this load of the page.
 const musKept = () => JSON.parse(spot.get("duck") || "null");
 function musKeep() {
-  if (musDuck) { keepWrite("musTab", MUS_TAB, true); spot.set("duck", JSON.stringify({...musDuck, tab: MUS_TAB, own: TAB, t: Date.now()})); }
+  if (musDuck && spotIn()) { keepWrite("musTab", MUS_TAB, true); spot.set("duck", JSON.stringify({...musDuck, tab: MUS_TAB, own: TAB, t: Date.now()})); }
   else { keepWrite("musTab", null, true); if (musKept()?.own === TAB) spot.del("duck"); }
 }
 // Whether a start is on now, from what the page knows of the race.
