@@ -12,8 +12,8 @@ const spotCan = () => SPOT_HERE || !location.port && SPOT_HOST.test(location.hos
 const spotWhere = () => direct() ? "http://timer.local" : "http://laptimer.local";   // the address to open instead
 // The Client ID of our app at Spotify, which everybody connects with. Only the people added to it get further than the sign-in. Empty: Spotify is
 // nowhere on the page. It is no secret; the client secret is, and is never needed here.
-// Only noughts: MADE UP, until ours is here. Nothing with it can be published (firmware/tools/ota_package.py: MADE_UP_APP).
-const SPOT_APP = "00000000000000000000000000000000";
+// 32 noughts stand for a made-up one, and nothing with them can be published (firmware/tools/ota_package.py: MADE_UP_APP).
+const SPOT_APP = "dee05b3961504c15815288727c639035";
 const SPOT_SCOPES = "user-read-playback-state user-modify-playback-state";
 const SPOT_MS = 10000, LATER = ms => new Promise(r => setTimeout(r, ms));
 const spot = {get: k => keepRead("c5spot." + k), set: (k, v) => keepWrite("c5spot." + k, `${v}`), del: k => keepWrite("c5spot." + k, null)};
