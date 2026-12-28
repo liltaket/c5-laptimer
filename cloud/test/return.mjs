@@ -75,6 +75,16 @@ test("opened by itself it says what it is for, also without scripts", async () =
   }
 });
 
+test("the timer's page can link to the terms and to the privacy policy", async () => {
+  const context = await browser.newContext({viewport: {width: 390, height: 700}});
+  for (const [id, says, points] of [["privacy", "Privacy policy", "ul"], ["terms", "Terms", "ol"]]) {
+    const page = await context.newPage(); await page.goto(`${home}#${id}`); assert.equal(page.url(), `${home}#${id}`);
+    assert.equal(await page.textContent(`#${id}`), says); await page.waitForFunction(id => { const r = document.getElementById(id).getBoundingClientRect(); return scrollY > 0 && r.top >= -1 && r.bottom <= innerHeight; }, id, {timeout: 5000});
+    assert.ok(await page.locator(`#${id} ~ ${points}`).count()); assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  await context.close();
+});
+
 test("with the slash missing, or with the file's name", async () => {
   for (const from of [home.slice(0, -1), `${home}index.html`]) {
     const state = `laptimer.local~${R}`, r = await come(query({code: "c", state}), {from}); assert.equal(new URL(r.at).origin, "http://laptimer.local", from); assert.equal(r.back, FROM); assert.deepEqual(r.faults, []);
@@ -97,5 +107,5 @@ test("the policy stands before anything that loads, and holds", async () => {
   assert.doesNotMatch(html, /(href|src)="\//);   // under a path, so never from the top of the host
   const context = await browser.newContext(), page = await context.newPage(), asked = []; await context.route(url => url.origin !== origin, async route => { asked.push([route.request().url(), (await route.request().allHeaders()).referer]); await route.fulfill({contentType: "text/html", body: "There"}); });
   await page.goto(home); assert.equal(await page.evaluate(() => new Promise(done => { const s = document.createElement("script"); s.textContent = "window.ran = true"; document.body.append(s); const i = new Image(); i.onload = () => done("loaded"); i.onerror = () => done(String(window.ran)); i.src = "http://evil.example/x.png"; })), "undefined"); assert.deepEqual(asked, []);
-  await page.click('a[href*="spotify.com"]'); await page.waitForURL(/spotify\.com/); assert.deepEqual(asked, [["https://www.spotify.com/account/apps/", undefined]]); await context.close();
+  await page.click('a[href$="spotify.com/account/apps/"]'); await page.waitForURL(/spotify\.com/); assert.deepEqual(asked, [["https://www.spotify.com/account/apps/", undefined]]); await context.close();
 });

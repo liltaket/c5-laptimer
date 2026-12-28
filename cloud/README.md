@@ -93,7 +93,9 @@ Somebody who connects the timer's page to Spotify is sent back by Spotify, and o
   gets a line of text.
 - The timer's page makes `state`, and must check that what comes back is its own. The code is worth nothing without the PKCE verifier,
   which stays in that page.
-- The page also holds the privacy text that is to be shown before somebody connects.
+- The page also holds the privacy policy (`#privacy`) and the terms (`#terms`) that the timer's page links to before somebody connects.
+  Spotify's Developer Terms ask for both: section V, points 11 and 12. They must be true, so change them together with what the timer's page
+  keeps in the browser, asks Spotify for, or loads from elsewhere.
 - GitHub Pages takes no headers from us. The content policy, no-referrer and noindex are `<meta>` in the page. What a `<meta>` cannot say:
   - `frame-ancestors`: the script stops when the page is inside another one. It shows nothing worth stealing and has nothing to press.
   - `no-store`: a browser may keep the page for ten minutes, under the address with the code. The history keeps that address anyway.
