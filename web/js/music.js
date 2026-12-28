@@ -151,7 +151,7 @@ $("musnext").onclick = () => musSkip("/next").catch(musTold); $("musprev").oncli
 $("musagain").onclick = () => { spot.del("quota"); musFail(""); musWake(); };
 
 // Settings, Music.
-let musId = spot.get("id") || "";   // as it is typed: Settings can be drawn anew meanwhile
+let musId = spotOwn(), musOwn = !SPOT_APP || !!musId && !spotOurs();   // the app of one's own, as it is typed: Settings can be drawn anew meanwhile. And whether it is asked for
 document.addEventListener("input", e => { if (e.target.id === "muscid") musId = e.target.value.trim(); });
 const musSum = () => !musSet.on ? "Off" : !spotIn() ? "Not connected" : "Spotify";
 function drawMusicSet() {
@@ -161,9 +161,11 @@ function drawMusicSet() {
     ${on && isIn ? srow("Softer at a race start", "Down before the call and back after the tone. Laps never touch the music.", `<span class="btns"><button class="btn" data-mus="try" ${busy ? "disabled" : ""}>${busy ? "Trying" : "Try"}</button>${sw(musSet.start, 'data-mus="start"', "Softer at a race start")}</span>`) : ""}</div>
     <p class="note bad" role="alert" ${musSays && on ? "" : "hidden"}>${esc(musSays)}</p>
     ${on && !isIn && !spotCan() ? `<p class="note">To connect, open this page at <a href="${spotWhere()}/#settings">${spotWhere()}</a>.</p>` : ""}
-    ${on && !isIn && spotCan() ? `<div class="card musgo"><ol><li>Open <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">Spotify's dashboard</a> and create an app. Its name may not have Spotify in it. Tick Web API.</li>
+    ${on && !isIn && spotCan() && !musOwn ? `<div class="card">${srow("Your Spotify account", "Needs Premium. It must first be added by whoever gave you the timer.", `<button class="btn dark" data-mus="connect">Connect</button>`)}</div>` : ""}
+    ${on && !isIn && spotCan() && musOwn ? `<div class="card musgo"><ol><li>Open <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">Spotify's dashboard</a> and create an app. Its name may not have Spotify in it. Tick Web API.</li>
       <li>Redirect URI: <code id="musuri">${SPOT_BACK}</code></li><li>Paste the app's Client ID here, not the client secret.</li></ol>
       <form id="musform"><span class="inp"><input id="muscid" value="${esc(musId)}" placeholder="Client ID" aria-label="Client ID" autocomplete="off" spellcheck="false"></span><button class="btn dark">Connect</button></form></div>` : ""}
+    ${on && !isIn && spotCan() ? `<p class="note mustells">${SPOT_TELLS}</p>${SPOT_APP ? `<button class="mother" data-mus="own">${musOwn ? "Without an app of your own" : "Use an app of your own"}</button>` : ""}` : ""}
     ${on && isIn ? `<div class="card xp${dep}">${srow("At the start", "Pause is for a speaker whose volume cannot be changed.", seg("mushow", "At the start", "mus-how", [["lower", "Lower"], ["pause", "Pause"]]))}
       ${musSet.how === "lower" ? srow("Turn down by", null, seg("musby", "Turn down by", "mus-by", [[15, "15 %"], [30, "30 %"], [50, "50 %"]])) + srow("Fade", null, seg("musfade", "Fade", "mus-fade", [["quick", "Quick"], ["soft", "Soft"], ["slow", "Slow"]])) : ""}
       ${srow("From the ten-second call", "With auto-start: already when the next round is called.", sw(musSet.early, 'data-mus="early"', "From the ten-second call"))}</div>
@@ -171,9 +173,10 @@ function drawMusicSet() {
   placeKnob("mushow", `[data-mus-how="${musSet.how}"]`); placeKnob("musby", `[data-mus-by="${musSet.by}"]`); placeKnob("musfade", `[data-mus-fade="${musSet.fade}"]`);
 }
 function musPut(x) { Object.assign(musSet, x); musSave(); drawMusic(); drawMusicSet(); musWake(); }
-const MUS_DO = {on: () => { musFail(""); musPut({on: !musSet.on}); }, start: () => musPut({start: !musSet.start}), early: () => musPut({early: !musSet.early}), try: () => musTry(),
+function musConnect(id) { musFail(""); try { spotConnect(id); } catch (e) { musFail(e.message); } }
+const MUS_DO = {on: () => { musFail(""); musPut({on: !musSet.on}); }, start: () => musPut({start: !musSet.start}), early: () => musPut({early: !musSet.early}), try: () => musTry(), connect: () => musConnect(SPOT_APP), own: () => { musOwn = !musOwn; musFail(""); drawMusicSet(); },
   async out() { if (musDuck) { musDuck.down = false; await musRide(); } spotOut(); musNow = musLast = musDuck = null; musKeep(); musFail(""); musPut({}); }};
-document.addEventListener("submit", e => { if (e.target.id !== "musform") return; e.preventDefault(); musFail(""); try { spotConnect(musId); } catch (x) { musFail(x.message); } });
+document.addEventListener("submit", e => { if (e.target.id !== "musform") return; e.preventDefault(); musConnect(musId); });
 
 // A look every 10 s while music plays and when the track ends, every 20 s otherwise, less often after faults, none in a hidden tab or when it is off.
 let musWake = () => {}, musFaults = 0;

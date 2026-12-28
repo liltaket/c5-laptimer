@@ -10,22 +10,30 @@ const SPOT_HERE = location.hostname === "127.0.0.1", SPOT_BACK = SPOT_HERE ? loc
 const SPOT_HOST = /^(laptimer(-[2-9])?\.local|192\.168\.7[2-9]?\.1|timer\.local|192\.168\.4\.1)$/;
 const spotCan = () => SPOT_HERE || !location.port && SPOT_HOST.test(location.hostname);
 const spotWhere = () => direct() ? "http://timer.local" : "http://laptimer.local";   // the address to open instead
+// The Client ID of the page's own app at Spotify: Connect goes straight to the sign-in. Only the people added to that app get further, so an
+// app of one's own is the second choice. Empty: that is the only one. It is no secret; the client secret is, and is never needed here.
+const SPOT_APP = "";
 const SPOT_SCOPES = "user-read-playback-state user-modify-playback-state";
 const SPOT_MS = 10000, LATER = ms => new Promise(r => setTimeout(r, ms));
 const spot = {get: k => keepRead("c5spot." + k), set: (k, v) => keepWrite("c5spot." + k, `${v}`), del: k => keepWrite("c5spot." + k, null)};
 const spotIn = () => !!spot.get("refresh");
+const spotOurs = () => !!SPOT_APP && spot.get("id") === SPOT_APP;   // id: the app of the sign-in, or of the last try
+const spotOwn = () => { const id = spot.get("own") ?? spot.get("id") ?? ""; return id === SPOT_APP ? "" : id; };   // the app of one's own. Before there was SPOT_APP it was only in id
+// Said before anybody connects, with Spotify's rules in mind.
+const SPOT_PRIVACY = `<a href="${SPOT_RETURN}" target="_blank" rel="noopener">Privacy</a>`, SPOT_TELLS = `The page asks Spotify what is playing and can control it. The sign-in stays in this browser. ${SPOT_PRIVACY}`;
 
 const b64url = b => btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const spotRandom = n => b64url(crypto.getRandomValues(new Uint8Array(n)));
 
 // The sign-in (authorization code with PKCE): to Spotify's page and back to this one, in this tab.
+let spotBarred = false;   // the account was not on the app's list: Spotify is to ask who it is, and not take the same one again
 const SPOT_AGAIN = "Spotify wants you to connect again.", SPOT_GONE = "No contact with Spotify.";
 function spotConnect(id, setup) {   // setup: asked in the setup, and it goes on there; "again": in one gone through again
   if (!/^[0-9a-f]{32}$/i.test(id)) throw Error("That is not a Client ID. It is 32 letters and digits.");
   if (!spotCan()) throw Error(`Spotify can only be connected at ${spotWhere()}. Open that address first.`);
   const verifier = spotRandom(48), state = `${location.hostname}~${spotRandom(18)}`;
-  spot.set("id", id); keepWrite("c5spot.signin", JSON.stringify({verifier, state, setup}), true);
-  location.assign(`${SPOT_ACCOUNTS}/authorize?` + new URLSearchParams({client_id: id, response_type: "code", redirect_uri: SPOT_BACK, scope: SPOT_SCOPES, state, code_challenge_method: "S256", code_challenge: b64url(Uint8Array.from(sha256(new TextEncoder().encode(verifier)).match(/../g), x => parseInt(x, 16)))}));
+  spot.set("own", id === SPOT_APP ? spotOwn() : id); spot.set("id", id); keepWrite("c5spot.signin", JSON.stringify({verifier, state, setup}), true);
+  location.assign(`${SPOT_ACCOUNTS}/authorize?` + new URLSearchParams({client_id: id, response_type: "code", redirect_uri: SPOT_BACK, scope: SPOT_SCOPES, state, ...(spotBarred && {show_dialog: true}), code_challenge_method: "S256", code_challenge: b64url(Uint8Array.from(sha256(new TextEncoder().encode(verifier)).match(/../g), x => parseInt(x, 16)))}));
 }
 // Sent back here by Spotify: the code goes out of the address at once, before the rest of the page reads it, and the page opens at the music's settings (gotoSec).
 let spotCame = null, setupCame = false;
@@ -65,7 +73,7 @@ async function spotAccess() {
   return spot.get("access");
 }
 // After a sign-in: whether this person may ask at all. Somebody who is not added to the app, or has no Premium, can sign in all the same.
-async function spotTried() { try { await spotApi("GET"); } catch (e) { if (e.status === 403) { spotOut(); throw e; } } }
+async function spotTried() { try { await spotApi("GET"); } catch (e) { if (e.status === 403) { spotBarred = !!e.barred; spotOut(); throw e; } } }
 const spotOut = () => ["access", "refresh", "until", "wait", "strikes", "quota"].forEach(spot.del);
 
 // A page may not read Spotify's Retry-After, so the waits are our own: 30 s, doubled each time, 15 min at most. When the quota
@@ -86,6 +94,7 @@ async function spotApi(method, path = "") {
     if (e.reason === "QUOTA_EXCEEDED") { spot.set("quota", "1"); return spotApi(method, path); }
     const n = +spot.get("strikes"); spot.set("strikes", n + 1); spot.set("wait", Date.now() + Math.min(30 * 2 ** n, 900) * 1000); return spotApi(method, path);
   }
+  const barred = r.status === 403 && /not (be )?registered/i.test(text);   // "the user may not be registered", as Spotify's pages have it, or "User not registered"
   throw Object.assign(Error(e.reason === "PREMIUM_REQUIRED" ? "This needs Spotify Premium." : e.reason === "NO_ACTIVE_DEVICE" || r.status === 404 ? "Spotify is not open anywhere. Play something there first." :
-    /not registered/i.test(text) ? "This account is not added to the app in Spotify's dashboard." : r.status === 403 ? "Spotify does not allow that right now." : r.status >= 500 ? "Spotify has a fault right now." : `Spotify said no: ${e.message || r.status}`), {status: r.status});
+    barred ? spotOurs() ? "This Spotify account is not added yet. Ask whoever gave you the timer to add it, or use an app of your own." : "This account is not added to the app in Spotify's dashboard." : r.status === 403 ? "Spotify does not allow that right now." : r.status >= 500 ? "Spotify has a fault right now." : `Spotify said no: ${e.message || r.status}`), {status: r.status, barred});
 }

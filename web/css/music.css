@@ -28,3 +28,4 @@
 .musgo ol{margin:0;padding:14px 18px 4px 36px;font-size:14px;color:var(--ink-2)} .musgo li{margin-bottom:8px} .musgo a{color:var(--ink)} .musgo code{font:13px ui-monospace,monospace;padding:2px 6px;border-radius:6px;background:var(--line-2);overflow-wrap:anywhere;user-select:all}
 #musform{display:flex;gap:8px;padding:0 18px 16px} #musform .inp{flex:1} #musform .inp input{width:100%;text-align:left} #musform .btn{height:36px}
 .card.off{opacity:.45}
+.mustells a{color:var(--ink)} .mother{margin-top:4px;padding:10px 0;color:var(--ink-2);font-size:13px;text-decoration:underline;text-underline-offset:3px} .mother:hover{color:var(--ink)} .touch .mother{min-height:44px;font-size:14px}
