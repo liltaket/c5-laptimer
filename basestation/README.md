@@ -5,9 +5,9 @@ timer's 2.4 GHz LoRa radio, so the timer can stand at the gate without a
 network cable. It serves a web page with a practice and a race view to the
 computer or tablet it is plugged into.
 
-**State:** the firmware runs on the hardware below and the link logic is
-tested on a PC. The radio link has not yet carried passes over the air: the
-first test had the timer's antenna inside a metal enclosure.
+**State:** in daily use on the hardware below. The radio link carries passes
+over the air, and those flown while the timer was out of reach for some twelve
+minutes all came once it was back. How far the link reaches is not measured.
 
 ## Hardware
 
