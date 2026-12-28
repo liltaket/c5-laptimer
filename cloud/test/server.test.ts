@@ -94,8 +94,10 @@ describe("the timer", () => {
     expect((await push(l, 5, { age: -1 })).status).toBe(400);
   });
   it("is on a clock that may jump: laps stay where they are in time", async () => {
-    const l = await open(), f = await Friend.at(l.id), away = () => { const m = f.news.at(-1)!; return m.t === "end" ? 0 : m.off + T0 + 1_000_000 - Date.now(); }; let n = 0;
-    for (const [jump, off] of [[0, 0], [-40, 0], [-3_600_000, 3_600_000], [7_200_000, -7_200_000]] as const) { await push(l, ++n, { now: T0 + 1_000_000 + jump }); await vi.waitFor(() => expect(f.news.length).toBe(n + 1)); expect(Math.abs(away() - off)).toBeLessThan(35); }   // the smallest way here is the truest, and a jump another clock
+    const l = await open(), f = await Friend.at(l.id), away = () => { const m = f.news.at(-1)!; return m.t === "end" ? NaN : m.off + T0 + 1_000_000 - Date.now(); }; let n = 0;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now()); try {   // stands still, so that a slow computer is no slow way here; waitFor() would move a fake timer's clock
+      for (const [jump, off] of [[0, 0], [-40, 0], [-3_600_000, 3_600_000], [7_200_000, -7_200_000]] as const) { await push(l, ++n, { now: T0 + 1_000_000 + jump }); await vi.waitFor(() => expect(f.news.length).toBe(n + 1)); expect(away()).toBe(off); }   // the smallest way here is the truest, and a jump another clock
+    } finally { clock.mockRestore(); }
   });
   it("counts only friends who are still there", async () => {
     const l = await open(); await Friend.at(l.id); await Friend.at(l.id); expect((await push(l, 1)).body.watching).toBe(2);
