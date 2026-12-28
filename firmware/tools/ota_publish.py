@@ -100,6 +100,8 @@ def built(target, path=None):
     version = ota_package.app_info(image)[1].decode(errors="replace")
     if version != f"{release()}+{tag}":
         sys.exit(f"{path} is {version}, but the checkout is {release()}: an old build")
+    if ota_package.has_made_up_app(image):
+        sys.exit("its page has a made-up Client ID at Spotify: put ours, or none, in web/js/spotify.js (SPOT_APP)")
     return image
 
 

@@ -43,10 +43,13 @@ const MUS_LEAD_MS = 4000, MUS_CALL_MS = 11000;   // before auto-start stages a r
 const MUS_MOST_MS = 30000;     // never held longer, whatever the race does
 let musDuck = null;            // {down, there, tired} and {id, from, to, at, sent} or {paused}
 let musDucking = null, musWas = false, musSince = 0, musTryTo = 0;
-const MUS_TAB = keepRead("musTab", true) || TAB; keepWrite("musTab", MUS_TAB, true);   // the same after a reload
+const MUS_TAB = keepRead("musTab", true) || TAB;   // the same after a reload in the middle of a start
 // Kept from the first moment, so that another tab leaves it to this one: own is this load of the page.
 const musKept = () => JSON.parse(spot.get("duck") || "null");
-function musKeep() { if (musDuck) spot.set("duck", JSON.stringify({...musDuck, tab: MUS_TAB, own: TAB, t: Date.now()})); else if (musKept()?.own === TAB) spot.del("duck"); }
+function musKeep() {
+  if (musDuck) { keepWrite("musTab", MUS_TAB, true); spot.set("duck", JSON.stringify({...musDuck, tab: MUS_TAB, own: TAB, t: Date.now()})); }
+  else { keepWrite("musTab", null, true); if (musKept()?.own === TAB) spot.del("duck"); }
+}
 // Whether a start is on now, from what the page knows of the race.
 function musStarting() {
   if (mode !== "race" || !st) return false;
@@ -169,7 +172,7 @@ function drawMusicSet() {
 function musPut(x) { Object.assign(musSet, x); musSave(); drawMusic(); drawMusicSet(); musWake(); }
 function musConnect() { musFail(""); try { spotConnect(); } catch (e) { musFail(e.message); } }
 const MUS_DO = {on: () => { musFail(""); musPut({on: !musSet.on}); }, start: () => musPut({start: !musSet.start}), early: () => musPut({early: !musSet.early}), try: () => musTry(), connect: () => musConnect(),
-  async out() { if (musDuck) { musDuck.down = false; await musRide(); } spotOut(); musNow = musLast = musDuck = null; musKeep(); musFail(""); musPut({}); }};
+  async out() { if (musDuck) { musDuck.down = false; await musRide(); } musNow = musLast = musDuck = null; musKeep(); spotOut(); musFail(""); musPut({}); }};
 
 // A look every 10 s while music plays and when the track ends, every 20 s otherwise, less often after faults, none in a hidden tab or when it is off.
 let musWake = () => {}, musFaults = 0;

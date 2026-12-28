@@ -2,7 +2,9 @@
 image left on the disk by an older commit never goes out under a new name.
 And which published version its changes are made from when not all fit."""
 import argparse
+import gzip
 import os
+import re
 import struct
 import sys
 import tempfile
@@ -13,6 +15,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import ota_package  # noqa: E402
 import ota_publish  # noqa: E402
+import page_join  # noqa: E402
 
 
 def image(version, chip=23):
@@ -58,6 +61,19 @@ class Built(unittest.TestCase):
         for version in ("0.0.1+tag", f"{self.release}+other", self.release):
             with self.assertRaises(SystemExit):
                 self.build(image(version))
+
+    def test_a_made_up_client_id_is_refused(self):
+        """Ours goes out, and so does a page with none."""
+        page = page_join.join()
+        self.assertEqual(len(re.findall(r'SPOT_APP = "(?:[0-9a-f]{32})?"', page)), 1)
+        for app, refused in (("0123456789abcdef" * 2, False), ("", False), (ota_package.MADE_UP_APP.decode(), True)):
+            packed = gzip.compress(re.sub(r'SPOT_APP = "[0-9a-f]*"', f'SPOT_APP = "{app}"', page).encode())
+            new = image(f"{self.release}+tag") + b"\x1f\x8b\x08 no page" + packed + bytes(100)
+            if refused:
+                with self.assertRaisesRegex(SystemExit, "made-up"):
+                    self.build(new)
+            else:
+                self.assertEqual(self.build(new), new)
 
     def test_a_named_image_needs_allow_dirty(self):
         for args in ({"image": "x.bin", "station": None}, {"image": None, "station": "x.bin"}):

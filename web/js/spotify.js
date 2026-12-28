@@ -12,7 +12,8 @@ const spotCan = () => SPOT_HERE || !location.port && SPOT_HOST.test(location.hos
 const spotWhere = () => direct() ? "http://timer.local" : "http://laptimer.local";   // the address to open instead
 // The Client ID of our app at Spotify, which everybody connects with. Only the people added to it get further than the sign-in. Empty: Spotify is
 // nowhere on the page. It is no secret; the client secret is, and is never needed here.
-const SPOT_APP = "";
+// Only noughts: MADE UP, until ours is here. Nothing with it can be published (firmware/tools/ota_package.py: MADE_UP_APP).
+const SPOT_APP = "00000000000000000000000000000000";
 const SPOT_SCOPES = "user-read-playback-state user-modify-playback-state";
 const SPOT_MS = 10000, LATER = ms => new Promise(r => setTimeout(r, ms));
 const spot = {get: k => keepRead("c5spot." + k), set: (k, v) => keepWrite("c5spot." + k, `${v}`), del: k => keepWrite("c5spot." + k, null)};
@@ -50,6 +51,7 @@ async function spotToken(body) {
   const r = await fetch(`${SPOT_ACCOUNTS}/api/token`, {method: "POST", body: new URLSearchParams({client_id: SPOT_APP, ...body}), signal: AbortSignal.timeout(SPOT_MS)}).catch(() => { throw Error(SPOT_GONE); });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(Error(j.error === "invalid_client" ? "Spotify does not know our app." : j.error === "invalid_grant" ? SPOT_AGAIN : `Spotify refused the sign-in (${j.error || r.status}).`), {why: j.error});
+  if (body.refresh_token && !spot.get("refresh")) throw Error(SPOT_AGAIN);   // disconnected meanwhile: it stays so
   if (j.refresh_token) spot.set("refresh", j.refresh_token);   // the one before stops working then
   spot.set("access", j.access_token); spot.set("until", Date.now() + j.expires_in * 1000 - 60000);
 }
@@ -71,7 +73,8 @@ async function spotAccess() {
 }
 // After a sign-in: whether this person may ask at all. Somebody who may not can sign in all the same.
 async function spotTried() { try { await spotApi("GET"); } catch (e) { if (e.status === 403) { spotOut(); throw e; } } }
-const spotOut = () => ["access", "refresh", "until", "wait", "strikes", "quota"].forEach(spot.del);
+// Signed out, by the person or by Spotify: all that is kept goes, but for what the person chose in Settings (set).
+const spotOut = () => ["access", "refresh", "until", "wait", "strikes", "quota", "asked", "duck"].forEach(spot.del);
 
 // A page may not read Spotify's Retry-After, so the waits are our own: 30 s, doubled each time, 15 min at most. When the quota
 // is used up nothing more is asked until somebody presses Try again. The questions of a day are counted: Spotify does not say how many it allows.
@@ -88,6 +91,7 @@ async function spotApi(method, path = "") {
   if (r.ok) { spot.del("strikes"); spot.del("wait"); return r.status === 200 && method === "GET" ? r.json() : null; }
   const text = await r.text(); let e = {}; try { e = JSON.parse(text).error || {}; } catch { /* a line of plain text */ }
   if (r.status === 429) {
+    if (!spotIn()) throw Error(SPOT_AGAIN);   // disconnected meanwhile: nothing is kept any more
     if (e.reason === "QUOTA_EXCEEDED") { spot.set("quota", "1"); return spotApi(method, path); }
     const n = +spot.get("strikes"); spot.set("strikes", n + 1); spot.set("wait", Date.now() + Math.min(30 * 2 ** n, 900) * 1000); return spotApi(method, path);
   }

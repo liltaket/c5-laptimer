@@ -58,6 +58,8 @@ DELTAS_ROOM = 0x180000
 # The most parts (the whole image and its deltas) the base station takes in
 # one package (Updater::kMaxParts, basestation/common/ota_update.h).
 MAX_PARTS = 8
+# What stands in web/js/spotify.js (SPOT_APP) until the page has its own Client ID at Spotify.
+MADE_UP_APP = b"0" * 32
 
 
 class Error(Exception):
@@ -79,6 +81,19 @@ def app_info(image):
         raise Error("no app description in the image")
     version = image[48:80].split(b"\0", 1)[0]
     return image[176:184], version
+
+
+def has_made_up_app(image):
+    """Whether a page in the image, each a gzip stream, has the made-up Client ID."""
+    at = image.find(b"\x1f\x8b\x08")
+    while at >= 0:
+        try:
+            if MADE_UP_APP in zlib.decompressobj(31).decompress(image[at:]):
+                return True
+        except zlib.error:   # these three bytes were something else
+            pass
+        at = image.find(b"\x1f\x8b\x08", at + 1)
+    return False
 
 
 def with_version(image, version):
@@ -337,6 +352,8 @@ def show(data):
         what = "full" if kind == KIND_FULL else f"delta from {from_id.hex()}"
         print(f"{version.decode(errors='replace')} {elf_id.hex()}: {what}, {payload_size} bytes "
               f"({image_size} unpacked)")
+    if has_made_up_app(whole_image(data)):
+        print("For tests only: its page has a made-up Client ID at Spotify")
 
 
 if __name__ == "__main__":

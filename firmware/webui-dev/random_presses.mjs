@@ -26,7 +26,7 @@ const FIRST = tab => `{
   const ask = fetch; window.fetch = (u, o = {}) => ask(u, {...o, headers: {...o.headers, "X-Tab": TABNO}});
   window.confirm = () => true; window.alert = () => {}; window.prompt = () => null; window.print = () => {}; window.open = () => null;
   const click = HTMLElement.prototype.click; HTMLElement.prototype.click = function() { if (this.download || this.type === "file" && !this.TEST) return; return click.call(this); };
-  addEventListener("click", e => { const a = e.target.closest?.("a[href]"); if (a && !a.getAttribute("href").startsWith("#")) e.preventDefault(); }, true);
+  addEventListener("click", e => { const a = e.target.closest?.("a[href]"); if (a && !a.getAttribute("href").startsWith("#")) e.preventDefault(); if (e.target.closest?.("[data-mus=connect],[data-su=spot]")) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);   // no way out of the page, nor to the real Spotify
 }`;
 
 // In the page. presses(): what a finger could press now, each with a name to find it by again.
