@@ -246,8 +246,12 @@ void AutoFinder::counted(uint64_t us) {
         const uint16_t due = (uint16_t)((us - passUs_) / kDueStepUs);
         if (due_ == 0) due_ = due;
         else if (due < kEven * due_) due_ = (uint16_t)(due_ + (due - due_) / 4), long_ = 0;
-        else if (long_ && even(due, long_)) due_ = std::min(due, long_), long_ = 0;   // two in a row: no missed pass
+        // Two alike in a row are taken for laps. Every second pass missing
+        // twice in a row looks the same: a weak pass soon after is lost then.
+        else if (long_ && even(due, long_)) due_ = std::min(due, long_), long_ = 0;
         else long_ = due;
+    } else {
+        long_ = 0;   // a break between two is not in a row
     }
     passUs_ = us;
 }

@@ -1227,6 +1227,21 @@ void autoLapGrows() {
     for (size_t k = 0; k < found.size() && k < 7; ++k) CHECK(fabs(found[k].us / 1e6 - passes[k]) < 0.03);
 }
 
+// One pass missed before a break and one after it are not two long laps in a
+// row: the weak pass at 173 s is still due.
+void autoLapOverABreak() {
+    detect::Detector d;
+    d.begin();
+    d.setMode(detect::Mode::Auto);
+    Trace t;
+    t.points = {{0, -3}};
+    const double passes[] = {5, 11, 17, 23, 35, 155, 167, 173, 179, 185};
+    for (double at : passes) t.pass(at, -3, at == 173 ? 13 : 25);
+    const std::vector<Pass> found = play(d, t, 0, 188);
+    CHECK(found.size() == 10);
+    for (size_t k = 0; k < found.size() && k < 10; ++k) CHECK(fabs(found[k].us / 1e6 - passes[k]) < 0.03);
+}
+
 // A pass held back from before a LiveTime race is not handed to it.
 void autoBeforeLiveTime() {
     for (bool race : {false, true}) {
@@ -2063,6 +2078,7 @@ int main() {
     autoFromCold();
     autoLearnsAgain();
     autoLapGrows();
+    autoLapOverABreak();
     autoBeforeLiveTime();
     unsure();
     underNoise();
