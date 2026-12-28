@@ -60,15 +60,17 @@ constexpr float kLostUs = 20000000;
 constexpr uint64_t kLongestLapUs = 90000000;   // longer was a break
 constexpr float kWeak = 14 * kDb;         // a pass handed over late is at most this much under the usual top
 constexpr float kDueFrom = 0.6f, kDueTo = 1.4f;   // laps after the last pass
+static_assert(kLongestLapUs / AutoFinder::kDueStepUs <= UINT16_MAX);
 constexpr float kEven = 1.5f;             // laps that differ less are alike
 constexpr float kNear = 10 * kDb;         // passes under a given top by more are learned more slowly
 constexpr float kDown = 12 * kDb;         // passes under the known top by less need no even pace
 
+bool even(float a, float b) { return a < kEven * b && b < kEven * a; }
+
 // Whether they came about a lap apart.
 bool even(const AutoFinder::Hump* h, unsigned n) {
     for (unsigned i = 2; i < n; ++i) {
-        const float a = (float)(h[i - 1].us - h[i - 2].us), b = (float)(h[i].us - h[i - 1].us);
-        if (a >= kEven * b || b >= kEven * a) return false;
+        if (!even((float)(h[i - 1].us - h[i - 2].us), (float)(h[i].us - h[i - 1].us))) return false;
     }
     return true;
 }
@@ -87,6 +89,7 @@ void AutoFinder::settle(float top) {
     ready_ = false;
     passUs_ = 0;
     lapUs_ = 0;
+    due_ = long_ = 0;
 }
 
 bool AutoFinder::lost(uint64_t nowUs) const {
@@ -96,7 +99,7 @@ bool AutoFinder::lost(uint64_t nowUs) const {
 
 // A weaker hump that came when a pass could be due.
 bool AutoFinder::due(const Hump& h) const {
-    return h.top >= usual_ - kWeak && (float)(h.us - passUs_) >= kDueFrom * lapUs_;
+    return h.top >= usual_ - kWeak && (float)(h.us - passUs_) >= kDueFrom * dueUs();
 }
 
 unsigned AutoFinder::held(uint64_t sinceUs, uint64_t nowUs) const {
@@ -240,6 +243,11 @@ void AutoFinder::counted(uint64_t us) {
         const float lap = (float)(us - passUs_);
         if (lapUs_ == 0) lapUs_ = lap;
         else if (lap < kEven * lapUs_) lapUs_ += (lap - lapUs_) / 4;
+        const uint16_t due = (uint16_t)((us - passUs_) / kDueStepUs);
+        if (due_ == 0) due_ = due;
+        else if (due < kEven * due_) due_ = (uint16_t)(due_ + (due - due_) / 4), long_ = 0;
+        else if (long_ && even(due, long_)) due_ = std::min(due, long_), long_ = 0;   // two in a row: no missed pass
+        else long_ = due;
     }
     passUs_ = us;
 }
@@ -314,11 +322,11 @@ void AutoFinder::hump(const Hump& h) {
 // lap after the last pass, and a lap before h: passes too.
 void AutoFinder::fill(const Hump& h) {
     uint8_t n = 0;
-    for (unsigned from = 0; lapUs_ > 0 && passUs_;) {
+    for (unsigned from = 0; due_ && passUs_;) {
         unsigned best = count_;
         for (unsigned i = from; i < count_; ++i) {
             const Hump& w = humps_[i];
-            if (due(w) && (float)(w.us - passUs_) <= kDueTo * lapUs_ && (float)(h.us - w.us) >= kDueFrom * lapUs_ &&
+            if (due(w) && (float)(w.us - passUs_) <= kDueTo * dueUs() && (float)(h.us - w.us) >= kDueFrom * dueUs() &&
                 (best == count_ || w.top > humps_[best].top))
                 best = i;
         }

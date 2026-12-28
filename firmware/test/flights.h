@@ -44,6 +44,7 @@ struct Options {
     double asideM = 0.45;          // how much the distance varies from pass to pass
     int breakLap = -1;             // the VTX is off for a while in the lap after this pass (battery)
     double breakS = 0;
+    bool turnsBack = false;        // behind the gate after the first pass, and past it again: the course the other way round
 };
 
 struct Flight {
@@ -134,12 +135,13 @@ inline Flight fly(Random& r, const Options& o, double startS, double peakDb, Ran
     double pos = M - M * lead / length;
     double v = o.waitS > 0 ? 1 : speed * 0.6, want = speed, sinceGate = 1e9;
     double aside = 0, null = 0;   // of this pass
+    double turnS = o.turnsBack ? q.in(0.7, 1.5) : 0, way = 1;
     while ((int)f.gates.size() <= o.laps) {
         const int i = (int)pos % M;
         const double step = distance(X[(i + 1) % M] - X[i], Y[(i + 1) % M] - Y[i]);
         if (q.uniform() < 0.002) want = speed * q.in(0.75, 1.25);
         const double pace = (int)f.gates.size() <= o.slowLaps && o.slowLaps ? 0.6 : 1;
-        v += (want * pace - v) * 1e-3 / 0.4;
+        v += (want * pace * way - v) * 1e-3 / 0.4;
         const double before = pos;
         pos += v * 1e-3 / std::max(step, 1e-4);
         const int j = (int)pos % M, j2 = (j + 1) % M;
@@ -147,9 +149,9 @@ inline Flight fly(Random& r, const Options& o, double startS, double peakDb, Ran
         const double toGate = std::min(fmod(pos, M), M - fmod(pos, M)) * length / M;
         const double near = exp(-(toGate / 6) * (toGate / 6));
         const double d = distance(distance(x, y), 0.4 + height + aside * near);
-        double db = level(d) + fade(v, d);
+        double db = level(d) + fade(fabs(v), d);
         if (null > 0) {
-            const double dt = toGate / std::max(v, 1.0) / 0.045;
+            const double dt = toGate / std::max(fabs(v), 1.0) / 0.045;
             db -= null * exp(-dt * dt);
         }
         put(db);
@@ -165,6 +167,7 @@ inline Flight fly(Random& r, const Options& o, double startS, double peakDb, Ran
             null = o.nulls && q.uniform() < 0.5 ? q.in(8, 22) : 0;
             if (o.powerLap == passes) power = o.powerDb;
         }
+        if (turnS > 0 && passes == 1 && sinceGate > turnS) way = -1, turnS = 0, pos += M * (o.laps + 2.0);
         if (was <= 3 && sinceGate > 3 && o.breakLap == passes) off(o.breakS);
     }
     if (o.lands) {
@@ -176,8 +179,8 @@ inline Flight fly(Random& r, const Options& o, double startS, double peakDb, Ran
     } else {
         double d = d0;
         for (const double end = t + 2.5; t < end;) {
-            d = std::min(40.0, d + v * 1e-3);
-            put(level(d) + fade(v, d));
+            d = std::min(40.0, d + fabs(v) * 1e-3);
+            put(level(d) + fade(fabs(v), d));
         }
     }
     off(3);
