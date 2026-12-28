@@ -239,12 +239,15 @@ async function foxStill() {
   const mine = [...fox.waiting.values()].filter(x => x[3] === opened.getStore()), said = p => Promise.race([p.then(() => "answers", e => `says ${e.message}`), sleep(5000).then(() => "is silent")]), page = mine.find(x => x[2])?.[2];
   return `Not answered by Firefox: ${mine.map(x => x[4]).join() || "nothing"}. Now Firefox ${await said(fox.send("session.status"))}${page ? `, its page ${await said(fox.send("script.evaluate", {expression: "1", target: {context: page}, awaitPromise: false}))}` : ""}`;
 }
+// In a tab behind the others Firefox's innerText can go on giving the text from before a change until something is measured, so a measure comes
+// first. The page itself never reads innerText.
+const FRESH = `{ const {get, ...rest} = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "innerText"); Object.defineProperty(HTMLElement.prototype, "innerText", {...rest, get() { void this.ownerDocument.body?.offsetHeight; return get.call(this); }}); }`;
 // Beside other tests a tab opens behind the others: Firefox may never answer for one in front when another takes its place meanwhile.
 // A test that runs alone has its tab in front, as Firefox hardly draws one behind.
 async function firefoxTab(first) {
   const {userContext} = await (opened.getStore().user ??= fox.send("browser.createUserContext")), {context} = await fox.send("browsingContext.create", {type: "tab", background: !opened.getStore().alone, userContext}), errors = []; fox.errors.set(context, errors);
   const size = (width, height) => fox.send("browsingContext.setViewport", {context, viewport: {width, height}}), at = (x, y) => ({type: "pointerMove", x: Math.round(x), y: Math.round(y)}), act = (pointerType, ...actions) => fox.send("input.performActions", {context, actions: [{type: "pointer", id: pointerType, parameters: {pointerType}, actions}]});
-  await size(1300, 900); await fox.send("script.addPreloadScript", {functionDeclaration: `() => {${first}}`, contexts: [context]});
+  await size(1300, 900); await fox.send("script.addPreloadScript", {functionDeclaration: `() => {${FRESH}${first}}`, contexts: [context]});
   return {errors, go: url => fox.send("browsingContext.navigate", {context, url, wait: "none"}), size,
     js: async code => {
       const m = await fox.send("script.evaluate", {expression: `(async () => JSON.stringify(await window.X(${JSON.stringify(code)})))()`, target: {context}, awaitPromise: true});
