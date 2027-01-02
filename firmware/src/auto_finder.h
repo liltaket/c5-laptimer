@@ -54,6 +54,7 @@ public:
     static_assert(sizeof(Hump) == 8);
     static constexpr unsigned kHeld = 6;
     static constexpr uint16_t kUnder = 8 * 64;
+    static constexpr uint32_t kDueStepUs = 2000;
     static constexpr uint32_t kGapUs = 10000000;   // longer than all that is timed in a hump
 
     // under: see above. follow false: the usual top stays once it is known.
@@ -110,7 +111,12 @@ private:
     float level_ = 0;    // up at once, down slowly: rides over the fades
     float low_ = 0;      // the lowest level since the last hump
     float usual_ = 0;
-    float lapUs_ = 0;    // the usual lap, 0 unknown
+    float lapUs_ = 0;    // the usual lap, 0 unknown; a longer one than kEven of it is left out
+    // The lap after which a weak hump is due, and the last one that was far
+    // longer, in kDueStepUs. lapUs_ stays short when the first two passes came
+    // close together, this one does not. It is lapUs_ that says what came
+    // early: a lap taken too long there would cost real passes.
+    uint16_t due_ = 0, long_ = 0;
     uint16_t under_ = kUnder;
     uint16_t given_ = 0;    // the top from know(), 0 none
     uint16_t strong_ = 0;   // the top of one of the last two passes that was far over the usual one, else 0
@@ -142,6 +148,7 @@ private:
     void counted(uint64_t us);
     bool take(Pass* out);
     bool due(const Hump& h) const;
+    float dueUs() const { return (float)(due_ * kDueStepUs); }
 };
 
 }  // namespace detect

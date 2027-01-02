@@ -316,6 +316,7 @@ std::vector<Case> cases() {
         read(seats(with("eight HDZero", waits), 8, 0), &clean),
         read(seats(with("eight HDZero, shoulders at -25 dB", waits), 8, 0), &driven),
         read(seats(with("HDZero 25 mW beside 1.6 W", plain), 2, 0, true), &clean),
+        with("turns back after the first pass", [](Random&, Options& o) { o.turnsBack = true, o.laps = 12; }),
         // Hard ones, not judged.
         shown(flown(with("fly-through 12 dB too strong", plain), 12)),
         shown(flown(with("fly-through 18 dB too strong", plain), 18)),
