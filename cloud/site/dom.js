@@ -1,5 +1,5 @@
 // The little the pages share for drawing. Text is only ever set as text.
-import { COLORS, onColor } from "./laps.js";
+import { COLORS, onColor } from "./pack.js";
 /** @param {string} tag @param {string} [cls] @param {(Node|string)[]} kids */
 export function el(tag, cls = "", ...kids) { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids); return e; }
 /** @param {string} tag @param {Record<string, string|number>} at @param {string} [text] */

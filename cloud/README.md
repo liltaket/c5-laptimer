@@ -8,12 +8,15 @@ pilot's browser, which has the timer's page open, sends the laps. Everything on 
 | `worker/` | The server: a Cloudflare Worker, and one Durable Object for each link |
 | `site/` | The pages: `/l` a live link, `/r` a pack report, `/h` a history, `/` only the name |
 | `page/` | What the timer's page takes in: `share.js` sends, `view.js` says what to send |
+| `return/`, `pack/` | The way back from Spotify, and the pack report: pages on GitHub Pages, not part of the server |
 | `prototype/` | The timer's page over its mock, with a history put into it, and invented pilots |
 
 ```
 npm ci
 npm run check               # types, and the tests in the Workers runtime
 node test/browser.mjs       # the whole way in Chrome, about a minute
+node test/return.mjs        # the way back from Spotify, in Chrome
+node test/pack.mjs          # the pack report on GitHub Pages, in Chrome
 npm run prototype           # http://127.0.0.1:8085/
 ```
 
@@ -78,6 +81,55 @@ comes with it, in the same commit: a test sees to that. The tests and the protot
 
 To do before they open: making one takes no code yet, only a link does. A lap that the timer doubts (`unsure`) is stored with its mark, but the history's page is not told, and still
 counts it as a best lap.
+
+## The way back from Spotify
+
+Somebody who connects the timer's page to Spotify is sent back by Spotify, and only to an https address. The timer's page is http. So
+`return/` is a page on GitHub Pages that sends them on: `https://liltaket.github.io/c5-laptimer/return/`. It is files only, and stores nothing.
+
+- It takes `?code=…&state=<host>~<random>`, or `?error=…` with the same `state`, and goes to `http://<host>/#spotify?code=…&state=…`. What
+  comes after `#` is sent to no server.
+- It goes only to a host in the list in `return/site/return.js`: the addresses a dongle and a timer give themselves. Everything else
+  gets a line of text.
+- The timer's page makes `state`, and must check that what comes back is its own. The code is worth nothing without the PKCE verifier,
+  which stays in that page.
+- The page also holds the privacy policy (`#privacy`) and the terms (`#terms`) that the timer's page links to before somebody connects.
+  Spotify's Developer Terms ask for both: section V, points 11 and 12. They must be true, so change them together with what the timer's page
+  keeps in the browser, asks Spotify for, or loads from elsewhere.
+- The policy and the terms name the person who runs the page and the app at Spotify, and an address to write to. Until both are filled in,
+  the page says `[NAME]` and `[ADDRESS]`, and `--publish` stops. Once published they stay in the history of `gh-pages`, also after `--remove`.
+- GitHub Pages takes no headers from us. The content policy, no-referrer and noindex are `<meta>` in the page. What a `<meta>` cannot say:
+  - `frame-ancestors`: the script stops when the page is inside another one. It shows nothing worth stealing and has nothing to press.
+  - `no-store`: a browser may keep the page for ten minutes, under the address with the code. The history keeps that address anyway.
+- The address goes into each person's app at Spotify as Redirect URI, letter for letter. So it must not change.
+
+```
+npm run pages -- return --publish     # try it here, put this commit's files on the branch gh-pages, and compare what the address serves with them
+npm run pages -- return --remove      # the page goes
+```
+
+`--dry-run` changes nothing on GitHub. It needs `gh auth login`. The branch `gh-pages` has a history of its own and holds `.nojekyll` and the
+folders in `tools/pages-files.mjs`, nothing else of this repository. Whatever more lies there, such as another page of ours, is left alone.
+The first time Pages is turned on for that branch, and with the last page gone it is turned off.
+
+## The pack report
+
+One pilot's pack, as a page of its own: `https://liltaket.github.io/c5-laptimer/pack/#` + `packHash({name, ch, c, at, laps, unsure})` from
+`site/pack.js`. `unsure` is true for a lap that the timer doubts, as in the view below: "?" in the report, and neither the best nor the worst.
+
+- Everything is in the part after `#`, which a browser sends to nobody. The page asks its own folder for its files and nobody for anything
+  else, and `test/pack.mjs` fails if it does. Whoever has the link can read it, and there is nothing to delete.
+- `tools/pages-files.mjs` says which files it is: `pack/index.html`, and the same scripts, style and font that the server has for `/r`. That one stays,
+  for the links that are already shared.
+- The one here has no mark, in the page or in the picture.
+- What the server says in headers and GitHub Pages cannot: the content policy, no-referrer and noindex are `<meta>` in the page. Without
+  `frame-ancestors` another page can show a report inside it. It learns nothing by that, and there is nothing to press but the picture. Without
+  `nosniff` a browser may guess what a file is. Fonts are kept for ten minutes, not a year.
+
+```
+npm run pages -- pack --publish
+npm run pages -- pack --remove
+```
 
 ## For the timer's page
 
@@ -164,8 +216,7 @@ computer that tells of a start sets its clock, on the server's time, so a pass c
 The dongle has to keep 22 + 43 characters and give them only over USB, to its own page: no `Access-Control-Allow-Origin`,
 and no answer to a request for another host name. `prototype/run.mjs` plays that part at `/dongle`.
 
-A pack report needs no server and no upload: open `/r#` + `packHash({name, ch, c, at, laps, unsure})` from `site/laps.js`.
-`unsure` is true for a lap that the timer doubts, as in the view: "?" in the report, and neither the best nor the worst.
+A pack report needs no server and no upload: see [The pack report](#the-pack-report).
 
 ## The server's answers
 
